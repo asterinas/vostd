@@ -3,8 +3,15 @@
 //!
 //! This module leverages the customizability of the metadata system (see
 //! [super::meta]) to allow any type of frame to be used in a linked list.
-use vstd::{prelude::*, seq_lib::*, simple_pptr::PPtr};
-use vstd_extra::{cast_ptr::*, ownership::*};
+use core::any::TypeId;
+use core::marker::PhantomData;
+use vstd::{prelude::*, seq_lib::*, simple_pptr::*};
+use vstd_extra::substructural::{cell::CellBorrow, struct_field::StructToField};
+use vstd_extra::{
+    ownership::*,
+    raw_ptr::{ptr_mut_from_addr, ptr_mut_ref, ptr_mut_ref_via, ptr_ref, ptr_ref_via},
+    typing::tagged::MaxSize,
+};
 
 use crate::specs::{
     arch::*,
@@ -93,14 +100,15 @@ verus! {
 /// ## Verification Design
 /// The linked list is abstractly represented by a [`LinkedListOwner`]:
 /// ```rust
-/// tracked struct LinkedListOwner<M: AnyFrameMeta + Repr<MetaSlotStorage>> {
+/// tracked struct LinkedListOwner<M: AnyFrameMeta> {
 ///     pub list: Seq<LinkOwner>,
 ///     pub list_id: u64,
 /// }
 /// ```
-/// The raw slot permissions for each link are parked in [`MetaRegionOwners`],
-/// while [`LinkedListOwner`] owns the exclusive metadata permissions. Cursor
-/// accessors borrow these components together when projecting a `Link<M>`.
+/// The raw slot and storage permissions for each link are parked in the global
+/// [`MetaRegionOwners`]. Projecting a `Link<M>` needs nothing beyond those: the
+/// representation is a tagged byte array, so the decode is a pure function of
+/// the bytes the storage permission already covers.
 /// ## Invariant
 /// The linked list uniquely owns the raw frames that it contains, so they cannot be used by other
 /// data structures. The frame metadata field `in_list` is equal to `list_id` for all links in the list.
@@ -113,9 +121,13 @@ verus! {
 /// A given linked list can only have one cursor at a time, so there are no data races.
 /// The `prev` and `next` fields of the metadata for each link always points to valid
 /// links in the list, so the structure is memory safe (will not read or write invalid memory).
-pub struct LinkedList<M: AnyFrameMeta + Repr<MetaSlotSmall>> {
-    pub front: Option<ReprPtr<MetaSlotStorage, Link<M>>>,
-    pub back: Option<ReprPtr<MetaSlotStorage, Link<M>>>,
+pub struct LinkedList<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> {
+    pub front: Option<*mut Link<M>>,
+    pub back: Option<*mut Link<M>>,
+    /// The link pointers address [`MetaSlot`]s, which say nothing about the
+    /// element type, so the list names it here. What a slot's metadata cell
+    /// decodes to is claimed by `holds::<Link<M>>()`, not by the pointer.
+    pub _marker: PhantomData<M>,
     /// The number of frames in the list.
     pub size: usize,
     /// A lazily initialized ID, used to check whether a frame is in the list.
@@ -127,9 +139,9 @@ pub struct LinkedList<M: AnyFrameMeta + Repr<MetaSlotSmall>> {
 ///
 /// The cursor points to either a frame or the "ghost" non-element. It points
 /// to the "ghost" non-element when the cursor surpasses the back of the list.
-pub struct CursorMut<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> {
+pub struct CursorMut<'a, M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> {
     pub list: &'a mut LinkedList<M>,
-    pub current: Option<ReprPtr<MetaSlotStorage, Link<M>>>,
+    pub current: Option<*mut Link<M>>,
 }
 
 #[verifier::spinoff_prover]
@@ -150,7 +162,7 @@ proof fn lemma_meta_region_inv_at(regions: MetaRegionOwners, i: int)
 /// into its own prover query, so the `MetaRegionOwners::inv` and map-insert
 /// quantifiers do not get over-instantiated inside `insert_before`'s body.
 #[verifier::spinoff_prover]
-proof fn lemma_insert_before_slot_distinct<M: AnyFrameMeta + Repr<MetaSlotSmall>>(
+proof fn lemma_insert_before_slot_distinct<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>>(
     owner0: LinkedListOwner<M>,
     regions0: MetaRegionOwners,
     frame_idx: int,
@@ -186,7 +198,7 @@ proof fn lemma_insert_before_slot_distinct<M: AnyFrameMeta + Repr<MetaSlotSmall>
 }
 
 } // verus!
-impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
+impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> LinkedList<M> {
     /// Creates a new linked list.
     #[verus_verify(dual_spec, open)]
     #[verus_spec(returns Self::new())]
@@ -196,20 +208,21 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
             back: None,
             size: 0,
             list_id: 0,
+            _marker: PhantomData,
         }
     }
 }
 
 verus! {
 
-impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> Default for LinkedList<M> {
+impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> Default for LinkedList<M> {
     fn default() -> Self {
         Self::new()
     }
 }
 
 #[verus_verify]
-impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
+impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> LinkedList<M> {
     /// Gets the number of frames in the linked list.
     #[verus_spec(s =>
         with
@@ -640,9 +653,9 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
                 let tracked cursor_owner = CursorOwner::tracked_cursor_mut_at_owner(list_owner, index);
             }
 
-            let meta_ptr = ReprPtr::<MetaSlotStorage, Link<M>>::from_pptr(
-                PPtr::<MetaSlotStorage>::from_addr(frame_to_meta(frame)),
-            );
+            let tracked cur_slot_perm = regions.slots.tracked_borrow(idx);
+            let tracked cell_parent = MetaSlot::borrow_first(cur_slot_perm.borrow_points_to());
+            let meta_ptr = slot.storage.get(Tracked(cell_parent)) as *mut Link<M>;
             proof_with!(|= Tracked(Some(cursor_owner)));
             Some(CursorMut { list: self, current: Some(meta_ptr) })
         } else {
@@ -737,7 +750,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
     }
 }
 
-impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
+impl<'a, M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> CursorMut<'a, M> {
     /// Moves the cursor to the next frame towards the back.
     ///
     /// If the cursor is pointing to the "ghost" non-element then this will
@@ -763,10 +776,20 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
             if self.current is Some {
                 owner.list_own.lemma_relate_region_at_index(*regions, owner.index);
                 owner.list_own.lemma_relate_region_at_facts(*regions, owner.index);
+                // The link we are about to follow is the next node's slot
+                // pointer re-typed, which is what `wf_region` now records.
+                owner.list_own.lemma_links_canonical_at(*regions, owner.index);
             }
             if owner.index < owner.length() - 1 {
                 owner.list_own.lemma_relate_region_at_index(*regions, owner.index + 1);
                 owner.list_own.lemma_relate_region_at_facts(*regions, owner.index + 1);
+                // Identify the followed link's address with the next node's
+                // slot index, so the canonical fact lands on that node. The
+                // region fact gives `slots[idx].addr() == index_to_meta(idx)`;
+                // the round trip then turns the address back into the index.
+                lemma_meta_to_index_round_trip(
+                    meta_to_index(owner.list_own.list[owner.index + 1].slot_vaddr),
+                );
             }
         }
 
@@ -774,15 +797,16 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
             // SAFETY: The cursor is pointing to a valid element.
             Some(current) => {
                 proof_decl!{
-                    let ghost idx = meta_to_index(current.addr());
-                    let tracked points_to = regions.slots.tracked_borrow(idx);
+                    let ghost idx = meta_to_index((current as *const MetaSlot).addr());
+                    let tracked points_to = *regions.slots.tracked_borrow(idx);
                     let tracked metadata_perms =
                         owner.list_own.metadata_perms.tracked_borrow(owner.index);
                 }
                 proof {
                     assert(regions.contains(idx));
                 }
-                let link = borrow_meta(current, Tracked(points_to), Tracked(metadata_perms));
+                let tracked link_perm = MetaSlot::meta_perm::<Link<M>>(points_to, metadata_perms);
+                let link = vstd::raw_ptr::ptr_ref(current as *const Link<M>, Tracked(link_perm));
                 link.next
             },
             None => self.list.front,
@@ -820,9 +844,17 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
                 owner.list_own.lemma_relate_region_at_index(*regions, owner.index);
                 owner.list_own.lemma_relate_region_at_facts(*regions, owner.index);
             }
+            if self.current is Some {
+                // The link we are about to follow is the previous node's slot
+                // pointer re-typed, which is what `wf_region` now records.
+                owner.list_own.lemma_links_canonical_at(*regions, owner.index);
+            }
             if 0 < owner.index {
                 owner.list_own.lemma_relate_region_at_index(*regions, owner.index - 1);
                 owner.list_own.lemma_relate_region_at_facts(*regions, owner.index - 1);
+                lemma_meta_to_index_round_trip(
+                    meta_to_index(owner.list_own.list[owner.index - 1].slot_vaddr),
+                );
             }
         }
 
@@ -830,8 +862,8 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
             // SAFETY: The cursor is pointing to a valid element.
             Some(current) => {
                 proof_decl!{
-                    let ghost idx = meta_to_index(current.addr());
-                    let tracked points_to = regions.slots.tracked_borrow(idx);
+                    let ghost idx = meta_to_index((current as *const MetaSlot).addr());
+                    let tracked points_to = *regions.slots.tracked_borrow(idx);
                     let tracked metadata_perms =
                         owner.list_own.metadata_perms.tracked_borrow(owner.index);
                 }
@@ -839,7 +871,8 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
                     assert(regions.contains(idx));
                 }
 
-                let link = borrow_meta(current, Tracked(points_to), Tracked(metadata_perms));
+                let tracked link_perm = MetaSlot::meta_perm::<Link<M>>(points_to, metadata_perms);
+                let link = vstd::raw_ptr::ptr_ref(current as *const Link<M>, Tracked(link_perm));
                 link.prev
             },
             None => self.list.back,
@@ -919,18 +952,21 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
                     owner.list_own.lemma_relate_region_shape(*regions);
                     owner.list_own.lemma_relate_region_at_index(*regions, owner.index);
                     owner.list_own.lemma_relate_region_at_facts(*regions, owner.index);
+                    owner.list_own.lemma_relate_region_update_meta(*regions, owner.index);
                 }
-                let ghost idx = meta_to_index(current.addr());
+                let ghost idx = meta_to_index((current as *const MetaSlot).addr());
                 proof {
                     assert(regions.contains(idx));
                 }
-                let tracked points_to = regions.slots.tracked_borrow(idx);
+                let tracked points_to = *regions.slots.tracked_borrow(idx);
                 let tracked metadata_perms = owner.list_own.metadata_perms.tracked_borrow_mut(
                     owner.index,
                 );
-                Some(
-                    &mut borrow_meta_mut(current, Tracked(points_to), Tracked(metadata_perms)).meta,
-                )
+                let tracked current_perm = MetaSlot::meta_perm_mut::<Link<M>>(
+                    points_to,
+                    metadata_perms,
+                );
+                Some(&mut vstd::raw_ptr::ptr_mut_ref(current, Tracked(current_perm)).meta)
             },
             None => None,
         }
@@ -978,7 +1014,7 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
                 &&& *final(regions) == *old(regions)
             },
             res matches Some(unique) ==> {
-                let paddr = meta_to_frame(old(self).current->0.addr());
+                let paddr = meta_to_frame((old(self).current->0 as *const MetaSlot).addr());
                 let idx = frame_to_index(paddr);
                 let metadata_perm = unique.tracked_metadata_perm@->0;
                 &&& final(owner)@ == old(owner)@.remove()
@@ -995,7 +1031,7 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
                     paddr, final(regions).slot_owners[idx],
                 )
                 &&& unique.inv()
-                &&& unique.ptr.addr() == old(self).current->0.addr()
+                &&& unique.ptr.addr() == (old(self).current->0 as *const MetaSlot).addr()
                 &&& returned_owner@ matches Some(unique_owner) ==> {
                     &&& unique_owner.meta_own@ == old(owner).list_own.list[old(owner).index]@
                     &&& unique.frame_link_inv(unique_owner, *final(regions))
@@ -1033,6 +1069,9 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
             owner.list_own.lemma_relate_region_shape(*regions);
             owner.list_own.lemma_relate_region_at_index(*regions, owner.index);
             owner.list_own.lemma_relate_region_at_facts(*regions, owner.index);
+            // The removed node's links are the neighbours' slot pointers
+            // re-typed; the cursor inherits one of them.
+            owner.list_own.lemma_links_canonical_at(*regions, owner.index);
             if owner.index > 0 {
                 owner.list_own.lemma_relate_region_at_index(*regions, owner.index - 1);
                 owner.list_own.lemma_relate_region_at_facts(*regions, owner.index - 1);
@@ -1040,10 +1079,19 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
             if owner.index < owner.list_own.list.len() - 1 {
                 owner.list_own.lemma_relate_region_at_index(*regions, owner.index + 1);
                 owner.list_own.lemma_relate_region_at_facts(*regions, owner.index + 1);
+                lemma_meta_to_index_round_trip(
+                    meta_to_index(owner.list_own.list[owner.index + 1].slot_vaddr),
+                );
             }
         }
 
-        let meta_ptr = current.addr();
+        // upstream:
+        //   let meta_ptr = current.as_ptr() as *mut MetaSlot;
+        //   let paddr = mapping::meta_to_frame::<PagingConsts>(meta_ptr as Vaddr);
+        // The address fed to the mapping is the *slot's*, so the cast comes
+        // first; it preserves the address, the stored pointer being the slot's
+        // pointer re-typed.
+        let meta_ptr = (current as *const MetaSlot).addr();
         let paddr = meta_to_frame(meta_ptr);
         let ghost idx = frame_to_index(paddr);
 
@@ -1065,7 +1113,6 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
             #[verus_spec(with
                 Tracked(regions.tracked_borrow_slot(paddr)),
                 Tracked(cur_own),
-
                 Tracked(cur_metadata_perm) => Tracked(frame_own)
             )]
             UniqueFrame::<Link<M>>::from_raw(paddr)
@@ -1085,15 +1132,15 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
             proof {
                 lemma_meta_region_inv_at(*regions, prev_idx);
             }
-            let tracked prev_points_to = regions.slots.tracked_borrow(prev_idx);
+            let tracked prev_points_to = *regions.slots.tracked_borrow(prev_idx);
             let tracked prev_metadata_perm = owner.list_own.metadata_perms.tracked_borrow_mut(
                 owner.index - 1,
             );
-            let prev_meta = borrow_meta_mut(
-                prev,
-                Tracked(prev_points_to),
-                Tracked(prev_metadata_perm),
+            let tracked prev_meta_perm = MetaSlot::meta_perm_mut::<Link<M>>(
+                prev_points_to,
+                prev_metadata_perm,
             );
+            let prev_meta = vstd::raw_ptr::ptr_mut_ref(prev, Tracked(prev_meta_perm));
             prev_meta.next = next_ptr;
 
         } else {
@@ -1105,15 +1152,15 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
             proof {
                 lemma_meta_region_inv_at(*regions, next_idx);
             }
-            let tracked next_points_to = regions.slots.tracked_borrow(next_idx);
+            let tracked next_points_to = *regions.slots.tracked_borrow(next_idx);
             let tracked next_metadata_perm = owner.list_own.metadata_perms.tracked_borrow_mut(
                 owner.index,
             );
-            let next_meta = borrow_meta_mut(
-                next,
-                Tracked(next_points_to),
-                Tracked(next_metadata_perm),
+            let tracked next_meta_perm = MetaSlot::meta_perm_mut::<Link<M>>(
+                next_points_to,
+                next_metadata_perm,
             );
+            let next_meta = vstd::raw_ptr::ptr_mut_ref(next, Tracked(next_meta_perm));
             next_meta.prev = prev_ptr;
 
             self.current = Some(next);
@@ -1203,10 +1250,31 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
             };
             assert(frame.wf_with_region(frame_own, *regions)) by {
                 reveal(typed_meta_wf);
+                // The popped slot's `holds::<Link<M>>`, which `relate_region_at`
+                // carries through `meta_wf_at`. The `assert(..) by { .. }` above is
+                // upstream's shape and keeps its own lemma facts from escaping, so
+                // the popped index needs them re-derived here.
+                let ghost oldl = owner0.list_own;
+                let ghost nn = owner0.index as int;
+                oldl.lemma_relate_region_at_index(regions0, nn);
+                oldl.lemma_relate_region_at_facts(regions0, nn);
+                // The `so.usage == perm.usage()` conjunct: `relate_region_at` gives the
+                // slot owner's usage, and the permission's comes from the recorded id.
+                // Needed here rather than after this assert, which is what wants it.
+                lemma_usage_of_held::<Link<M>>(frame.tracked_metadata_perm@->0);
             };
             assert(owner.list_own.values() == owner0.list_own.values().remove(owner0.index));
             assert(frame.meta_value(frame_own).meta == owner0.list_own.values()[owner0.index]);
             owner0.remove_owner_spec_implies_model_spec(*owner);
+        }
+        proof {
+            // `wf_with_region` wants the slot's usage, which the open-world
+            // representation only yields through the recorded id.
+            let ghost oldl = owner0.list_own;
+            let ghost nn = owner0.index as int;
+            oldl.lemma_relate_region_at_index(regions0, nn);
+            reveal(typed_meta_wf);
+            lemma_usage_of_held::<Link<M>>(frame.tracked_metadata_perm@->0);
         }
         proof_with!(|= Tracked(Some(frame_own)));
         Some(frame)
@@ -1294,6 +1362,7 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
                     reveal(LinkedListOwner::relate_region);
                 };
                 owner.list_own.lemma_relate_region_at_facts(*regions, nn - 1);
+                owner.list_own.lemma_links_canonical_at(*regions, nn - 1);
                 lemma_meta_region_inv_at(
                     regions0,
                     meta_to_index(owner0.list_own.list[nn - 1].slot_vaddr),
@@ -1304,6 +1373,9 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
                     reveal(LinkedListOwner::relate_region);
                 };
                 owner.list_own.lemma_relate_region_at_facts(*regions, nn);
+                // The links we read off the current node, and the cursor
+                // pointer we store into the new node, are both canonical.
+                owner.list_own.lemma_links_canonical_at(*regions, nn);
                 lemma_meta_region_inv_at(
                     regions0,
                     meta_to_index(owner0.list_own.list[nn].slot_vaddr),
@@ -1324,23 +1396,23 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
             }
         }
 
-        let frame_ptr = ReprPtr::<MetaSlotStorage, Link<M>>::from_pptr(
-            PPtr::<MetaSlotStorage>::from_addr(frame.ptr.addr()),
-        );
+        // The frame's metadata pointer: a cast from its slot pointer, which
+        // preserves address and provenance. Upstream stores the same thing.
+        let frame_ptr = frame.ptr as *mut Link<M>;
 
         if let Some(current) = self.current {
             proof_decl!{
-                let ghost idx = meta_to_index(current.addr());
-                let tracked points_to = regions.slots.tracked_borrow(idx);
+                let ghost idx = meta_to_index((current as *const MetaSlot).addr());
+                let tracked points_to = *regions.slots.tracked_borrow(idx);
                 let tracked metadata_perms =
                     owner.list_own.metadata_perms.tracked_borrow(owner.index);
             }
 
             // Read current's prev pointer.
-            let opt_prev_link: Option<ReprPtr<MetaSlotStorage, Link<M>>> = borrow_meta(
-                current,
-                Tracked(points_to),
-                Tracked(metadata_perms),
+            let tracked current_perm = MetaSlot::meta_perm::<Link<M>>(points_to, metadata_perms);
+            let opt_prev_link: Option<*mut Link<M>> = vstd::raw_ptr::ptr_ref(
+                current as *const Link<M>,
+                Tracked(current_perm),
             ).prev;
 
             if let Some(prev_link) = opt_prev_link {
@@ -1357,40 +1429,40 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
                         reveal(LinkedListOwner::relate_region);
                     };
                 }
-                let tracked prev_points_to = regions.slots.tracked_borrow(prev_idx);
+                let tracked prev_points_to = *regions.slots.tracked_borrow(prev_idx);
                 let tracked prev_metadata_perm = owner.list_own.metadata_perms.tracked_borrow_mut(
                     nn - 1,
                 );
-                let prev_meta = borrow_meta_mut(
-                    prev,
-                    Tracked(prev_points_to),
-                    Tracked(prev_metadata_perm),
+                let tracked prev_meta_perm = MetaSlot::meta_perm_mut::<Link<M>>(
+                    prev_points_to,
+                    prev_metadata_perm,
                 );
+                let prev_meta = vstd::raw_ptr::ptr_mut_ref(prev, Tracked(prev_meta_perm));
                 prev_meta.next = Some(frame_ptr);
 
                 let ghost current_idx = meta_to_index(owner.list_own.list[nn].slot_vaddr);
-                let tracked current_points_to = regions.slots.tracked_borrow(current_idx);
+                let tracked current_points_to = *regions.slots.tracked_borrow(current_idx);
                 let tracked current_metadata_perm =
                     owner.list_own.metadata_perms.tracked_borrow_mut(nn);
-                let current_meta = borrow_meta_mut(
-                    current,
-                    Tracked(current_points_to),
-                    Tracked(current_metadata_perm),
+                let tracked current_meta_perm = MetaSlot::meta_perm_mut::<Link<M>>(
+                    current_points_to,
+                    current_metadata_perm,
                 );
+                let current_meta = vstd::raw_ptr::ptr_mut_ref(current, Tracked(current_meta_perm));
                 current_meta.prev = Some(frame_ptr);
             } else {
                 (#[verus_spec(with Tracked(frame_own))]
                 frame.meta_mut()).next = Some(current);
 
                 let ghost current_idx = meta_to_index(owner.list_own.list[nn].slot_vaddr);
-                let tracked current_points_to = regions.slots.tracked_borrow(current_idx);
+                let tracked current_points_to = *regions.slots.tracked_borrow(current_idx);
                 let tracked current_metadata_perm =
                     owner.list_own.metadata_perms.tracked_borrow_mut(nn);
-                let current_meta = borrow_meta_mut(
-                    current,
-                    Tracked(current_points_to),
-                    Tracked(current_metadata_perm),
+                let tracked current_meta_perm = MetaSlot::meta_perm_mut::<Link<M>>(
+                    current_points_to,
+                    current_metadata_perm,
                 );
+                let current_meta = vstd::raw_ptr::ptr_mut_ref(current, Tracked(current_meta_perm));
                 current_meta.prev = Some(frame_ptr);
                 self.list.front = Some(frame_ptr);
             }
@@ -1400,16 +1472,16 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
                 frame.meta_mut()).prev = Some(back);
 
                 let ghost back_idx = meta_to_index(owner.list_own.list[nn - 1].slot_vaddr);
-
-                let tracked back_points_to = regions.slots.tracked_borrow(back_idx);
+                proof {}
+                let tracked back_points_to = *regions.slots.tracked_borrow(back_idx);
                 let tracked back_metadata_perm = owner.list_own.metadata_perms.tracked_borrow_mut(
                     nn - 1,
                 );
-                let back_meta = borrow_meta_mut(
-                    back,
-                    Tracked(back_points_to),
-                    Tracked(back_metadata_perm),
+                let tracked back_meta_perm = MetaSlot::meta_perm_mut::<Link<M>>(
+                    back_points_to,
+                    back_metadata_perm,
                 );
+                let back_meta = vstd::raw_ptr::ptr_mut_ref(back, Tracked(back_meta_perm));
                 back_meta.next = Some(frame_ptr);
                 self.list.back = Some(frame_ptr);
             } else {
@@ -1448,14 +1520,13 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
         self.list.size += 1;
 
         proof {
-            let ghost insert_index = owner.index;
-            let ghost slot_vaddr = frame_own.meta_own.slot_vaddr;
-            let tracked list_entry = LinkOwner { slot_vaddr, in_list: list_id };
-            owner.list_own.list.tracked_insert(insert_index, list_entry);
-            owner.list_own.metadata_perms.tracked_insert(insert_index, frame_metadata_perm);
-            owner.list_own.list_id = list_id;
-            owner.index = insert_index + 1;
-            frame_own.meta_own = LinkOwner { slot_vaddr, in_list: list_id };
+            lemma_usage_of_held::<Link<M>>(frame_metadata_perm);
+            CursorOwner::<M>::tracked_list_insert(
+                owner,
+                &mut frame_own.meta_own,
+                frame_metadata_perm,
+                list_id,
+            );
             let oldl = owner0.list_own;
             let nn = owner0.index as int;
             let flink = frame_own.meta_own;
@@ -1523,7 +1594,7 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
     }
 }
 
-impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
+impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> LinkedList<M> {
     /// Releases every frame owned by the list.
     ///
     /// # Verified Properties
@@ -1539,6 +1610,9 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
     )
         requires
             self.wf(*old(owner)),
+            // The region-level form too, for the canonical front/back pointers
+            // the cursor inherits.
+            self.wf_region(*old(owner), *old(regions)),
             old(owner).inv(),
             old(regions).inv(),
             forall|i: int|
@@ -1717,13 +1791,13 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
 // #[verifier::external]
 // unsafe impl<M> Sync for LinkedList<M> where Link<M>: AnyFrameMeta {}
 /// A link in the linked list.
-pub struct Link<M: AnyFrameMeta + Repr<MetaSlotSmall>> {
-    pub next: Option<ReprPtr<MetaSlotStorage, Link<M>>>,
-    pub prev: Option<ReprPtr<MetaSlotStorage, Link<M>>>,
+pub struct Link<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> {
+    pub next: Option<*mut Link<M>>,
+    pub prev: Option<*mut Link<M>>,
     pub meta: M,
 }
 
-impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> Deref for Link<M> {
+impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> Deref for Link<M> {
     type Target = M;
 
     #[verus_spec(r => ensures *r == self.meta)]
@@ -1732,14 +1806,14 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> Deref for Link<M> {
     }
 }
 
-impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> DerefMut for Link<M> {
+impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> DerefMut for Link<M> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.meta
     }
 }
 
 } // verus!
-impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> Link<M> {
+impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> Link<M> {
     /// Creates a new linked list metadata.
     #[verus_verify(dual_spec, open)]
     #[verus_spec(returns Self::new(meta))]
@@ -1756,7 +1830,21 @@ verus! {
 
 // SAFETY: If `M::on_drop` reads the page using the provided `VmReader`,
 // the safety is upheld by the one who implements `AnyFrameMeta` for `M`.
-unsafe impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> AnyFrameMeta for Link<M> {
+// SAFETY: `Link<M>` is `Send` and `Sync` if `M` is `Send` and `Sync` because
+// we only access these unsafe cells when the frame is not shared. This is
+// enforced by `UniqueFrame`. (Needed now that the links are raw pointers
+// rather than addresses; upstream carries the same pair.)
+#[verifier::external]
+unsafe impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE> + Send> Send for Link<M> {
+
+}
+
+#[verifier::external]
+unsafe impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE> + Sync> Sync for Link<M> {
+
+}
+
+unsafe impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> AnyFrameMeta for Link<M> {
     open spec fn on_drop_pre(
         &self,
         reader: crate::mm::VmReader<'_, crate::mm::Infallible>,
@@ -1773,6 +1861,10 @@ unsafe impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> AnyFrameMeta for Link<M> {
         vm_io_owner: Tracked<&mut crate::specs::mm::io::VmIoOwner>,
     ) {
         self.meta.on_drop(reader, regions, vm_io_owner);
+    }
+
+    open spec fn is_untyped_spec(&self) -> bool {
+        self.meta.is_untyped_spec()
     }
 
     fn is_untyped(&self) -> bool {

@@ -2,9 +2,11 @@ pub mod entry_owners;
 pub mod owners;
 
 use vstd::prelude::*;
-use vstd_extra::{cast_ptr::Repr, drop_tracking::*};
+use vstd_extra::typing::tagged::MaxSize;
+use crate::specs::mm::frame::meta_owners::META_STORAGE_SIZE;
+use vstd_extra::drop_tracking::*;
 
-use crate::specs::mm::frame::meta_owners::{MetaSlotStorage, StoredPageTablePageMeta};
+use crate::specs::mm::frame::meta_owners::MetaSlotStorage;
 
 use crate::mm::{
     frame::Frame,
@@ -76,84 +78,14 @@ impl<'rcu, C: PageTableConfig> TrackDrop for PageTableGuard<'rcu, C> {
     }
 }
 
-impl<C: PageTableConfig> PageTablePageMeta<C> {
-    pub open spec fn into_spec(self) -> StoredPageTablePageMeta {
-        StoredPageTablePageMeta {
-            nr_children: self.nr_children,
-            stray: self.stray,
-            level: self.level,
-            lock: self.lock,
-        }
-    }
-
-    #[verifier::when_used_as_spec(into_spec)]
-    pub fn into(self) -> StoredPageTablePageMeta
-        returns
-            self.into_spec(),
-    {
-        StoredPageTablePageMeta {
-            nr_children: self.nr_children,
-            stray: self.stray,
-            level: self.level,
-            lock: self.lock,
-        }
-    }
-}
-
-impl StoredPageTablePageMeta {
-    pub open spec fn into_spec<C: PageTableConfig>(self) -> PageTablePageMeta<C> {
-        PageTablePageMeta::<C> {
-            nr_children: self.nr_children,
-            stray: self.stray,
-            level: self.level,
-            lock: self.lock,
-            _phantom: PhantomData,
-        }
-    }
-
-    #[verifier::when_used_as_spec(into_spec)]
-    pub fn into<C: PageTableConfig>(self) -> PageTablePageMeta<C>
-        returns
-            self.into_spec::<C>(),
-    {
-        PageTablePageMeta::<C> {
-            nr_children: self.nr_children,
-            stray: self.stray,
-            level: self.level,
-            lock: self.lock,
-            _phantom: PhantomData,
-        }
-    }
-}
-
 pub uninterp spec fn drop_tree_spec<C: PageTableConfig>(
     _page: Frame<PageTablePageMeta<C>>,
 ) -> Frame<PageTablePageMeta<C>>;
 
-impl<C: PageTableConfig> Repr<MetaSlotStorage> for PageTablePageMeta<C> {
-    open spec fn wf(r: MetaSlotStorage) -> bool {
-        matches!(r, MetaSlotStorage::PTNode(_))
-    }
-
-    open spec fn from_repr_spec(r: MetaSlotStorage) -> Self {
-        match r {
-            MetaSlotStorage::PTNode(node) => node.into::<C>(),
-            _ => arbitrary(),
-        }
-    }
-
-    fn to_repr(self) -> MetaSlotStorage {
-        MetaSlotStorage::PTNode(self.into())
-    }
-
+impl<C: PageTableConfig> MaxSize<{ META_STORAGE_SIZE }> for PageTablePageMeta<C> {
+    /// Axiomatized: a layout fact.
     #[verifier::external_body]
-    fn from_borrowed<'a>(r: &'a MetaSlotStorage) -> &'a Self {
-        unimplemented!()
-    }
-
-    #[verifier::external_body]
-    fn from_borrowed_mut<'a>(r: &'a mut MetaSlotStorage) -> &'a mut Self {
-        unimplemented!()
+    proof fn size_correct() {
     }
 }
 
