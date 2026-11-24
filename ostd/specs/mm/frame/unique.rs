@@ -1,5 +1,6 @@
 use vstd::prelude::*;
-use vstd_extra::{cast_ptr::*, ownership::*, prelude::*, raw_ptr::ExposedPointsTo};
+use vstd_extra::typing::tagged::MaxSize;
+use vstd_extra::{ownership::*, prelude::*, raw_ptr::ExposedPointsTo};
 
 use crate::specs::{
     arch::MAX_NR_PAGES,
@@ -21,7 +22,7 @@ use crate::mm::frame::{
 
 verus! {
 
-impl<M: AnyFrameMeta + ?Sized + Repr<MetaSlotStorage> + OwnerOf> UniqueFrame<M> {
+impl<M: AnyFrameMeta + ?Sized + MaxSize<META_STORAGE_SIZE> + OwnerOf> UniqueFrame<M> {
     #[verifier::inline]
     pub open spec fn slot_vaddr(self) -> Vaddr {
         self.ptr.addr()
@@ -55,7 +56,7 @@ impl<M: AnyFrameMeta + ?Sized + Repr<MetaSlotStorage> + OwnerOf> UniqueFrame<M> 
     }
 }
 
-impl<M: AnyFrameMeta + ?Sized + Repr<MetaSlotStorage> + OwnerOf> Inv for UniqueFrame<M> {
+impl<M: AnyFrameMeta + ?Sized + MaxSize<META_STORAGE_SIZE> + OwnerOf> Inv for UniqueFrame<M> {
     open spec fn inv(self) -> bool {
         &&& self.ptr_inv()
         &&& self.tracked_metadata_perm@ is Some
@@ -64,18 +65,20 @@ impl<M: AnyFrameMeta + ?Sized + Repr<MetaSlotStorage> + OwnerOf> Inv for UniqueF
 }
 
 //FIXME: why do we need a index here?
-pub tracked struct UniqueFrameOwner<M: AnyFrameMeta + ?Sized + Repr<MetaSlotStorage> + OwnerOf> {
+pub tracked struct UniqueFrameOwner<
+    M: AnyFrameMeta + ?Sized + MaxSize<META_STORAGE_SIZE> + OwnerOf,
+> {
     pub meta_own: M::Owner,
     pub ghost slot_index: int,
 }
 
-impl<M: AnyFrameMeta + ?Sized + Repr<MetaSlotStorage> + OwnerOf> Inv for UniqueFrameOwner<M> {
+impl<M: AnyFrameMeta + ?Sized + MaxSize<META_STORAGE_SIZE> + OwnerOf> Inv for UniqueFrameOwner<M> {
     open spec fn inv(self) -> bool {
         0 <= self.slot_index < MAX_NR_PAGES
     }
 }
 
-impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> OwnerOf for UniqueFrame<M> {
+impl<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE> + OwnerOf> OwnerOf for UniqueFrame<M> {
     type Owner = UniqueFrameOwner<M>;
 
     open spec fn wf(self, owner: Self::Owner) -> bool {
@@ -83,7 +86,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> OwnerOf for UniqueFrame<
     }
 }
 
-impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> UniqueFrame<M> {
+impl<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE> + OwnerOf> UniqueFrame<M> {
     pub open spec fn meta_wf(self, owner: UniqueFrameOwner<M>) -> bool {
         typed_meta_wf::<M>(self.slot_perm(), self.metadata_perm())
     }
@@ -110,7 +113,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> UniqueFrame<M> {
     }
 }
 
-impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> UniqueFrameOwner<M> {
+impl<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE> + OwnerOf> UniqueFrameOwner<M> {
     pub open spec fn meta_wf(self, regions: MetaRegionOwners) -> bool {
         typed_meta_wf::<M>(
             *regions.slots[self.slot_index],
@@ -137,6 +140,20 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> UniqueFrameOwner<M> {
         &&& regions.ref_count(self.slot_index) == REF_COUNT_UNIQUE
         &&& regions.slot_owners[self.slot_index].usage
             == regions.slot_owners[self.slot_index].metadata_perm().usage()
+    }
+
+    pub open spec fn from_unused_owner(meta_own: M::Owner, slot_index: int) -> Self {
+        Self { meta_own, slot_index }
+    }
+
+    pub proof fn tracked_from_unused_owner(
+        tracked meta_own: M::Owner,
+        slot_index: int,
+    ) -> (tracked res: Self)
+        returns
+            Self::from_unused_owner(meta_own, slot_index),
+    {
+        Self { meta_own, slot_index }
     }
 }
 

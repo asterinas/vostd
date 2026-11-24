@@ -866,10 +866,7 @@ impl<'a> CursorMut<'a> {
                 //debug_assert_eq!(va, start_va);
                 let old_frame = item.frame;
 
-                self.flusher.issue_tlb_flush_with(
-                    TlbFlushOp::Address(start_va),
-                    old_frame.into_dyn(),
-                );
+                self.flusher.issue_tlb_flush_with(TlbFlushOp::Address(start_va), old_frame.into());
                 #[verus_spec(with Tracked(tlb_model))]
                 self.flusher.dispatch_tlb_flush();
             },
@@ -1085,7 +1082,7 @@ impl<'a> CursorMut<'a> {
                         mapping_set_lemmas::lemma_mapping_set_cardinality_fits_usize(removed);
                     }
                     num_unmapped += 1;
-                    self.flusher.issue_tlb_flush_with(TlbFlushOp::Address(va), frame.into_dyn());
+                    self.flusher.issue_tlb_flush_with(TlbFlushOp::Address(va), frame.into());
                 },
                 PageTableFrag::StrayPageTable { pt, va, len, num_frames } => {
                     proof {
