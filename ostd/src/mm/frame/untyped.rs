@@ -6,7 +6,6 @@
 //! the declaration of untyped frames and segments, and the implementation of
 //! extra functionalities (such as [`VmIo`]) for them.
 use vstd::prelude::*;
-use vstd_extra::ownership::OwnerOf;
 
 use crate::specs::{
     arch::{lemma_max_paddr_range, lemma_paddr_to_vaddr_properties},
@@ -38,9 +37,7 @@ pub trait AnyUFrameMeta: AnyFrameMeta {
 /// untyped frame metadata.
 ///
 /// The usage of this frame will not be changed while this object is alive.
-/// Verus doesn't let us do very much with `dyn` traits, so instead of a `dyn AnyFrameMeta`
-/// we use `MetaSlotStorage`, a type that is a tagged union of the metadata types we've worked with so far.
-pub type UFrame = Frame<MetaSlotStorage>;
+pub type UFrame = Frame<dyn AnyUFrameMeta>;
 
 /// Makes a structure usable as untyped frame metadata.
 ///
@@ -91,7 +88,7 @@ pub trait UntypedMem {
 }
 
 #[verus_verify]
-impl<M: AnyUFrameMeta + OwnerOf> Segment<M> {
+impl<M: AnyUFrameMeta + ?Sized> Segment<M> {
     #[inline(always)]
     #[verus_spec(r =>
         with

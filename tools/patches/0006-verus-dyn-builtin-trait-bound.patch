@@ -1,0 +1,149 @@
+diff --git a/source/rust_verify_test/tests/traits_dyn.rs b/source/rust_verify_test/tests/traits_dyn.rs
+--- a/source/rust_verify_test/tests/traits_dyn.rs
++++ b/source/rust_verify_test/tests/traits_dyn.rs
+@@ -1032,3 +1032,67 @@ test_verify_one_file! {
+         fn test(x: &dyn Q) { needs_p::<u8, _>(x); needs_p::<u16, _>(x); }
+     } => Ok(())
+ }
++
++// The built-in impl `dyn T: T` must satisfy trait bounds in impl selection, not
++// only at call sites: a trait impl bounded by `M: T` has to unfold at `M = dyn T`.
++test_verify_one_file! {
++    #[test] dyn_bound_trait_impl_unfolds verus_code! {
++        pub trait A { fn a(&self); }
++        pub struct W<'a, M: ?Sized>(pub &'a M);
++        pub trait R { spec fn p(&self) -> bool; }
++        impl<M: A + ?Sized> R for W<'_, M> { open spec fn p(&self) -> bool { true } }
++        proof fn test(w: W<'_, dyn A>) { assert(w.p()); }
++    } => Ok(())
++}
++
++test_verify_one_file! {
++    #[test] dyn_bound_trait_impl_unfolds_via_supertrait verus_code! {
++        pub trait A { fn a(&self); }
++        pub trait B: A { fn b(&self); }
++        pub struct W<'a, M: ?Sized>(pub &'a M);
++        pub trait R { spec fn p(&self) -> bool; }
++        impl<M: A + ?Sized> R for W<'_, M> { open spec fn p(&self) -> bool { true } }
++        proof fn test(w: W<'_, dyn B>) { assert(w.p()); }
++    } => Ok(())
++}
++
++test_verify_one_file! {
++    #[test] dyn_bound_trait_impl_exec_ensures verus_code! {
++        pub trait A { fn a(&self); }
++        pub struct W<'a, M: ?Sized>(pub &'a M, pub u64);
++        pub trait R { spec fn p(&self) -> u64; fn get(&self) -> (r: u64) ensures r == self.p(); }
++        impl<M: A + ?Sized> R for W<'_, M> {
++            open spec fn p(&self) -> u64 { self.1 }
++            fn get(&self) -> (r: u64) { self.1 }
++        }
++        fn test(w: &W<'_, dyn A>) { let r = w.get(); assert(r == w.1); }
++    } => Ok(())
++}
++
++// The axiom adds no facts beyond the bound itself.
++test_verify_one_file! {
++    #[test] dyn_bound_trait_impl_no_false verus_code! {
++        pub trait A { fn a(&self); }
++        pub struct W<'a, M: ?Sized>(pub &'a M);
++        pub trait R { spec fn p(&self) -> bool; }
++        impl<M: A + ?Sized> R for W<'_, M> { open spec fn p(&self) -> bool { true } }
++        proof fn test(w: W<'_, dyn A>) {
++            assert(w.p());
++            assert(false); // FAILS
++        }
++    } => Err(err) => assert_one_fails(err)
++}
++
++// Limitation: traits with type parameters get no `dyn T: T` bound, since it would
++// have to be guarded by the trait's bounds on its parameters.
++test_verify_one_file! {
++    #[test] dyn_bound_trait_impl_generic_trait_unsupported verus_code! {
++        pub trait P<X> { fn a(&self, x: X); }
++        pub struct W<'a, M: ?Sized>(pub &'a M);
++        pub trait R { spec fn p(&self) -> bool; }
++        impl<M: P<u8> + ?Sized> R for W<'_, M> { open spec fn p(&self) -> bool { true } }
++        proof fn test(w: W<'_, dyn P<u8>>) {
++            assert(w.p()); // FAILS
++        }
++    } => Err(err) => assert_one_fails(err)
++}
+diff --git a/source/vir/src/ast_simplify.rs b/source/vir/src/ast_simplify.rs
+--- a/source/vir/src/ast_simplify.rs
++++ b/source/vir/src/ast_simplify.rs
+@@ -1831,6 +1831,19 @@ pub fn merge_krates(
+     merged_traits: &crate::traits::MergedTraits,
+ ) -> Result<Krate, VirErr> {
+     let merged_arch = krate_merge_arch(&krates[0], &krates[1..])?;
++    // `merged_traits` is built before `set_krate_dyn_compatibility` runs on the
++    // current crate, so its copies of this crate's traits have no
++    // `dyn_compatible`. Take it from whichever input crate computed it; that
++    // function already rejects crates that disagree.
++    let mut dyn_compatible: std::collections::HashMap<Path, Arc<crate::ast::DynCompatible>> =
++        std::collections::HashMap::new();
++    for k in krates.iter() {
++        for tr in k.traits.iter() {
++            if let Some(d) = &tr.x.dyn_compatible {
++                dyn_compatible.entry(tr.x.name.clone()).or_insert_with(|| d.clone());
++            }
++        }
++    }
+     let mut krates = krates.into_iter();
+     let mut kratex: KrateX = (*krates.next().expect("at least one crate")).clone();
+     kratex.arch = merged_arch;
+@@ -1860,6 +1873,13 @@ pub fn merge_krates(
+         kratex.path_as_rust_names.extend(path_as_rust_names.clone());
+     }
+     kratex.traits = merged_traits.traits.clone();
++    for tr in kratex.traits.iter_mut() {
++        if tr.x.dyn_compatible.is_none() {
++            if let Some(d) = dyn_compatible.get(&tr.x.name) {
++                Arc::make_mut(tr).x.dyn_compatible = Some(d.clone());
++            }
++        }
++    }
+     kratex.trait_impls = merged_traits.trait_impls.clone();
+     Ok(Arc::new(kratex))
+ }
+diff --git a/source/vir/src/traits.rs b/source/vir/src/traits.rs
+--- a/source/vir/src/traits.rs
++++ b/source/vir/src/traits.rs
+@@ -1201,6 +1201,37 @@ pub fn trait_decls_to_air(ctx: &Ctx, krate: &crate::sst::KrateSst) -> Commands {
+             commands.push(Arc::new(CommandX::Global(decl_to_dyn)));
+             commands.push(Arc::new(CommandX::Global(decl_dyn_val)));
+ 
++            // A0: the built-in impl `dyn T: T`.
++            //   tr_bound%T(DYN%T)
++            //
++            // Every user impl gets its tr_bound axiom from trait_impl_to_air; this
++            // one has no impl item, so without it a trait impl bounded by `M: T`
++            // says nothing at `M = dyn T` (inherent items are unaffected, since
++            // they carry no tr_bound guard). The supertrait axioms of
++            // trait_bound_axioms then give `dyn T: U` for each supertrait `U`.
++            //
++            // Sound for the traits compute_dyn_compatibility accepts: those
++            // conditions are what make `dyn T` behave as an implementation of `T`.
++            // Restricted further to traits with no type parameters or associated
++            // types. With a parameter `A`, the axiom would have to be guarded by
++            // the trait's bounds on `A` (an unguarded `forall A. tr_bound%T(DYN%T(A), A)`
++            // would imply them for every `A`), and `dyn T` fixes each associated
++            // type, which `DYN%T` does not record.
++            if tr.x.typ_params.is_empty()
++                && tr.x.assoc_typs.is_empty()
++                && matches!(tr.x.dyn_compatible.as_deref(), Some(crate::ast::DynCompatible::Accept))
++            {
++                let dyn_self =
++                    Arc::new(TypX::Dyn(tr.x.name.clone(), Arc::new(vec![]), Arc::new(vec![])));
++                if let Some(bound) = trait_bound_to_air(
++                    ctx,
++                    &TraitId::Path(tr.x.name.clone()),
++                    &Arc::new(vec![dyn_self]),
++                ) {
++                    commands.push(Arc::new(CommandX::Global(mk_unnamed_axiom(bound))));
++                }
++            }
++
+             // Typing axiom for to_dyn:
+             //   forall Self, A1..Am, x. has_type(x, Self) ==>
+             //     has_type(to_dyn%T(Self, A1..Am, x), DYN%T(A1..Am))

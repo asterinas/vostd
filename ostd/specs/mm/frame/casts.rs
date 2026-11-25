@@ -72,6 +72,12 @@ pub axiom fn axiom_reparam_perm_between<A: AnyFrameMeta, B: AnyFrameMeta>(p: Met
         }),
 ;
 
+/// Widening an untyped erasure to the general one leaves the permission alone.
+pub axiom fn axiom_reparam_perm_widen_untyped(p: FracMetadataPerm)
+    ensures
+        reparam_perm::<dyn AnyUFrameMeta, dyn AnyFrameMeta, FracMetadataPerm>(p) == p,
+;
+
 /// Erasing an *untyped* metadata type leaves the permission alone.
 pub axiom fn axiom_reparam_perm_erase_untyped<M: AnyUFrameMeta>(p: Seq<FrameRawPerms>)
     ensures
@@ -149,6 +155,18 @@ pub proof fn axiom_frame_erase_transmutable<M: AnyFrameMeta>(f: Frame<M>)
 pub proof fn axiom_frame_recover_transmutable<M: AnyFrameMeta>(f: Frame<dyn AnyFrameMeta>)
     ensures
         can_transmute::<Frame<dyn AnyFrameMeta>, Frame<M>>(f),
+{
+}
+
+/// Widening an untyped erased frame to the general erasure is a valid transmute.
+///
+/// [`axiom_frame_reparam`]'s layout argument again: both sides are one
+/// `PPtr<MetaSlot>` once ghost fields are erased. `dyn AnyUFrameMeta` has
+/// `AnyFrameMeta` as a supertrait, so the conversion is one Rust would accept.
+#[verifier::external_body]
+pub proof fn axiom_frame_widen_untyped_transmutable(f: Frame<dyn AnyUFrameMeta>)
+    ensures
+        can_transmute::<Frame<dyn AnyUFrameMeta>, Frame<dyn AnyFrameMeta>>(f),
 {
 }
 

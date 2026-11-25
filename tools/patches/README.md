@@ -3,7 +3,7 @@
 Local changes to the `tools/verus` checkout, carried as patch files so a build is
 always *an upstream commit plus a reviewable set of files*.
 
-**Five** patches applied and one parked beside them, all against
+**Six** patches applied and one parked beside them, all against
 **`asterinas/verus`, branch `main`, commit
 `025d77f2`** — which pins **Rust 1.100.0**, so `rust-toolchain.toml` moved with
 it (1.99.1 → 1.100.0).
@@ -107,8 +107,9 @@ column says what each one buys rather than which feature used to select it.
 | `0003-verus-dyn-reject-diagnostics.patch` | name which `dyn` feature is unsupported, and why | diagnostics only |
 | `0004-verus-type-identity.patch` | the `TypeTag` encoding and identity — `type_id::<T>()` for a type, `type_id_of(x)` for a value, related by A1 — plus `vstd/std_specs/any.rs`, and `type_id` of a trait object type as an error rather than a tag nothing relates | `recorded_meta_id` and tagged storage; the erased identity `dyn_meta` and `axiom_untyped_recorded_by_id` report; both sides of the downcast guard; keeping identity honest where the encoding cannot distinguish |
 | `0005-verus-any-surface.patch` | `core::any::Any` declared with no methods, so `dyn Any` is a legal type; `is`, `dyn_value` and the downcasts specified | `AnyFrameMeta: Any` and the downcast guard, as upstream writes them |
+| `0006-verus-dyn-builtin-trait-bound.patch` | the `tr_bound` fact for the built-in impl `dyn T: T`, so a trait impl bounded by `M: T` unfolds at `M = dyn T`; and `dyn_compatible` surviving `merge_krates` for the current crate's traits | `UFrame = Frame<dyn AnyUFrameMeta>` (its `RCClone` specs), `Segment<dyn _>::inv()`, and every other bounded trait impl used at a `dyn` type |
 
-All five apply with a plain `git apply` to a pristine checkout of that commit,
+All six apply with a plain `git apply` to a pristine checkout of that commit,
 in order, and together reproduce the tree the counts below were measured
 against.
 
@@ -662,6 +663,49 @@ level -- the view does not determine it. Four conjuncts, no proof bodies:
   `inv` alone left the loops still failing.
 - the two loop invariants gain `btree_map_wf(freelist)`.
 
+## `0006`: the built-in `dyn T: T` bound
+
+Added 2026-11-25, on top of `0001`-`0005` unchanged.
+
+**The gap.** A trait impl's facts are guarded by its bounds: for
+`impl<M: A + ?Sized> R for W<M>`, the definition axiom of `R::p` at `W<M>`
+holds under `tr_bound%A(M)`. User impls assert their own `tr_bound` facts
+(`trait_impl_to_air`), but the built-in `dyn A: A` has no impl item, and
+`rust_to_vir_base` records nothing for `ImplSource::Builtin(Object)`. So at
+`M = dyn A` the guard is never discharged and the impl says nothing, although
+the call itself resolves to it. Inherent items carry no such guard, which is
+why the gap went unnoticed: `Segment<dyn AnyUFrameMeta>`'s inherent methods
+worked, while `Frame<dyn AnyUFrameMeta>`'s `RCClone` did not unfold.
+
+**The axiom.** `tr_bound%T(DYN%T)`, emitted beside `DYN%T`'s other declarations
+in `trait_decls_to_air`. The supertrait axioms of `trait_bound_axioms` then give
+`dyn T: U` for each supertrait `U` -- which is how `dyn AnyUFrameMeta` reaches
+`AnyFrameMeta`.
+
+It is emitted only for traits that `compute_dyn_compatibility` **accepts**. Its
+conditions (spec methods without `ensures`, exec/tracked receivers, `Self` only
+as the receiver in contracts, no unsized blanket impl) are what make `dyn T`
+behave as an implementation of `T`, so the bound claims nothing a real impl
+would not. It is further restricted to traits with **no type parameters and no
+associated types**: with a parameter the fact would need guarding by the
+trait's bounds on it (`forall A. tr_bound%T(DYN%T(A), A)` unguarded would imply
+them for every `A`), and `dyn T` fixes each associated type, which `DYN%T` does
+not record. `dyn_bound_trait_impl_generic_trait_unsupported` pins that
+limitation.
+
+**The latent bug it exposed.** The axiom first had no effect: every local
+trait reached verification with `dyn_compatible: None`. `merge_krates` replaces
+the crate's traits with `merged_traits.traits`, built from `krate_without_funs`
+*before* `set_krate_dyn_compatibility` runs, so only imported traits kept a
+value. `merge_krates` now fills the field in from whichever input crate computed
+it; `set_krate_dyn_compatibility` already rejects crates that disagree.
+
+**Measured.** Toolchain `vstd` **2354 verified, 0 errors**. `traits_dyn` 55
+(the five new cases: unfolding at `dyn A`, through a supertrait, an exec
+`ensures`, a no-`false` check, and the generic-trait limitation), `traits` 230,
+`traits_modules` 37, `any` 10, `type_id` 29, all 0 failed. Downstream, `ostd`
+**1728 verified, 0 errors** with `UFrame = Frame<dyn AnyUFrameMeta>`.
+
 ## Applying to a fresh checkout
 
     git -C tools/verus apply $PWD/tools/patches/0001-verus-dyn-supertrait-impls.patch
@@ -669,6 +713,7 @@ level -- the view does not determine it. Four conjuncts, no proof bodies:
     git -C tools/verus apply $PWD/tools/patches/0003-verus-dyn-reject-diagnostics.patch
     git -C tools/verus apply $PWD/tools/patches/0004-verus-type-identity.patch
     git -C tools/verus apply $PWD/tools/patches/0005-verus-any-surface.patch
+    git -C tools/verus apply $PWD/tools/patches/0006-verus-dyn-builtin-trait-bound.patch
 
 Then rebuild — both steps, in `tools/verus/source`:
 
@@ -691,7 +736,7 @@ works here at all without `vargo`.
 `verus-irc11.patch`, the file beside these, is unrelated to them: it is driven by
 `tools/bootstrap-verus-irc11.sh` and `.github/workflows/ci-irc11.yml`, which pin
 their own Verus commit (`VERUS_BASE_COMMIT`) and apply that one patch to it.
-These five follow the same convention -- a patch file in this directory,
+These six follow the same convention -- a patch file in this directory,
 applied to a pinned checkout -- but they are applied *for* you:
 `cargo dv bootstrap` and `cargo dv upgrade` apply every `NNNN-*.patch` in this
 directory, in numeric order, before building Verus. Add or remove one and

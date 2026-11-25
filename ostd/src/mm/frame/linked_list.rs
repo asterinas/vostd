@@ -9,7 +9,7 @@ use vstd::{prelude::*, seq_lib::*, simple_pptr::*};
 use vstd_extra::substructural::{cell::CellBorrow, struct_field::StructToField};
 use vstd_extra::{
     ownership::*,
-    raw_ptr::{ptr_mut_from_addr, ptr_mut_ref, ptr_mut_ref_via, ptr_ref, ptr_ref_via},
+    raw_ptr::{ptr_mut_from_addr, ptr_mut_ref, ptr_ref},
     typing::tagged::MaxSize,
 };
 
@@ -1871,7 +1871,7 @@ unsafe impl<M: AnyFrameMeta + MaxSize<LINK_INNER_SIZE>> AnyFrameMeta for Link<M>
         self.meta.is_untyped()
     }
 
-    uninterp spec fn vtable_ptr(&self) -> usize;
+    uninterp spec fn vtable_ptr(&self) -> crate::mm::frame::meta::FrameMetaVtablePtr;
 }
 
 } // verus!
