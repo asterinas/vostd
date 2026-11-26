@@ -33,8 +33,8 @@ pub struct MockUFrameMeta {
     value: u32,
 }
 
-/* impl_untyped_frame_meta_for!(MockUFrameMeta); */
 } // verus!
+crate::impl_untyped_frame_meta_for!(MockUFrameMeta);
 // These tests assume sufficient memory for each marked frame allocation.
 macro_rules! assume_frame_alloc_succeeds {
     ($regions:expr, $alloc:expr) => {{

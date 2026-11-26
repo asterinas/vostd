@@ -943,26 +943,70 @@ impl<M: AnyFrameMeta> From<Frame<M>> for Frame<dyn AnyFrameMeta> {
     }
 }
 
-} // verus!
-/*
-
-impl TryFrom<Frame<dyn AnyFrameMeta>> for UFrame {
-    type Error = Frame<dyn AnyFrameMeta>;
-
+/// The erased-to-untyped frame downcast.
+///
+/// Inherent rather than upstream's `TryFrom`, for [`Frame::<M>::try_from`]'s
+/// reason: it needs `dyn_frame.inv()` for [`Frame::dyn_meta`], and a trait
+/// method impl cannot require it. `UFrame::try_from(dyn_frame)` is upstream's
+/// call unchanged. Compare `USegment::try_from`.
+impl Frame<dyn AnyUFrameMeta> {
     /// Tries converting a [`Frame<dyn AnyFrameMeta>`] into [`UFrame`].
     ///
     /// If the usage of the frame is not the same as the expected usage, it will
     /// return the dynamic frame itself as is.
-    fn try_from(dyn_frame: Frame<dyn AnyFrameMeta>) -> Result<Self, Self::Error> {
-        if dyn_frame.dyn_meta().is_untyped() {
+    ///
+    /// # Verified Properties
+    /// ## Preconditions
+    /// - the frame satisfies its invariant.
+    ///
+    /// ## Postconditions
+    /// - `Ok` implies the recorded metadata is untyped, and the result keeps the
+    ///   frame's pointer, permissions and invariant;
+    /// - `Err` returns the input unchanged.
+    ///
+    /// An implication rather than [`Frame::<M>::try_from`]'s exact spec, because
+    /// [`AnyFrameMeta::is_untyped`] is only sound with respect to
+    /// `is_untyped_spec`.
+    pub fn try_from(dyn_frame: Frame<dyn AnyFrameMeta>) -> (r: Result<
+        Self,
+        Frame<dyn AnyFrameMeta>,
+    >)
+        requires
+            dyn_frame.inv(),
+        ensures
+            r is Ok ==> {
+                &&& id_is_untyped(dyn_frame.meta_type_id())
+                &&& r->Ok_0.ptr == dyn_frame.ptr
+                &&& r->Ok_0.slot_perm() == dyn_frame.slot_perm()
+                &&& r->Ok_0.frac_metadata_perm() == dyn_frame.frac_metadata_perm()
+                &&& r->Ok_0.inv()
+            },
+            r is Err ==> r->Err_0 == dyn_frame,
+    {
+        let meta = dyn_frame.dyn_meta();
+        let untyped = meta.is_untyped();
+        proof {
+            axiom_untyped_recorded_by_id(meta);
+            dyn_frame.lemma_inv_parts();
+        }
+        if untyped {
+            proof {
+                axiom_frame_narrow_untyped_transmutable(dyn_frame);
+                axiom_frame_reparam::<dyn AnyFrameMeta, dyn AnyUFrameMeta>(dyn_frame);
+                axiom_reparam_perm_narrow_untyped_frame(dyn_frame.tracked_metadata_perm@->0);
+            }
             // SAFETY: The metadata is coerceable and the struct is transmutable.
-            Ok(unsafe { core::mem::transmute::<Frame<dyn AnyFrameMeta>, UFrame>(dyn_frame) })
+            let res = unsafe { core::mem::transmute::<Frame<dyn AnyFrameMeta>, UFrame>(dyn_frame) };
+            proof {
+                res.lemma_inv_from_parts();
+            }
+            Ok(res)
         } else {
             Err(dyn_frame)
         }
     }
-}*/
-verus! {
+}
+
 
 /// Increases the reference count of the frame by one.
 ///

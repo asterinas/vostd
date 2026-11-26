@@ -122,24 +122,8 @@ impl MaxSize<{ LINK_INNER_SIZE }> for MockUFrameMeta {
 }
 
 // SAFETY: The default `on_drop` callback does not access frame memory.
-unsafe impl AnyFrameMeta for MockUFrameMeta {
-    uninterp spec fn vtable_ptr(&self) -> usize;
-
-    fn is_untyped(&self) -> bool
-        returns
-            true,
-    {
-        true
-    }
-}
-
-impl crate::mm::frame::untyped::AnyUFrameMeta for MockUFrameMeta {
-
-}
-
-// SAFETY: The default `on_drop` callback does not access frame memory.
 unsafe impl AnyFrameMeta for MockFrameMeta {
-    uninterp spec fn vtable_ptr(&self) -> usize;
+    uninterp spec fn vtable_ptr(&self) -> crate::mm::frame::meta::FrameMetaVtablePtr;
 }
 
 impl MetaSlotStorage {

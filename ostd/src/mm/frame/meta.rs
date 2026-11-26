@@ -471,18 +471,48 @@ pub fn ptr_ref_dyn_meta<'a>(
     unsafe { &*ptr }
 }
 
+/// Borrows the metadata a slot holds as `&dyn AnyFrameMeta`, through a
+/// *borrowed* permission.
+///
+/// [`Frame::dyn_meta`] without the `Frame`: a segment being downcast hands its
+/// permissions to the result, so it cannot spare the owned `FrameRawPerms` that
+/// a `Frame` would need. The trusted step is [`ptr_ref_dyn_meta`]'s.
+///
+/// # Verified Properties
+/// ## Preconditions
+/// - the permission satisfies its invariant;
+/// - `slot_vaddr` is the slot the permission covers.
+/// ## Postconditions
+/// - the result's dynamic type is the one the permission records.
+pub fn dyn_meta_at<'a>(
+    slot_vaddr: Vaddr,
+    Tracked(perm): Tracked<&'a crate::specs::mm::frame::frame_specs::FrameRawPerms>,
+) -> (r: &'a dyn AnyFrameMeta)
+    requires
+        perm.inv(),
+        slot_vaddr == perm.slot_vaddr(),
+    ensures
+        type_id_of(r) == perm.metadata_perm.resource().meta_type_id,
+{
+    let tracked slot_perm: &'a ExposedPointsTo<MetaSlot> = perm.slot_perm;
+    let tracked metadata_perm = perm.metadata_perm.tracked_borrow();
+    let ptr: *const MetaSlot = ptr_from_addr(slot_vaddr, Tracked(slot_perm));
+    let slot = ptr_ref(ptr, Tracked(slot_perm));
+    // SAFETY: The metadata is initialized and valid.
+    let meta_ptr = unsafe {
+        #[verus_spec(with Tracked(slot_perm), Tracked(metadata_perm))]
+        slot.dyn_meta_ptr()
+    };
+    /* `vstd` has no permission for a `dyn` pointee; see `ptr_ref_dyn_meta`.
+     * Origin Rust: unsafe { &*slot.dyn_meta_ptr() }
+     */
+    ptr_ref_dyn_meta(meta_ptr, Tracked(slot_perm), Tracked(metadata_perm))
+}
+
 /// Reads whether the metadata a slot holds describes untyped memory.
 ///
-/// Takes a *borrowed* permission: a segment being downcast hands its permissions
-/// to the result, so it cannot spare the owned `FrameRawPerms` that
-/// [`Frame::dyn_meta`] would need. Sound rather than exact, matching
-/// [`AnyFrameMeta::is_untyped`].
-///
-/// Trusted and unimplemented. [`MetaSlot::dyn_meta_ptr`] gives the `&dyn` to
-/// dispatch on, but, as in [`Frame::dyn_meta`], dereferencing it cannot be
-/// checked. The address is carried, and tied to the permission, so the body
-/// can be written on top of `dyn_meta_ptr`.
-#[verifier::external_body]
+/// [`dyn_meta_at`] followed by [`AnyFrameMeta::is_untyped`]. Sound rather than
+/// exact, matching `is_untyped`.
 pub fn is_untyped_at(
     slot: PPtr<MetaSlot>,
     Tracked(perm): Tracked<&crate::specs::mm::frame::frame_specs::FrameRawPerms>,
@@ -495,7 +525,12 @@ pub fn is_untyped_at(
             perm.metadata_perm.resource().meta_type_id,
         ),
 {
-    unimplemented!()
+    let meta = dyn_meta_at(slot.addr(), Tracked(perm));
+    let r = meta.is_untyped();
+    proof {
+        crate::specs::mm::frame::meta_owners::axiom_untyped_recorded_by_id(meta);
+    }
+    r
 }
 
 #[verus_verify]
