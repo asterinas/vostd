@@ -14,6 +14,8 @@
 //! address in the kernel space. So finding the metadata of a frame often
 //! comes with no costs since the translation is a simple arithmetic operation.
 use vstd::prelude::*;
+use vstd_extra::substructural::{cell::CellBorrow, struct_field::StructToField};
+use vstd_extra::typing::tagged::{MaxSize, TaggedArray};
 
 verus! {
 
@@ -76,6 +78,10 @@ pub(crate) mod mapping {
 }
 
 } // verus!
+// `AnyFrameMeta: Any` is part of the trait's declaration, and `#[cfg]` is not
+// honoured inside `verus!`, so this import cannot be gated either.
+use core::any::Any;
+use core::any::TypeId;
 use vstd::{
     atomic::{PAtomicU64, PermissionU64},
     cell::pcell_maybe_uninit,
@@ -83,7 +89,6 @@ use vstd::{
     simple_pptr::PPtr,
 };
 use vstd_extra::{
-    cast_ptr::{Repr, ReprPtr},
     ownership::*,
     prelude::*,
     raw_ptr::{ExposedPointsTo, ptr_from_addr, ptr_ref},
@@ -97,7 +102,6 @@ use crate::specs::{
 
 use core::{
     alloc::Layout,
-    any::Any,
     cell::UnsafeCell,
     fmt::Debug,
     marker::PhantomData,
@@ -158,8 +162,8 @@ pub struct MetaSlot {
     /// placeholder for the metadata of a frame.
     // storage: UnsafeCell<[u8; FRAME_METADATA_MAX_SIZE]>
     /// # Verification Design
-    /// We model the metadata of the slot as a `MetaSlotStorage`, which is a tagged union of the different
-    /// types of metadata defined in the development.
+    /// We model the metadata of the slot as a `MetaSlotStorage`, which is
+    /// an array of bytes with a ghost tag indicating which type it currently holds
     pub storage: pcell_maybe_uninit::PCell<MetaSlotStorage>,
     /// The reference count of the page.
     ///
@@ -181,10 +185,11 @@ pub struct MetaSlot {
     // See initialization in `alloc_meta_frames`.
     pub ref_count: PAtomicU64,
     /// The virtual table that indicates the type of the metadata.
-    /// VERUS LIMITATION: Currently we do not verify this because
-    /// of the dependency on the `dyn Trait` pattern. But we can revisit it now that `dyn Trait` is supported by Verus.
     // pub vtable_ptr: UnsafeCell<MaybeUninit<FrameMetaVtablePtr>>,
-    pub vtable_ptr: PPtr<usize>,
+    /// # Verification Design
+    /// A `PPtr` in place of the `UnsafeCell<MaybeUninit<..>>`, like the other
+    /// fields; its permission is [`MetadataPerm::vtable_ptr_perm`].
+    pub vtable_ptr: PPtr<FrameMetaVtablePtr>,
     /// This is only accessed by [`crate::mm::frame::linked_list`].
     /// It stores 0 if the frame is not in any list, otherwise it stores the
     /// ID of the list.
@@ -202,7 +207,51 @@ pub const REF_COUNT_UNIQUE: u64 = u64::MAX - 1;
 
 pub const REF_COUNT_MAX: u64 = i64::MAX as u64;
 
-type FrameMetaVtablePtr = core::ptr::DynMetadata<dyn AnyFrameMeta>;
+// type FrameMetaVtablePtr = core::ptr::DynMetadata<dyn AnyFrameMeta>;
+/// The vtable of a slot's metadata, as a `dyn AnyFrameMeta`.
+///
+/// # Verification Design
+/// Upstream this is a type alias for the `DynMetadata`. Here it is an opaque
+/// newtype around one, identical in layout. Verus rejects a datatype that
+/// reaches `dyn AnyFrameMeta` while the trait reaches the datatype back -- and
+/// it does, since `AnyFrameMeta::on_drop` takes [`MetaRegionOwners`], which
+/// holds [`MetadataPerm`], which holds a permission for this type. Opaque, the
+/// type hides the `dyn` from that check. Specifications only ever compare
+/// vtables for equality, which needs no fields.
+#[verifier::external_body]
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct FrameMetaVtablePtr(core::ptr::DynMetadata<dyn AnyFrameMeta>);
+
+impl FrameMetaVtablePtr {
+    /// The concrete type this vtable belongs to.
+    ///
+    /// Set by [`vtable_ptr_of`], the only constructor, and read back by
+    /// [`ptr_ref_dyn_meta`]. [`MetaSlot::perms_related`] ties it to the
+    /// metadata permission's recorded type.
+    pub uninterp spec fn type_id(self) -> TypeId;
+
+    /// This vtable as pointer metadata, which is what [`Self::attach`] puts in
+    /// the pointer it returns.
+    pub uninterp spec fn dyn_metadata(self) -> core::ptr::DynMetadata<dyn AnyFrameMeta>;
+
+    /// Attaches this vtable to a data pointer, making a `dyn AnyFrameMeta`
+    /// pointer with the data pointer's address and provenance.
+    ///
+    /// TRUSTED: the body is [`core::ptr::from_raw_parts_mut`], and its
+    /// specification is that function's documentation.
+    #[verifier::external_body]
+    pub fn attach<U>(self, data: *mut U) -> (res: *mut dyn AnyFrameMeta)
+        ensures
+            res@.addr == data@.addr,
+            res@.provenance == data@.provenance,
+            res@.metadata == self.dyn_metadata(),
+        opens_invariants none
+        no_unwind
+    {
+        core::ptr::from_raw_parts_mut(data, self.0)
+    }
+}
 
 /// All frame metadata types must implement this trait.
 ///
@@ -220,8 +269,7 @@ type FrameMetaVtablePtr = core::ptr::DynMetadata<dyn AnyFrameMeta>;
 ///
 /// If `on_drop` reads the page using the provided `VmReader`, the
 /// implementer must ensure that the frame is safe to read.
-pub unsafe trait AnyFrameMeta:   /*Any +*/
-Send + Sync {
+pub unsafe trait AnyFrameMeta: Any + Send + Sync {
     /// Per-impl precondition for [`Self::on_drop`]. Default is `true`.
     /// Impls that need richer caller-side invariants (e.g. the PT-node's
     /// reader/region invariants) override this; the trait method's
@@ -259,14 +307,42 @@ Send + Sync {
     {
     }
 
+    /// Whether this metadata describes an untyped frame, at the spec level.
+    ///
+    /// Not `where Self: Sized`: the segment downcast observes it through
+    /// `&dyn AnyFrameMeta`. Defaulted so [`Self::is_untyped`]'s default body can be
+    /// checked against it, which means an impl overriding either must override both.
+    open spec fn is_untyped_spec(&self) -> bool {
+        false
+    }
+
+    /// The purpose a slot serves while it holds this metadata, at the spec level.
+    ///
+    /// Defaulted to `Frame` because that is what almost all metadata describes;
+    /// page-table nodes are the exception and override it. Defaulted also so
+    /// that, like [`Self::is_untyped_spec`], it can be named at `dyn
+    /// AnyFrameMeta` -- which is the whole point, since the open-world
+    /// representation reaches it only through the recorded id.
+    open spec fn usage_spec(&self) -> PageUsage {
+        PageUsage::Frame
+    }
+
+    /// The runtime answer is *sound* with respect to the spec one.
+    ///
+    /// An implication, not an equality: Verus checks the default body below
+    /// generically, where `is_untyped_spec` is abstract. It is also the only
+    /// direction callers need -- a `false` answer hands the input back untouched.
     fn is_untyped(&self) -> (res: bool)
+        ensures
+            res ==> self.is_untyped_spec(),
         default_ensures
             res == false,
     {
         false
     }
 
-    spec fn vtable_ptr(&self) -> usize where Self: Sized;
+    /// The vtable of `Self` as a `dyn AnyFrameMeta`, which [`vtable_ptr_of`] reads.
+    spec fn vtable_ptr(&self) -> FrameMetaVtablePtr where Self: Sized;
 }
 
 /// Makes a structure usable as a frame metadata.
@@ -345,6 +421,118 @@ pub(super) fn get_slot(paddr: Paddr) -> Result<&'static MetaSlot, GetFrameError>
     Ok(ptr_ref(ptr, Tracked(slot_perm.tracked_borrow())))
 }
 
+/// The vtable of `m`'s concrete type, as a `dyn AnyFrameMeta`.
+///
+/// `external_body`, and it is the *only* trusted step between a concrete metadata
+/// value and the vtable the slot stores. The operation is `core::ptr::metadata`
+/// of an unsizing coercion, neither of which `vstd` specifies -- `raw_ptr`
+/// models a pointer's metadata as `PtrData::metadata` but gives no way to read
+/// it off a reference.
+///
+/// Isolated here deliberately. Until that specification exists this is where the
+/// vtable is taken on trust, and when it does exist this function is what it
+/// replaces.
+#[verifier::external_body]
+pub fn vtable_ptr_of<M: AnyFrameMeta>(m: &M) -> (r: FrameMetaVtablePtr)
+    ensures
+        r == m.vtable_ptr(),
+        r.type_id() == recorded_meta_id::<M>(),
+{
+    FrameMetaVtablePtr(core::ptr::metadata(m as &dyn AnyFrameMeta))
+}
+
+/// Borrows the metadata a [`MetaSlot::dyn_meta_ptr`] pointer points to.
+///
+/// TRUSTED, for two reasons. `vstd` has no permission for a `dyn` pointee, so
+/// the dereference cannot be checked against one; and nothing connects a trait
+/// object's vtable to [`type_id_of`] of the value behind it. The second is the
+/// claim: a value reached through `vtable`'s pointer metadata has `vtable`'s
+/// type.
+///
+/// The preconditions are what the dereference rests on. The pointer is the
+/// slot's, at its address and provenance, and carries the vtable the slot
+/// stores; the permissions are related, so the storage is initialized; and the
+/// result borrows from the permissions, so they outlive it.
+#[verifier::external_body]
+pub fn ptr_ref_dyn_meta<'a>(
+    ptr: *mut dyn AnyFrameMeta,
+    Tracked(slot_perm): Tracked<&'a ExposedPointsTo<MetaSlot>>,
+    Tracked(metadata_perm): Tracked<&'a MetadataPerm>,
+) -> (r: &'a dyn AnyFrameMeta)
+    requires
+        MetaSlot::perms_related(*slot_perm, *metadata_perm),
+        ptr@.addr == slot_perm.addr(),
+        ptr@.provenance == slot_perm.ptr()@.provenance,
+        ptr@.metadata == metadata_perm.vtable_ptr_perm.value().dyn_metadata(),
+    ensures
+        type_id_of(r) == metadata_perm.vtable_ptr_perm.value().type_id(),
+{
+    // SAFETY: The metadata is initialized and valid.
+    unsafe { &*ptr }
+}
+
+/// Borrows the metadata a slot holds as `&dyn AnyFrameMeta`, through a
+/// *borrowed* permission.
+///
+/// [`Frame::dyn_meta`] without the `Frame`: a segment being downcast hands its
+/// permissions to the result, so it cannot spare the owned `FrameRawPerms` that
+/// a `Frame` would need. The trusted step is [`ptr_ref_dyn_meta`]'s.
+///
+/// # Verified Properties
+/// ## Preconditions
+/// - the permission satisfies its invariant;
+/// - `slot_vaddr` is the slot the permission covers.
+/// ## Postconditions
+/// - the result's dynamic type is the one the permission records.
+pub fn dyn_meta_at<'a>(
+    slot_vaddr: Vaddr,
+    Tracked(perm): Tracked<&'a crate::specs::mm::frame::frame_specs::FrameRawPerms>,
+) -> (r: &'a dyn AnyFrameMeta)
+    requires
+        perm.inv(),
+        slot_vaddr == perm.slot_vaddr(),
+    ensures
+        type_id_of(r) == perm.metadata_perm.resource().meta_type_id,
+{
+    let tracked slot_perm: &'a ExposedPointsTo<MetaSlot> = perm.slot_perm;
+    let tracked metadata_perm = perm.metadata_perm.tracked_borrow();
+    let ptr: *const MetaSlot = ptr_from_addr(slot_vaddr, Tracked(slot_perm));
+    let slot = ptr_ref(ptr, Tracked(slot_perm));
+    // SAFETY: The metadata is initialized and valid.
+    let meta_ptr = unsafe {
+        #[verus_spec(with Tracked(slot_perm), Tracked(metadata_perm))]
+        slot.dyn_meta_ptr()
+    };
+    /* `vstd` has no permission for a `dyn` pointee; see `ptr_ref_dyn_meta`.
+     * Origin Rust: unsafe { &*slot.dyn_meta_ptr() }
+     */
+    ptr_ref_dyn_meta(meta_ptr, Tracked(slot_perm), Tracked(metadata_perm))
+}
+
+/// Reads whether the metadata a slot holds describes untyped memory.
+///
+/// [`dyn_meta_at`] followed by [`AnyFrameMeta::is_untyped`]. Sound rather than
+/// exact, matching `is_untyped`.
+pub fn is_untyped_at(
+    slot: PPtr<MetaSlot>,
+    Tracked(perm): Tracked<&crate::specs::mm::frame::frame_specs::FrameRawPerms>,
+) -> (r: bool)
+    requires
+        perm.inv(),
+        slot.addr() == perm.slot_vaddr(),
+    ensures
+        r ==> crate::specs::mm::frame::meta_owners::id_is_untyped(
+            perm.metadata_perm.resource().meta_type_id,
+        ),
+{
+    let meta = dyn_meta_at(slot.addr(), Tracked(perm));
+    let r = meta.is_untyped();
+    proof {
+        crate::specs::mm::frame::meta_owners::axiom_untyped_recorded_by_id(meta);
+    }
+    r
+}
+
 #[verus_verify]
 impl MetaSlot {
     /// This is the equivalent of &self as *const as Vaddr, but we need to axiomatize it.
@@ -360,7 +548,7 @@ impl MetaSlot {
         returns
             perm.addr(),
     )]
-    fn addr_of(&self) -> Vaddr {
+    pub(super) fn addr_of(&self) -> Vaddr {
         unimplemented!()
     }
 
@@ -412,7 +600,7 @@ impl MetaSlot {
                 )
             },
     )]
-    pub(super) fn get_from_unused<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf>(
+    pub(super) fn get_from_unused<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE> + OwnerOf>(
         paddr: Paddr,
         metadata: M,
         as_unique_ptr: bool,
@@ -470,9 +658,7 @@ impl MetaSlot {
         // SAFETY: The slot now has a reference count of `0`, other threads will
         // not access the metadata slot so it is safe to have a mutable reference.
         unsafe {
-            #[verus_spec(with
-                Tracked(&mut metadata_perm),
-            )]
+            #[verus_spec(with Tracked(&mut metadata_perm))]
             slot.write_meta(metadata)
         };
 
@@ -678,7 +864,6 @@ impl MetaSlot {
         meta_to_frame(addr)
     }
 
-    /*
     /// Gets a dynamically typed pointer to the stored metadata.
     ///
     /// # Safety
@@ -688,38 +873,77 @@ impl MetaSlot {
     ///
     /// The returned pointer should not be dereferenced as mutable unless having
     /// exclusive access to the metadata slot.
-
-    #[verifier::external_body]
-    pub(super) unsafe fn dyn_meta_ptr<M: AnyFrameMeta>(&self) -> PPtr<M> {
-        unimplemented!()
-
+    ///
+    /// # Verification Design
+    /// The vtable read is permission-checked, so the vtable is known to be
+    /// initialized; the remaining obligation is the dereference's.
+    ///
+    /// The data pointer is `self.storage.get()` rather than upstream's
+    /// `self as *const MetaSlot`. The two have the same address, because
+    /// `storage` is the first field of a `#[repr(C)]` struct, but only the
+    /// cell's pointer has a specification here: a reference has no address in
+    /// `vstd`. This is the same route as [`Self::as_meta_ptr`].
+    #[verus_spec(res =>
+        with
+            Tracked(slot_perm): Tracked<&ExposedPointsTo<MetaSlot>>,
+            Tracked(metadata_perm): Tracked<&MetadataPerm>,
+        requires
+            slot_perm.is_init(),
+            *self == slot_perm.value(),
+            metadata_perm.vtable_ptr_perm.pptr() == self.vtable_ptr,
+            metadata_perm.vtable_ptr_perm.is_init(),
+        ensures
+            res@.addr == slot_perm.addr(),
+            res@.provenance == slot_perm.ptr()@.provenance,
+            res@.metadata == metadata_perm.vtable_ptr_perm.value().dyn_metadata(),
+    )]
+    pub(super) unsafe fn dyn_meta_ptr(&self) -> *mut dyn AnyFrameMeta {
         // SAFETY: The page metadata is valid to be borrowed immutably, since
         // it will never be borrowed mutably after initialization.
-        let vtable_ptr = unsafe { *self.vtable_ptr.get() };
-
         // SAFETY: The page metadata is initialized and valid.
-        let vtable_ptr = *unsafe { vtable_ptr.assume_init_ref() };
+        /* The permission check covers both reads.
+         * Origin Rust:
+         *   let vtable_ptr = unsafe { *self.vtable_ptr.get() };
+         *   let vtable_ptr = *unsafe { vtable_ptr.assume_init_ref() };
+         */
+        let vtable_ptr = self.vtable_ptr.read(Tracked(&metadata_perm.vtable_ptr_perm));
 
-        let meta_ptr: *mut dyn AnyFrameMeta =
-            core::ptr::from_raw_parts_mut(self as *const MetaSlot as *mut MetaSlot, vtable_ptr);
+        let tracked cell_perm = MetaSlot::borrow_first(slot_perm.borrow_points_to());
+        /* Origin Rust:
+         *   core::ptr::from_raw_parts_mut(self as *const MetaSlot as *mut MetaSlot, vtable_ptr)
+         */
+        let meta_ptr: *mut dyn AnyFrameMeta = vtable_ptr.attach(
+            self.storage.get(Tracked(cell_perm)),
+        );
 
         meta_ptr
     }
 
     /// Gets the stored metadata as type `M`.
     ///
-    /// Calling the method should be safe, but using the returned pointer would
-    /// be unsafe. Specifically, the derefernecer should ensure that:
-    ///  - the stored metadata is initialized (by [`Self::write_meta`]) and
-    ///    valid;
-    ///  - the initialized metadata is of type `M`;
-    ///  - the returned pointer should not be dereferenced as mutable unless
-    ///    having exclusive access to the metadata slot.
+    /// Calling the method is safe, but dereferencing the returned pointer
+    /// needs a permission for it, which [`MetaSlot::meta_perm`] and
+    /// [`MetaSlot::meta_perm_mut`] provide. Their preconditions are upstream's
+    /// three obligations: the metadata is initialized, it is of type `M`, and a
+    /// mutable dereference has exclusive access to the slot.
+    #[verus_spec(res =>
+        with
+            Tracked(slot_perm): Tracked<&ExposedPointsTo<MetaSlot>>,
+        requires
+            slot_perm.is_init(),
+            *self == slot_perm.value(),
+        ensures
+            res@.addr == slot_perm.addr(),
+            res@.provenance == slot_perm.ptr()@.provenance,
+    )]
     pub(super) fn as_meta_ptr<M: AnyFrameMeta>(&self) -> *mut M {
-        self.storage.get() as *mut M
+        /* `CellBorrow::get` needs the cell's own permission, which is the
+         * slot's narrowed to its first field.
+         */
+        let tracked cell_perm = MetaSlot::borrow_first(slot_perm.borrow_points_to());
+        self.storage.get(Tracked(cell_perm)) as *mut M
     }
 
-    */
     /// Writes the metadata to the slot without reading or dropping the previous value.
     ///
     /// # Safety
@@ -746,21 +970,20 @@ impl MetaSlot {
             final(metadata_perm).storage_perm.is_init(),
             final(metadata_perm).vtable_ptr_perm.pptr() == old(metadata_perm).vtable_ptr_perm.pptr(),
             final(metadata_perm).vtable_ptr_perm.is_init(),
-            <M as Repr<MetaSlotStorage>>::wf(
-                final(metadata_perm).storage_perm.value(),
-            ),
-            M::from_repr_spec(
-                final(metadata_perm).storage_perm.value(),
-            ) == metadata,
+            final(metadata_perm).vtable_ptr_perm.value() == metadata.vtable_ptr(),
+            final(metadata_perm).vtable_ptr_perm.value().type_id() == recorded_meta_id::<M>(),
+            final(metadata_perm).storage_perm.value().holds::<M>(),
+            final(metadata_perm).storage_perm.value().value::<M>() == metadata,
+            final(metadata_perm).meta_type_id == recorded_meta_id::<M>(),
     )]
-    pub(super) unsafe fn write_meta<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf>(
+    pub(super) unsafe fn write_meta<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE> + OwnerOf>(
         &self,
         metadata: M,
     ) {
-        // SAFETY: Caller ensures that the access to the fields are exclusive.
-        //        let vtable_ptr = unsafe { &mut *self.vtable_ptr.get() };
-        //        vtable_ptr.write(core::ptr::metadata(&metadata as &dyn AnyFrameMeta));
-        self.vtable_ptr.put(Tracked(&mut metadata_perm.vtable_ptr_perm), 0);
+        // The vtable word for `M`, taken before `metadata` is moved into the
+        // storage below.
+        let vtable = vtable_ptr_of(&metadata);
+        self.vtable_ptr.put(Tracked(&mut metadata_perm.vtable_ptr_perm), vtable);
 
         // SAFETY:
         // 1. `ptr` points to the metadata storage.
@@ -768,7 +991,12 @@ impl MetaSlot {
         //    (guaranteed by the const assertions above).
         // 3. We have exclusive access to the metadata storage (guaranteed by the caller).
         // unsafe { ptr.cast::<M>().write(metadata) };
-        write_metadata_into_storage(&self.storage, Tracked(metadata_perm), metadata);
+        let repr = MetaSlotStorage(TaggedArray::<META_STORAGE_SIZE>::store(metadata));
+        self.storage.write(Tracked(&mut metadata_perm.storage_perm), repr);
+
+        proof {
+            metadata_perm.meta_type_id = recorded_meta_id::<M>();
+        }
     }
 
     /// Drops the metadata and deallocates the frame.

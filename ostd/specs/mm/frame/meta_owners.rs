@@ -1,15 +1,25 @@
-use vstd::{atomic::*, cell::pcell_maybe_uninit, prelude::*};
+use core::any::TypeId;
+use vstd::std_specs::convert::{IntoSpecImpl, TryFromSpecImpl};
+use vstd::{atomic::*, cell::pcell_maybe_uninit, prelude::*, simple_pptr::*};
+use vstd_extra::substructural::struct_field::StructToField;
+use vstd_extra::typing::tagged::{MaxSize, TaggedArray, TaggedStorage, recorded_id};
 use vstd_extra::{
-    cast_ptr::{self, Repr},
     ghost_tree::TreePath,
     ownership::*,
     raw_ptr::{ExposedPointsTo, ptr_from_addr, ptr_ref},
     resource::ghost_resource::count_auth::{Count, CountResource},
 };
 
-use crate::specs::{arch::NR_ENTRIES, mm::frame::linked_list::linked_list_owners::StoredLink};
+use crate::specs::{
+    arch::NR_ENTRIES,
+    mm::frame::{frame_specs::FrameRawPerms, linked_list::linked_list_owners::LINK_INNER_SIZE},
+};
 
 use super::*;
+/// Gated because its only uses here are: both untyped-segment reparam axioms need
+/// `dyn_supertrait`, so an unconditional import would be dead in every other
+/// configuration.
+use crate::mm::frame::untyped::AnyUFrameMeta;
 use crate::mm::{
     Paddr, PagingLevel, Vaddr,
     frame::{
@@ -39,141 +49,167 @@ pub ghost enum PageUsage {
     Kernel,
 }
 
-pub struct StoredPageTablePageMeta {
-    pub nr_children: pcell_maybe_uninit::PCell<u16>,
-    pub stray: pcell_maybe_uninit::PCell<bool>,
-    pub level: PagingLevel,
-    pub lock: PAtomicU8,
+/// Bytes available for metadata in a slot.
+///
+/// The slot is [`META_SLOT_SIZE`] wide and three words of it are the reference
+/// count, the vtable pointer and the list tag, leaving this for the storage.
+pub const META_STORAGE_SIZE: usize = META_SLOT_SIZE - 3 * 8;
+
+/// A frame's metadata, as stored in its slot.
+#[repr(transparent)]
+pub struct MetaSlotStorage(pub TaggedArray<META_STORAGE_SIZE>);
+
+impl MetaSlotStorage {
+    /// This slot holds an `M`.
+    pub open spec fn holds<M: MaxSize<META_STORAGE_SIZE>>(self) -> bool {
+        self.0.holds::<M>()
+    }
+
+    /// The `M` this slot holds. Meaningful only where [`Self::holds`] does.
+    pub open spec fn value<M: MaxSize<META_STORAGE_SIZE>>(self) -> M {
+        self.0.value::<M>()
+    }
 }
 
-pub enum MetaSlotStorage {
-    Empty([u8; 39]),
-    Untyped,
-    MockU(MockUFrameMeta),
-    Mock(MockFrameMeta),
-    FrameLink(StoredLink),
-    PTNode(StoredPageTablePageMeta),
-}
-
-} // verus!
-macro_rules! impl_u32_frame_meta_repr {
-    ($meta:ident, $variant:ident, $field:ident) => {
-        verus! {
-            impl Inv for $meta {
-                open spec fn inv(self) -> bool {
-                    true
-                }
-            }
-
-            impl OwnerOf for $meta {
-                type Owner = Self;
-
-                open spec fn wf(self, owner: Self) -> bool {
-                    self == owner
-                }
-            }
-
-            impl Repr<MetaSlotStorage> for $meta {
-                open spec fn wf(r: MetaSlotStorage) -> bool {
-                    r is $variant
-                }
-
-                fn to_repr(self) -> MetaSlotStorage {
-                    MetaSlotStorage::$variant(self)
-                }
-
-                open spec fn from_repr_spec(r: MetaSlotStorage) -> Self {
-                    r->$field
-                }
-
-                fn from_borrowed<'a>(r: &'a MetaSlotStorage) -> &'a Self {
-                    match r {
-                        MetaSlotStorage::$variant(meta) => meta,
-                        _ => unreachable!(),
-                    }
-                }
-
-                fn from_borrowed_mut<'a>(r: &'a mut MetaSlotStorage) -> &'a mut Self {
-                    match r {
-                        MetaSlotStorage::$variant(meta) => meta,
-                        _ => unreachable!(),
-                    }
-                }
-            }
-        }
-    };
-}
-
-impl_u32_frame_meta_repr!(MockUFrameMeta, MockU, MockU_0);
-impl_u32_frame_meta_repr!(MockFrameMeta, Mock, Mock_0);
-
-verus! {
-
-// SAFETY: The default `on_drop` callback does not access frame memory.
-unsafe impl AnyFrameMeta for MockUFrameMeta {
-    uninterp spec fn vtable_ptr(&self) -> usize;
-
-    fn is_untyped(&self) -> bool
-        returns
-            true,
-    {
+impl Inv for MockUFrameMeta {
+    open spec fn inv(self) -> bool {
         true
     }
 }
 
-impl crate::mm::frame::untyped::AnyUFrameMeta for MockUFrameMeta {
+impl OwnerOf for MockUFrameMeta {
+    type Owner = Self;
 
+    open spec fn wf(self, owner: Self) -> bool {
+        self == owner
+    }
+}
+
+impl MaxSize<{ META_STORAGE_SIZE }> for MockUFrameMeta {
+    /// Axiomatized: a layout fact.
+    #[verifier::external_body]
+    proof fn size_correct() {
+    }
+}
+
+impl Inv for MockFrameMeta {
+    open spec fn inv(self) -> bool {
+        true
+    }
+}
+
+impl OwnerOf for MockFrameMeta {
+    type Owner = Self;
+
+    open spec fn wf(self, owner: Self) -> bool {
+        self == owner
+    }
+}
+
+impl MaxSize<{ META_STORAGE_SIZE }> for MockFrameMeta {
+    /// Axiomatized: a layout fact.
+    #[verifier::external_body]
+    proof fn size_correct() {
+    }
+}
+
+/// `MockUFrameMeta` also rides inside a [`Link`](crate::mm::frame::linked_list::Link).
+impl MaxSize<{ LINK_INNER_SIZE }> for MockUFrameMeta {
+    /// Axiomatized: a layout fact.
+    #[verifier::external_body]
+    proof fn size_correct() {
+    }
 }
 
 // SAFETY: The default `on_drop` callback does not access frame memory.
 unsafe impl AnyFrameMeta for MockFrameMeta {
-    uninterp spec fn vtable_ptr(&self) -> usize;
+    uninterp spec fn vtable_ptr(&self) -> crate::mm::frame::meta::FrameMetaVtablePtr;
 }
 
 impl MetaSlotStorage {
     /// The purpose established by the installed metadata representation.
     pub open spec fn usage(self) -> PageUsage {
-        if self is PTNode {
-            PageUsage::PageTable
-        } else {
-            PageUsage::Frame
-        }
+        usage_of_id(self.0.id@)
     }
 }
 
-/// `MetaSlotStorage` is an inductive tagged union of all of the frame meta types that
-/// we work with in this development. So, it should itself implement `AnyFrameMeta`, and
-/// it can then be used to stand in for `dyn AnyFrameMeta`.
+/// The slot's storage is exactly a tagged array, so the generic permission
+/// re-type in [`vstd_extra::typing::tagged`] applies to it.
+unsafe impl TaggedStorage<META_STORAGE_SIZE> for MetaSlotStorage {
+    open spec fn array(self) -> TaggedArray<META_STORAGE_SIZE> {
+        self.0
+    }
+
+    proof fn array_injective(s1: Self, s2: Self) {
+    }
+}
+
 unsafe impl AnyFrameMeta for MetaSlotStorage {
-    uninterp spec fn vtable_ptr(&self) -> usize;
+    uninterp spec fn vtable_ptr(&self) -> crate::mm::frame::meta::FrameMetaVtablePtr;
 }
 
-impl Repr<MetaSlotStorage> for MetaSlotStorage {
-    open spec fn wf(slot: MetaSlotStorage) -> bool {
-        true
-    }
+/// The type of a recorded metadata identity.
+pub type MetaTypeId = TypeId;
 
-    open spec fn from_repr_spec(slot: MetaSlotStorage) -> Self {
-        slot
-    }
+/// The identity recorded for a slot holding metadata of type `M`.
+pub open spec fn recorded_meta_id<M: ?Sized>() -> MetaTypeId {
+    type_id::<M>()
+}
 
-    fn to_repr(self) -> MetaSlotStorage {
-        self
-    }
+/// Whether metadata recorded under `id` describes *untyped* memory
+pub uninterp spec fn id_is_untyped(id: MetaTypeId) -> bool;
 
-    fn from_borrowed<'a>(slot: &'a MetaSlotStorage) -> &'a Self {
-        slot
-    }
+/// The purpose a slot serves while it holds metadata recorded under `id`.
+///
+/// Uninterpreted for the same reason as [`id_is_untyped`]: the open-world
+/// representation is bytes plus a recorded id, so usage can no longer be read
+/// off a variant the way it was off the tagged union this replaced. Usage is a
+/// property of the metadata *type*, and the id is what survives erasure, so it
+/// is recovered through the id rather than from the stored bytes.
+pub uninterp spec fn usage_of_id(id: MetaTypeId) -> PageUsage;
 
-    fn from_borrowed_mut<'a>(slot: &'a mut MetaSlotStorage) -> &'a mut Self {
-        slot
-    }
+/// Untypedness is a property of the metadata *type*, not of a value of that type
+pub axiom fn axiom_untyped_recorded_by_id<M: AnyFrameMeta + ?Sized>(m: &M)
+    ensures
+        m.is_untyped_spec() == id_is_untyped(type_id_of(m)),
+;
+
+/// Usage, like untypedness, is a property of the metadata *type*, so the
+/// recorded id determines it.
+///
+/// Keyed on [`recorded_id`] rather than on `AnyFrameMeta::meta_id`, which is
+/// `type_id`-gated: without that feature ids are opaque but still a function
+/// of the type, which is all this needs.
+///
+/// Taking a value of `M` is what makes `usage_spec` usable here, and the
+/// equation holds for *every* such value -- which is the claim that usage is
+/// type-level, not per-value. Every impl in the tree satisfies it: all take the
+/// default, except `PageTablePageMeta`, which returns a constant too.
+pub axiom fn axiom_usage_of_recorded_id<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE>>(m: M)
+    ensures
+        usage_of_id(recorded_id::<M>()) == m.usage_spec(),
+;
+
+/// A slot that holds an `M` has `M`'s usage.
+///
+/// The step the open-world representation needs: `usage()` reads the recorded
+/// id, `holds::<M>()` says which id that is, and the axiom above ties it back
+/// to the type's own `usage_spec`.
+pub proof fn lemma_usage_of_held<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE>>(perm: MetadataPerm)
+    requires
+        perm.storage_perm.is_init(),
+        perm.storage_perm.value().holds::<M>(),
+    ensures
+        perm.usage() == typed_meta_value::<M>(perm).usage_spec(),
+{
+    axiom_usage_of_recorded_id::<M>(typed_meta_value::<M>(perm));
 }
 
 /// Permissions to access metadata.
 pub tracked struct MetadataPerm {
     pub storage_perm: pcell_maybe_uninit::PointsTo<MetaSlotStorage>,
-    pub vtable_ptr_perm: vstd::simple_pptr::PointsTo<usize>,
+    pub vtable_ptr_perm: vstd::simple_pptr::PointsTo<crate::mm::frame::meta::FrameMetaVtablePtr>,
+    pub ghost meta_type_id: MetaTypeId,
 }
 
 impl MetadataPerm {
@@ -227,64 +263,33 @@ impl MetaSlotOwner {
         self.metadata_perm().storage_perm
     }
 
-    pub open spec fn vtable_ptr_perm(self) -> vstd::simple_pptr::PointsTo<usize> {
+    pub open spec fn vtable_ptr_perm(self) -> vstd::simple_pptr::PointsTo<
+        crate::mm::frame::meta::FrameMetaVtablePtr,
+    > {
         self.metadata_perm().vtable_ptr_perm
     }
 }
 
-/// Well-formedness of a concrete metadata representation.
-pub open spec fn typed_meta_wf<M: AnyFrameMeta + Repr<MetaSlotStorage>>(
+/// Well-formedness of a concrete metadata representation: the storage bytes
+/// carry `M`'s tag and decode to an `M`.
+///
+/// There is no permission parameter. The representation is a plain byte array,
+/// so deciding well-formedness needs nothing but the bytes themselves -- which
+/// is what retiring `Repr` in favour of [`MaxSize`] bought.
+pub open spec fn typed_meta_wf<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE>>(
     slot_perm: ExposedPointsTo<MetaSlot>,
     metadata_perm: MetadataPerm,
 ) -> bool {
     &&& slot_perm.is_init()
     &&& MetaSlot::perms_related(slot_perm, metadata_perm)
-    &&& M::wf(metadata_perm.storage_perm.value())
+    &&& metadata_perm.storage_perm.value().holds::<M>()
 }
 
 /// The value of a concrete metadata.
-pub open spec fn typed_meta_value<M: AnyFrameMeta + Repr<MetaSlotStorage>>(
+pub open spec fn typed_meta_value<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE>>(
     metadata_perm: MetadataPerm,
 ) -> M {
-    M::from_repr_spec(metadata_perm.storage_perm.value())
-}
-
-pub fn borrow_meta<'a, M: AnyFrameMeta + Repr<MetaSlotStorage>>(
-    ptr: cast_ptr::ReprPtr<MetaSlotStorage, M>,
-    Tracked(slot_perm): Tracked<&'a ExposedPointsTo<MetaSlot>>,
-    Tracked(metadata_perm): Tracked<&'a MetadataPerm>,
-) -> &'a M
-    requires
-        ptr.addr() == slot_perm.addr(),
-        typed_meta_wf::<M>(*slot_perm, *metadata_perm),
-    returns
-        typed_meta_value::<M>(*metadata_perm),
-{
-    let slot = ptr_ref(
-        ptr_from_addr::<MetaSlot>(ptr.addr(), Tracked(slot_perm)),
-        Tracked(slot_perm),
-    );
-    M::from_borrowed(slot.storage.borrow(Tracked(&metadata_perm.storage_perm)))
-}
-
-pub fn borrow_meta_mut<'a, M: AnyFrameMeta + Repr<MetaSlotStorage>>(
-    ptr: cast_ptr::ReprPtr<MetaSlotStorage, M>,
-    Tracked(slot_perm): Tracked<&'a ExposedPointsTo<MetaSlot>>,
-    Tracked(metadata_perms): Tracked<&'a mut MetadataPerm>,
-) -> (res: &'a mut M)
-    requires
-        ptr.addr() == slot_perm.addr(),
-        typed_meta_wf::<M>(*slot_perm, *old(metadata_perms)),
-    ensures
-        *res == typed_meta_value::<M>(*old(metadata_perms)),
-        *final(res) == typed_meta_value::<M>(*final(metadata_perms)),
-        typed_meta_wf::<M>(*slot_perm, *final(metadata_perms)),
-{
-    let slot = ptr_ref(
-        ptr_from_addr::<MetaSlot>(ptr.addr(), Tracked(slot_perm)),
-        Tracked(slot_perm),
-    );
-    M::from_borrowed_mut(slot.storage.borrow_mut(Tracked(&mut metadata_perms.storage_perm)))
+    metadata_perm.storage_perm.value().value::<M>()
 }
 
 impl Inv for MetaSlotOwner {
@@ -304,6 +309,7 @@ impl Inv for MetaSlotOwner {
             &&& !self.metadata_perm.is_resource_vacant()
             &&& self.metadata_perm.frac() + self.ref_count() == REF_COUNT_MAX
             &&& self.vtable_ptr_perm().is_init()
+            &&& self.vtable_ptr_perm().value().type_id() == self.metadata_perm().meta_type_id
             &&& self.storage_perm().is_init()
             &&& self.in_list_perm.value() == 0
         }
@@ -328,26 +334,6 @@ impl OwnerOf for MetaSlot {
             &&& self.vtable_ptr == owner.vtable_ptr_perm().pptr()
         }
     }
-}
-
-/// Writes `metadata` into the byte storage and establishes its direct
-/// `Repr<MetaSlotStorage>` interpretation.
-pub exec fn write_metadata_into_storage<M: AnyFrameMeta + Repr<MetaSlotStorage>>(
-    cell: &pcell_maybe_uninit::PCell<MetaSlotStorage>,
-    Tracked(metadata_perms): Tracked<&mut MetadataPerm>,
-    metadata: M,
-)
-    requires
-        cell.id() == old(metadata_perms).storage_perm.id(),
-    ensures
-        final(metadata_perms).storage_perm.id() == old(metadata_perms).storage_perm.id(),
-        final(metadata_perms).storage_perm.is_init(),
-        final(metadata_perms).vtable_ptr_perm == old(metadata_perms).vtable_ptr_perm,
-        M::wf(final(metadata_perms).storage_perm.value()),
-        M::from_repr_spec(final(metadata_perms).storage_perm.value()) == metadata,
-{
-    let repr = metadata.to_repr();
-    cell.write(Tracked(&mut metadata_perms.storage_perm), repr);
 }
 
 } // verus!

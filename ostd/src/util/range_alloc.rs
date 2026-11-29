@@ -201,6 +201,7 @@ impl RangeAllocator {
             invariant
                 allocate_range.start < allocate_range.end,
                 right_length <= usize::MAX - allocate_range.end,
+                btree_map_wf(freelist),
                 concrete_freelist_wf(self@, freelist@),
                 freelist_blocks_not_adjacent(freelist@),
                 btree_map_wf(freelist),
@@ -301,6 +302,7 @@ impl RangeAllocator {
                     &&& freelist@[key].block.start <= range.start
                     &&& freelist@[key].block.end == range.end
                 },
+                btree_map_wf(freelist),
                 concrete_freelist_wf(self@, freelist@),
                 freelist_blocks_not_adjacent(freelist@),
                 btree_map_wf(freelist),
@@ -583,6 +585,7 @@ impl RangeAllocator {
         ensures
             ret@ is Some,
             ret@ matches Some(freelist) ==> {
+                &&& btree_map_wf(&freelist)
                 &&& concrete_freelist_wf(self@, freelist@)
                 &&& btree_map_wf(&freelist)
                 &&& freelist_blocks_not_adjacent(freelist@)

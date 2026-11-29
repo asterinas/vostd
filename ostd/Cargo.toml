@@ -92,6 +92,11 @@ pvh_boot = []
 # Source gate only. The isolated IRC11 CI enables `vstd/weak-memory`
 # explicitly because the mainline Verus toolchain does not define it.
 irc11 = ["vstd_extra/irc11"]
+# `type_id` and `dyn_supertrait` are retired. They gated the erased-metadata
+# downcast and the `USegment` conversion so that `ostd` still built on a stock
+# Verus; it no longer can either way, because `AnyFrameMeta: Any` is part of the
+# trait's declaration and `#[cfg]` is not honoured inside `verus!`. The
+# toolchain requirement is now unconditional -- see `patches/README.md`.
 
 [lints]
 workspace = true

@@ -32,12 +32,13 @@ mod child_specs;
 mod entry_specs;
 
 use vstd::{atomic::PAtomicU8, cell::pcell_maybe_uninit, prelude::*};
-use vstd_extra::{array_ptr, cast_ptr::*, ghost_tree::*, ownership::*};
+use vstd_extra::{array_ptr, ghost_tree::*, ownership::*};
 
 use crate::specs::mm::{
     frame::{mapping::*, meta_owners::*, meta_region_owners::MetaRegionOwners},
     page_table::node::owners::*,
 };
+use core::any::TypeId;
 
 use crate::mm::{
     frame::meta::{MetaSlot, REF_COUNT_MAX, mapping::meta_to_frame},
@@ -99,6 +100,10 @@ pub struct PageTablePageMeta<C: PageTableConfig> {
 pub type PageTableNode<C> = Frame<PageTablePageMeta<C>>;
 
 unsafe impl<C: PageTableConfig> AnyFrameMeta for PageTablePageMeta<C> {
+    open spec fn usage_spec(&self) -> PageUsage {
+        PageUsage::PageTable
+    }
+
     /// Caller invariants the PT-node `on_drop` body relies on:
     /// - Reader well-formedness + `vm_io_owner` matching + read view
     ///   initialized + at least `PAGE_SIZE` bytes remaining for the
@@ -188,7 +193,7 @@ unsafe impl<C: PageTableConfig> AnyFrameMeta for PageTablePageMeta<C> {
         false
     }
 
-    uninterp spec fn vtable_ptr(&self) -> usize;
+    uninterp spec fn vtable_ptr(&self) -> crate::mm::frame::meta::FrameMetaVtablePtr;
 }
 
 #[verus_verify]
@@ -602,7 +607,8 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
         requires
             old(self).inner.external_meta_wf(*metadata_perms),
             typed_meta_value::<PageTablePageMeta<C>>(
-                *metadata_perms).nr_children.id()
+                *metadata_perms,
+            ).nr_children.id()
                 == nr_children_id,
         ensures
             res.id() == nr_children_id,

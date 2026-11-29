@@ -6,7 +6,6 @@
 //! the declaration of untyped frames and segments, and the implementation of
 //! extra functionalities (such as [`VmIo`]) for them.
 use vstd::prelude::*;
-use vstd_extra::ownership::OwnerOf;
 
 use crate::specs::{
     arch::{lemma_max_paddr_range, lemma_paddr_to_vaddr_properties},
@@ -27,13 +26,7 @@ verus! {
 /// If a structure `M` implements [`AnyUFrameMeta`], it can be used as the
 /// metadata of a type of untyped frames [`Frame<M>`]. All frames of such type
 /// will be accessible as untyped memory.
-///
-/// `Repr<MetaSlotStorage>` is required so that `Frame<M>` is well-formed (it
-/// is no longer an `AnyFrameMeta` supertrait). This makes `AnyUFrameMeta`
-/// itself dyn-incompatible — `Segment<dyn AnyUFrameMeta>` (the `USegment`
-/// alias below) was already in an unsatisfiable state under the old
-/// supertrait chain, so this doesn't lose anything in practice.
-pub trait AnyUFrameMeta: AnyFrameMeta + vstd_extra::cast_ptr::Repr<MetaSlotStorage> {
+pub trait AnyUFrameMeta: AnyFrameMeta {
 
 }
 
@@ -44,43 +37,85 @@ pub trait AnyUFrameMeta: AnyFrameMeta + vstd_extra::cast_ptr::Repr<MetaSlotStora
 /// untyped frame metadata.
 ///
 /// The usage of this frame will not be changed while this object is alive.
-/// Verus doesn't let us do very much with `dyn` traits, so instead of a `dyn AnyFrameMeta`
-/// we use `MetaSlotStorage`, a type that is a tagged union of the metadata types we've worked with so far.
-pub type UFrame = Frame<MetaSlotStorage>;
+pub type UFrame = Frame<dyn AnyUFrameMeta>;
+
+} // verus!
 
 /// Makes a structure usable as untyped frame metadata.
 ///
 /// If this macro is used for built-in typed frame metadata, it won't compile.
+///
+/// The expansion is Verus code, so it is wrapped in `verus!` here rather than
+/// relying on the call site. Beyond upstream's items it supplies the spec-level
+/// halves the verified trait asks for: `is_untyped_spec` (overridden together
+/// with `is_untyped`, as [`AnyFrameMeta::is_untyped_spec`] requires) and the
+/// `vtable_ptr` spec function every impl must declare.
+///
+/// The type must be declared inside `verus!` (or be otherwise visible to Verus);
+/// a type Verus ignores cannot be named by the verified impl.
+///
+/// The custom-drop arm takes the reader's name explicitly:
+/// `impl_untyped_frame_meta_for!(MyMeta, |reader| { /* uses reader */ })`.
 #[macro_export]
 macro_rules! impl_untyped_frame_meta_for {
     // Implement without specifying the drop behavior.
     ($t:ty) => {
-        // SAFETY: Untyped frames can be safely read.
-        unsafe impl $crate::mm::frame::meta::AnyFrameMeta for $t {
-            fn is_untyped(&self) -> bool {
-                true
-            }
-        }
-        impl $crate::mm::frame::untyped::AnyUFrameMeta for $t {}
-    };
-    // Implement with a customized drop function.
-    ($t:ty, $body:expr) => {
-        // SAFETY: Untyped frames can be safely read.
-        unsafe impl $crate::mm::frame::meta::AnyFrameMeta for $t {
-            fn on_drop(&mut self, reader: &mut $crate::mm::VmReader<$crate::mm::Infallible>) {
-                $body
+        ::vstd::prelude::verus! {
+            // SAFETY: Untyped frames can be safely read.
+            unsafe impl $crate::mm::frame::meta::AnyFrameMeta for $t {
+                open spec fn is_untyped_spec(&self) -> bool {
+                    true
+                }
+
+                fn is_untyped(&self) -> bool {
+                    true
+                }
+
+                uninterp spec fn vtable_ptr(&self) -> $crate::mm::frame::meta::FrameMetaVtablePtr;
             }
 
-            fn is_untyped(&self) -> bool {
-                true
-            }
+            impl $crate::mm::frame::untyped::AnyUFrameMeta for $t {}
         }
-        impl $crate::mm::frame::untyped::AnyUFrameMeta for $t {}
+    };
+    // Implement with a customized drop function.
+    //
+    // `$reader` names the `VmReader` parameter for `$body`; upstream's arm wrote
+    // `reader` in the expansion, which macro hygiene hides from the body. The
+    // body must meet `on_drop`'s overriding contract: the region, reader and
+    // I/O-owner invariants still hold afterwards.
+    ($t:ty, |$reader:ident| $body:expr) => {
+        ::vstd::prelude::verus! {
+            // SAFETY: Untyped frames can be safely read.
+            unsafe impl $crate::mm::frame::meta::AnyFrameMeta for $t {
+                fn on_drop(
+                    &mut self,
+                    $reader: &mut $crate::mm::VmReader<'_, $crate::mm::Infallible>,
+                    Tracked(_regions): Tracked<&mut $crate::specs::mm::frame::meta_region_owners::MetaRegionOwners>,
+                    Tracked(_vm_io_owner): Tracked<&mut $crate::specs::mm::io::VmIoOwner>,
+                ) {
+                    $body
+                }
+
+                open spec fn is_untyped_spec(&self) -> bool {
+                    true
+                }
+
+                fn is_untyped(&self) -> bool {
+                    true
+                }
+
+                uninterp spec fn vtable_ptr(&self) -> $crate::mm::frame::meta::FrameMetaVtablePtr;
+            }
+
+            impl $crate::mm::frame::untyped::AnyUFrameMeta for $t {}
+        }
     };
 }
 
 // A special case of untyped metadata is the unit type.
-/* impl_untyped_frame_meta_for!(()); */
+impl_untyped_frame_meta_for!(());
+
+verus! {
 
 /// A physical memory range that is untyped.
 ///
@@ -97,7 +132,7 @@ pub trait UntypedMem {
 }
 
 #[verus_verify]
-impl<M: AnyUFrameMeta + OwnerOf> Segment<M> {
+impl<M: AnyUFrameMeta + ?Sized> Segment<M> {
     #[inline(always)]
     #[verus_spec(r =>
         with
