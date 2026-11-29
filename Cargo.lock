@@ -994,6 +994,7 @@ dependencies = [
  "acpi",
  "bitvec",
  "bytemuck",
+ "loongArch64",
  "smallvec",
  "vstd",
  "x86",

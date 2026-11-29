@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Interrupts.
+use vstd::prelude::*;
+
 use crate::cpu::PinCurrentCpu;
 
+#[verus_verify]
 pub(crate) const IRQ_NUM_MIN: u8 = 32;
+#[verus_verify]
 pub(crate) const IRQ_NUM_MAX: u8 = 255;
 
 pub(crate) struct IrqRemapping {
