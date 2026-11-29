@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
+
 use core::{ffi::CStr, mem::MaybeUninit};
 
 use boot::{AllocateType, open_protocol_exclusive};
 use linux_boot_params::BootParams;
-use uefi::{boot::exit_boot_services, mem::memory_map::MemoryMap, prelude::*};
+use uefi::{mem::memory_map::MemoryMap, prelude::*, proto::BootPolicy};
 use uefi_raw::table::system::SystemTable;
 
 use super::decoder::decode_payload;
@@ -11,8 +12,9 @@ use crate::x86::amd64_efi::alloc::alloc_pages;
 
 pub(super) const PAGE_SIZE: u64 = 4096;
 
-#[export_name = "main_efi_common64"]
-extern "sysv64" fn main_efi_common64(
+// SAFETY: The name does not collide with other symbols.
+#[unsafe(no_mangle)]
+unsafe extern "sysv64" fn main_efi_common64(
     handle: Handle,
     system_table: *const SystemTable,
     boot_params_ptr: *mut BootParams,
@@ -44,8 +46,8 @@ extern "sysv64" fn main_efi_common64(
 
 fn allocate_boot_params() -> &'static mut BootParams {
     let boot_params = {
-        let bytes = alloc_pages(AllocateType::AnyPages, core::mem::size_of::<BootParams>());
-        MaybeUninit::fill(bytes, 0);
+        let bytes = alloc_pages(AllocateType::AnyPages, size_of::<BootParams>());
+        bytes.write_filled(0);
         // SAFETY: Zero initialization gives a valid representation for `BootParams`.
         unsafe { &mut *bytes.as_mut_ptr().cast::<BootParams>() }
     };
@@ -62,22 +64,24 @@ fn efi_phase_boot(boot_params: &mut BootParams) {
     );
 
     // Load the command line if it is not loaded.
-    if boot_params.hdr.cmd_line_ptr == 0 && boot_params.ext_cmd_line_ptr == 0 {
-        if let Some(cmdline) = load_cmdline() {
-            boot_params.hdr.cmd_line_ptr = cmdline.as_ptr().addr().try_into().unwrap();
-            boot_params.ext_cmd_line_ptr = 0;
-            boot_params.hdr.cmdline_size = (cmdline.count_bytes() + 1).try_into().unwrap();
-        }
+    if boot_params.hdr.cmd_line_ptr == 0
+        && boot_params.ext_cmd_line_ptr == 0
+        && let Some(cmdline) = load_cmdline()
+    {
+        boot_params.hdr.cmd_line_ptr = cmdline.as_ptr().addr().try_into().unwrap();
+        boot_params.ext_cmd_line_ptr = 0;
+        boot_params.hdr.cmdline_size = (cmdline.count_bytes() + 1).try_into().unwrap();
     }
 
     // Load the init ramdisk if it is not loaded.
-    if boot_params.hdr.ramdisk_image == 0 && boot_params.ext_ramdisk_image == 0 {
-        if let Some(initrd) = load_initrd() {
-            boot_params.hdr.ramdisk_image = initrd.as_ptr().addr().try_into().unwrap();
-            boot_params.ext_ramdisk_image = 0;
-            boot_params.hdr.ramdisk_size = initrd.len().try_into().unwrap();
-            boot_params.ext_ramdisk_size = 0;
-        }
+    if boot_params.hdr.ramdisk_image == 0
+        && boot_params.ext_ramdisk_image == 0
+        && let Some(initrd) = load_initrd()
+    {
+        boot_params.hdr.ramdisk_image = initrd.as_ptr().addr().try_into().unwrap();
+        boot_params.ext_ramdisk_image = 0;
+        boot_params.hdr.ramdisk_size = initrd.len().try_into().unwrap();
+        boot_params.ext_ramdisk_size = 0;
     }
 
     // Fill the boot params with the RSDP address if it is not provided.
@@ -101,17 +105,18 @@ fn efi_phase_boot(boot_params: &mut BootParams) {
 fn load_cmdline() -> Option<&'static CStr> {
     uefi::println!("[EFI stub] Loading the cmdline");
 
-    let loaded_image = open_protocol_exclusive::<uefi::proto::loaded_image::LoadedImage>(
-        uefi::boot::image_handle(),
-    )
-    .unwrap();
+    let loaded_image =
+        open_protocol_exclusive::<uefi::proto::loaded_image::LoadedImage>(boot::image_handle())
+            .unwrap();
 
     let Some(load_options) = loaded_image.load_options_as_bytes() else {
         uefi::println!("[EFI stub] Warning: No cmdline is available!");
         return None;
     };
 
-    if load_options.len() % 2 != 0 || load_options.iter().skip(1).step_by(2).any(|c| *c != 0) {
+    if !load_options.len().is_multiple_of(2)
+        || load_options.iter().skip(1).step_by(2).any(|c| *c != 0)
+    {
         uefi::println!("[EFI stub] Warning: The cmdline contains non-ASCII characters!");
         return None;
     }
@@ -165,12 +170,12 @@ fn load_initrd() -> Option<&'static [u8]> {
             .unwrap()
     };
 
-    let Ok(handle) = uefi::boot::locate_device_path::<LoadFile2>(&mut device_path) else {
+    let Ok(handle) = boot::locate_device_path::<LoadFile2>(&mut device_path) else {
         uefi::println!("[EFI stub] Warning: Failed to locate the initrd device!");
         return None;
     };
 
-    let Ok(mut load_file2) = uefi::boot::open_protocol_exclusive::<LoadFile2>(handle) else {
+    let Ok(mut load_file2) = open_protocol_exclusive::<LoadFile2>(handle) else {
         uefi::println!("[EFI stub] Warning: Failed to open the initrd protocol!");
         return None;
     };
@@ -181,12 +186,12 @@ fn load_initrd() -> Option<&'static [u8]> {
         (load_file2.0.load_file)(
             &mut load_file2.0,
             device_path.as_ffi_ptr().cast(),
-            false, /* boot_policy */
+            BootPolicy::ExactMatch.into(),
             &mut size,
             core::ptr::null_mut(),
         )
     };
-    if status != uefi::Status::BUFFER_TOO_SMALL {
+    if status != Status::BUFFER_TOO_SMALL {
         uefi::println!("[EFI stub] Warning: Failed to get the initrd size!");
         return None;
     }
@@ -197,7 +202,7 @@ fn load_initrd() -> Option<&'static [u8]> {
         (load_file2.0.load_file)(
             &mut load_file2.0,
             device_path.as_ffi_ptr().cast(),
-            false, /* boot_policy */
+            BootPolicy::ExactMatch.into(),
             &mut size,
             initrd.as_mut_ptr().cast(),
         )
@@ -223,11 +228,11 @@ fn load_initrd() -> Option<&'static [u8]> {
 }
 
 fn find_rsdp_addr() -> Option<*const ()> {
-    use uefi::table::cfg::{ACPI_GUID, ACPI2_GUID};
+    use uefi::table::cfg::ConfigTableEntry;
 
     // Prefer ACPI2 over ACPI.
-    for acpi_guid in [ACPI2_GUID, ACPI_GUID] {
-        if let Some(rsdp_addr) = uefi::system::with_config_table(|table| {
+    for acpi_guid in [ConfigTableEntry::ACPI2_GUID, ConfigTableEntry::ACPI_GUID] {
+        if let Some(rsdp_addr) = system::with_config_table(|table| {
             table
                 .iter()
                 .find(|entry| entry.guid == acpi_guid)
@@ -244,14 +249,36 @@ fn find_rsdp_addr() -> Option<*const ()> {
 }
 
 fn fill_screen_info(screen_info: &mut linux_boot_params::ScreenInfo) {
-    use uefi::proto::console::gop::{GraphicsOutput, PixelFormat};
+    use uefi::{
+        boot::{OpenProtocolAttributes, OpenProtocolParams, open_protocol},
+        proto::console::gop::{GraphicsOutput, PixelFormat},
+    };
 
-    let Ok(handle) = uefi::boot::get_handle_for_protocol::<GraphicsOutput>() else {
+    let Ok(handle) = boot::get_handle_for_protocol::<GraphicsOutput>() else {
         uefi::println!("[EFI stub] Warning: Failed to locate the graphics handle!");
         return;
     };
 
-    let Ok(mut protocol) = open_protocol_exclusive::<GraphicsOutput>(handle) else {
+    // We don't use `open_protocol_exclusive` here for `GraphicsOutput` because it may disconnect
+    // the console.
+    //
+    // UEFI Specification, 7.3.9 EFI_BOOT_SERVICES.OpenProtocol():
+    //   EXCLUSIVE [..] If any drivers have the protocol interface opened with an attribute of
+    //   BY_DRIVER, then an attempt will be made to remove them by calling the driver's Stop()
+    //   function.
+    //
+    // SAFETY: No one will change the graphics mode at this point. It is safe to query it through
+    // shared access.
+    let Ok(mut protocol) = (unsafe {
+        open_protocol::<GraphicsOutput>(
+            OpenProtocolParams {
+                handle,
+                agent: boot::image_handle(),
+                controller: None,
+            },
+            OpenProtocolAttributes::GetProtocol,
+        )
+    }) else {
         uefi::println!("[EFI stub] Warning: Failed to open the graphics protocol!");
         return;
     };
@@ -286,46 +313,57 @@ fn fill_screen_info(screen_info: &mut linux_boot_params::ScreenInfo) {
 }
 
 unsafe fn efi_phase_runtime(boot_params: &mut BootParams) -> ! {
+    #[cfg(feature = "cvm_guest")]
+    let unaccepted_memory_builder =
+        super::unaccepted_memory::prepare_unaccepted_memory(boot_params);
+
     uefi::println!("[EFI stub] Exiting EFI boot services");
     // SAFETY: The safety is upheld by the caller.
-    let memory_map = unsafe { exit_boot_services(uefi::table::boot::MemoryType::LOADER_DATA) };
+    let memory_map = unsafe { boot::exit_boot_services(Some(boot::MemoryType::LOADER_DATA)) };
 
     crate::println!(
         "[EFI stub] Processing {} memory map entries",
         memory_map.entries().len()
     );
-    #[cfg(feature = "debug_print")]
-    {
-        memory_map.entries().for_each(|entry| {
-            crate::println!(
-                "    [{:#x}] {:#x} (size={:#x}) {{flags={:#x}}}",
-                entry.ty.0,
-                entry.phys_start,
-                entry.page_count,
-                entry.att.bits()
-            );
-        })
+
+    // SAFETY: `memory_map` accurately describes the regions of unaccepted memory.
+    #[cfg(feature = "cvm_guest")]
+    unsafe {
+        super::unaccepted_memory::finish_unaccepted_memory(
+            boot_params,
+            unaccepted_memory_builder,
+            &memory_map,
+        );
     }
 
     // Write the memory map to the E820 table in `boot_params`.
+    populate_e820_from_memory_map(boot_params, &memory_map);
+
+    crate::println!(
+        "[EFI stub] Entering the Asterinas entry point at {:p}",
+        super::ASTER_ENTRY_POINT,
+    );
+    // SAFETY:
+    // 1. The entry point address is correct and matches the kernel ELF file.
+    // 2. The boot parameter pointer is valid and points to the correct boot parameters.
+    unsafe { super::call_aster_entrypoint(super::ASTER_ENTRY_POINT, boot_params) }
+}
+
+fn populate_e820_from_memory_map<M: MemoryMap>(boot_params: &mut BootParams, memory_map: &M) {
     let e820_table = &mut boot_params.e820_table;
     let mut num_entries = 0usize;
+
     for entry in memory_map.entries() {
-        let typ = if let Some(e820_type) = parse_memory_type(entry.ty) {
-            e820_type
-        } else {
-            // The memory region is unaccepted (i.e., `MemoryType::UNACCEPTED`).
-            crate::println!("[EFI stub] Accepting pending pages");
-            for page_idx in 0..entry.page_count {
-                // SAFETY: The page to accept represents a page that has not been accepted
-                // (according to the memory map returned by the UEFI firmware).
-                unsafe {
-                    tdx_guest::tdcall::accept_page(0, entry.phys_start + page_idx * PAGE_SIZE)
-                        .unwrap();
-                }
-            }
-            linux_boot_params::E820Type::Ram
-        };
+        #[cfg(feature = "debug_print")]
+        crate::println!(
+            "    [{:#x}] {:#x} (size={:#x}) {{flags={:#x}}}",
+            entry.ty.0,
+            entry.phys_start,
+            entry.page_count,
+            entry.att.bits()
+        );
+
+        let typ = parse_memory_type(entry.ty);
 
         if num_entries != 0 {
             let last_entry = &mut e820_table[num_entries - 1];
@@ -349,22 +387,11 @@ unsafe fn efi_phase_runtime(boot_params: &mut BootParams) -> ! {
         num_entries += 1;
     }
     boot_params.e820_entries = num_entries as u8;
-
-    crate::println!(
-        "[EFI stub] Entering the Asterinas entry point at {:p}",
-        super::ASTER_ENTRY_POINT,
-    );
-    // SAFETY:
-    // 1. The entry point address is correct and matches the kernel ELF file.
-    // 2. The boot parameter pointer is valid and points to the correct boot parameters.
-    unsafe { super::call_aster_entrypoint(super::ASTER_ENTRY_POINT, boot_params) }
 }
 
-fn parse_memory_type(
-    mem_type: uefi::table::boot::MemoryType,
-) -> Option<linux_boot_params::E820Type> {
+fn parse_memory_type(mem_type: boot::MemoryType) -> linux_boot_params::E820Type {
     use linux_boot_params::E820Type;
-    use uefi::table::boot::MemoryType;
+    use uefi::boot::MemoryType;
 
     match mem_type {
         // UEFI Specification, 7.2 Memory Allocation Services:
@@ -380,21 +407,31 @@ fn parse_memory_type(
         | MemoryType::LOADER_DATA
         | MemoryType::BOOT_SERVICES_CODE
         | MemoryType::BOOT_SERVICES_DATA
-        | MemoryType::CONVENTIONAL => Some(E820Type::Ram),
+        | MemoryType::CONVENTIONAL => E820Type::RAM,
 
         // Some memory types have special meanings.
-        MemoryType::PERSISTENT_MEMORY => Some(E820Type::Pmem),
-        MemoryType::ACPI_RECLAIM => Some(E820Type::Acpi),
-        MemoryType::ACPI_NON_VOLATILE => Some(E820Type::Nvs),
-        MemoryType::UNUSABLE => Some(E820Type::Unusable),
-        MemoryType::UNACCEPTED => None,
+        MemoryType::PERSISTENT_MEMORY => E820Type::PMEM,
+        MemoryType::ACPI_RECLAIM => E820Type::ACPI,
+        MemoryType::ACPI_NON_VOLATILE => E820Type::NVS,
+        MemoryType::UNUSABLE => E820Type::UNUSABLE,
+        MemoryType::UNACCEPTED => {
+            #[cfg(feature = "cvm_guest")]
+            if tdx_guest::is_tdx_guest_early() {
+                return E820Type::RAM;
+            }
+
+            crate::println!(
+                "[EFI stub] Warning: UNACCEPTED memory is unsupported outside a confidential VM!"
+            );
+            E820Type::RESERVED
+        }
 
         // Other memory types are treated as reserved.
         MemoryType::RESERVED
         | MemoryType::RUNTIME_SERVICES_CODE
         | MemoryType::RUNTIME_SERVICES_DATA
         | MemoryType::MMIO
-        | MemoryType::MMIO_PORT_SPACE => Some(E820Type::Reserved),
-        _ => Some(E820Type::Reserved),
+        | MemoryType::MMIO_PORT_SPACE => E820Type::RESERVED,
+        _ => E820Type::RESERVED,
     }
 }
