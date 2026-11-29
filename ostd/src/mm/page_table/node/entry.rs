@@ -326,29 +326,35 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
         let ghost initial_regions = *regions;
         let ghost initial_owner = *owner;
 
-        #[cfg(feature = "allow_panic")]
-        {
-            let guard_level = self.node.level();
-            match &new_child {
-                Child::PageTable(node) => {
-                    assert!(node.level() == guard_level - 1);
-                },
-                Child::Frame(_, level, _) => {
-                    assert!(*level == guard_level);
-                },
-                Child::None => {},
-            }
+        match &new_child {
+            Child::PageTable(node) => {
+                assert_eq!(
+                    #[verus_spec(with Tracked(None))]
+                    node.level(),
+                    (#[verus_spec(with Tracked(Some(regions.tracked_borrow_slot_owner(self.node.inner.start_paddr_spec()).metadata_perm.tracked_borrow())))]
+                    self.node.level()) - 1
+                );
+            },
+            Child::Frame(_, level, _) => {
+                assert_eq!(
+                    *level,
+                    #[verus_spec(with Tracked(Some(regions.tracked_borrow_slot_owner(self.node.inner.start_paddr_spec()).metadata_perm.tracked_borrow())))]
+                    self.node.level()
+                );
+            },
+            Child::None => {},
         }
 
         // SAFETY:
         //  - The PTE is not referenced by other `ChildRef`s (since we have `&mut self`).
         //  - The level matches the current node.
-        #[verus_spec(with Tracked(Some(regions.tracked_borrow_slot_owner(self.node.inner.start_paddr_spec()).metadata_perm.tracked_borrow())))]
-        let level = self.node.level();
-
         let old_child = unsafe {
             #[verus_spec(with Tracked(regions), Tracked(owner))]
-            Child::from_pte(self.pte, level)
+            Child::from_pte(
+                self.pte,
+                #[verus_spec(with Tracked(Some(regions.tracked_borrow_slot_owner(self.node.inner.start_paddr_spec()).metadata_perm.tracked_borrow())))]
+                self.node.level(),
+            )
         };
 
         if old_child.is_none() && !new_child.is_none() {
@@ -1423,18 +1429,17 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
     pub(in crate::mm) fn replace_child(&mut self, idx: usize, new_child: Child<C>) -> Child<C> {
         let ghost initial_regions = *regions;
         let ghost initial_owner = *owner;
-        #[cfg(feature = "allow_panic")]
-        {
-            let guard_level = self.level();
-            match &new_child {
-                Child::PageTable(node) => {
-                    assert!(node.level() == guard_level - 1);
-                },
-                Child::Frame(_, level, _) => {
-                    assert!(*level == guard_level);
-                },
-                Child::None => {},
-            }
+
+        #[verus_spec(with Tracked(Some(regions.tracked_borrow_slot_owner(self.inner.start_paddr_spec()).metadata_perm.tracked_borrow())))]
+        let guard_level = self.level();
+        match &new_child {
+            Child::PageTable(node) => {
+                assert!((#[verus_spec(with Tracked(None))] node.level()) == guard_level - 1);
+            },
+            Child::Frame(_, level, _) => {
+                assert!(*level == guard_level);
+            },
+            Child::None => {},
         }
 
         let pte = unsafe {

@@ -301,7 +301,6 @@ impl<C: PageTableConfig> PageTableNode<C> {
             mm::page_prop::CachePolicy,
         };
 
-        #[cfg(feature = "allow_panic")]
         assert_eq!(self.level(), C::NR_LEVELS);
 
         let last_activated_paddr = current_page_table_paddr();
@@ -444,7 +443,9 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
             owner.relate_guard(*res.node),
     )]
     pub fn entry<'a>(&'a mut self, idx: usize) -> Entry<'a, 'rcu, C> {
-        #[cfg(feature = "allow_panic")]
+        proof {
+            C::lemma_paging_consts_properties();
+        }
         assert!(idx < nr_subpage_per_huge::<C>());
         // SAFETY: The index is within the bound. `Entry::new_at` returns an
         // entry whose node is the guard value we were handed.

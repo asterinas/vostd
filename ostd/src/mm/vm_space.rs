@@ -6,8 +6,8 @@
 //! concurrently. The VM space cursor [`self::Cursor`] is just a wrapper over
 //! the page table cursor, providing efficient, powerful concurrent accesses
 //! to the page table.
-use vstd::{pervasive::arbitrary, prelude::*, vpanic};
-use vstd_extra::{assert, assert_eq, ghost_tree::*, prelude::*};
+use vstd::{pervasive::arbitrary, prelude::*};
+use vstd_extra::{ghost_tree::*, prelude::*};
 
 use crate::specs::{
     arch::*,
@@ -868,7 +868,6 @@ impl<'a> CursorMut<'a> {
                 //debug_assert_eq!(va, start_va);
                 let old_frame = item.frame;
 
-                #[verus_spec(with Tracked(tlb_model))]
                 self.flusher.issue_tlb_flush_with(
                     TlbFlushOp::Address(start_va),
                     old_frame.into_dyn(),
@@ -880,8 +879,7 @@ impl<'a> CursorMut<'a> {
                 assert(false) by {
                     assert(UserPtConfig::item_into_raw(item).1 == 1);
                 };
-                #[cfg(feature = "allow_panic")]
-                vpanic!("`UFrame` is base page sized but re-mapping out a child PT");
+                panic!("`UFrame` is base page sized but re-mapping out a child PT");
             },
         }
     }
@@ -1095,7 +1093,6 @@ impl<'a> CursorMut<'a> {
                         removed);
                     }
                     num_unmapped += 1;
-                    #[verus_spec(with Tracked(tlb_model))]
                     self.flusher.issue_tlb_flush_with(TlbFlushOp::Address(va), frame.into_dyn());
                 },
                 PageTableFrag::StrayPageTable { pt, va, len, num_frames } => {
@@ -1159,7 +1156,6 @@ impl<'a> CursorMut<'a> {
                         crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_va_plus_page_size_no_overflow(
                         va, len);
                     }
-                    #[verus_spec(with Tracked(tlb_model))]
                     self.flusher.issue_tlb_flush_with(TlbFlushOp::Range(va..va + len), pt);
                 },
             }

@@ -39,7 +39,7 @@
 //! user space, making it impossible to avoid data races). However, they may produce erroneous
 //! results, such as unexpected bytes being copied, but do not cause soundness problems.
 use vstd::{arithmetic::power2::is_pow2, math::min, prelude::*};
-use vstd_extra::{assert, ownership::Inv};
+use vstd_extra::ownership::Inv;
 
 pub use crate::specs::mm::io::{
     VmIoMemView, VmIoOwner, axiom_kernel_mem_view, axiom_slice_in_kernel,
