@@ -26,9 +26,7 @@
 //! Upon destruction, the cursor will release the locks in the reverse order of
 //! acquisition.
 use vstd::{arithmetic::power2::pow2, math::abs, prelude::*};
-use vstd_extra::{
-    arithmetic::*, assert, assert_eq, drop_tracking::TrackDrop, ghost_tree::*, ownership::*,
-};
+use vstd_extra::{arithmetic::*, drop_tracking::TrackDrop, ghost_tree::*, ownership::*};
 
 use crate::specs::mm::{
     frame::{
@@ -3806,7 +3804,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                  */
                 if !C::TOP_LEVEL_CAN_UNMAP && level == C::NR_LEVELS {
                     let _ = ManuallyDrop::new(pt);
-                    vstd::vpanic!("");
+                    panic!("Unmapping shared kernel page table nodes");
                 }
                 // SAFETY: We must have locked this node.
 

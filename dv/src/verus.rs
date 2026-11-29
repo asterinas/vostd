@@ -1052,16 +1052,10 @@ mod argument_tests {
     }
 
     #[test]
-    fn cargo_features_precede_release_for_build() {
+    fn cargo_release_flag_is_forwarded_for_build() {
         let mut cmd = Command::new("cargo-verus");
         cmd.arg("build");
-        push_cargo_args(
-            &mut cmd,
-            Some("ostd"),
-            &["--features".to_string(), "allow_panic".to_string()],
-            true,
-            DEFAULT_RUST_TARGET,
-        );
+        push_cargo_args(&mut cmd, Some("ostd"), &[], true, DEFAULT_RUST_TARGET);
 
         let args = cmd
             .get_args()
@@ -1073,8 +1067,6 @@ mod argument_tests {
                 "build",
                 "-p",
                 "ostd",
-                "--features",
-                "allow_panic",
                 "--release",
                 "--target",
                 DEFAULT_RUST_TARGET,
