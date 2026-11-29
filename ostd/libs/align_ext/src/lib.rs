@@ -122,7 +122,7 @@ macro_rules! impl_align_ext {
                         forall |n: nat| !(n>=self && #[trigger] (n % align as nat) == 0) || (ret <= n),
                 )]
                 fn align_up(self, align: Self) -> Self {
-                    vstd_extra::assert!(align.is_power_of_two() && align >= 2);
+                    assert!(align.is_power_of_two() && align >= 2);
                     proof!{
                         is_pow2_equiv(align as int);
                         let x_int = self + align - 1;
@@ -192,7 +192,7 @@ macro_rules! impl_align_ext {
                 ///   guarantees validity).
                 /// - The return value is the greatest number that is smaller than or equal to `self` and is a multiple of `align`.
                 fn align_down(self, align: Self) -> Self {
-                    vstd_extra::assert!(align.is_power_of_two() && align >= 2);
+                    assert!(align.is_power_of_two() && align >= 2);
                     proof!{
                         is_pow2_equiv(align as int);
                         lemma_low_bits_mask_values();

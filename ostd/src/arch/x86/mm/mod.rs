@@ -511,8 +511,7 @@ impl PageTableEntryTrait for PageTableEntry {
                 flags |= PageTableFlags::NO_CACHE.bits();
             },
             _ => {
-                //panic!("unsupported cache policy");
-                vstd::vpanic!("unsupported cache policy");
+                panic!("unsupported cache policy");
             },
         }
         proof {

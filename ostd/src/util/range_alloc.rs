@@ -13,8 +13,7 @@ use vstd::{
     std_specs::cmp::OrdSpec,
 };
 use vstd_extra::{
-    debug_assert, range::RangeExtraFns, resource::range::GhostSubRange,
-    resource_invariant::ResourceInvariant,
+    range::RangeExtraFns, resource::range::GhostSubRange, resource_invariant::ResourceInvariant,
 };
 
 use crate::sync::{PreemptDisabled, SpinLock, SpinLockGuard};

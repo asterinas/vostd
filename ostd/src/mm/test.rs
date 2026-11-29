@@ -21,7 +21,7 @@ use crate::{
 };
 
 mod io {
-    use vstd_extra::{assert_eq, layout::lemma_primitive_layout, ownership::Inv};
+    use vstd_extra::{layout::lemma_primitive_layout, ownership::Inv};
 
     use crate::specs::mm::io::VmIoOwner;
 
