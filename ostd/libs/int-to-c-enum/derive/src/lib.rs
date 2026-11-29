@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{TokenStreamExt, format_ident, quote};
 use syn::{
