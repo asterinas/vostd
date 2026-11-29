@@ -23,7 +23,7 @@ pub(super) use self::allocator::{init, io_mem_allocator_initialized};
 use crate::{
     Error,
     mm::{
-        FallibleVmRead, FallibleVmWrite, HasPaddr, Infallible, /*PAGE_SIZE,*/ Paddr, PodOnce,
+        FallibleVmRead, FallibleVmWrite, HasPaddr, Infallible, /*PAGE_SIZE, Paddr, */ PodOnce,
         VmIo, VmIoOnce, VmReader, VmWriter,
         kspace::kvirt_area::KVirtArea,
         page_prop::{CachePolicy, PageFlags, PageProperty, PrivilegedPageFlags},
@@ -79,7 +79,7 @@ impl IoMem {
         requires
             range.start < range.end <= usize::MAX - (PAGE_SIZE - 1),
             allocator::io_mem_range_registered(range),
-            allocator::io_mem_allocator_initialized(),
+            io_mem_allocator_initialized(),
         ensures
             result matches Ok(io_mem) ==> {
                 &&& io_mem.paddr() == range.start

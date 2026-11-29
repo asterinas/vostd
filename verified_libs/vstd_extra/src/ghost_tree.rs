@@ -1439,7 +1439,7 @@ pub closed spec fn path_between<T: TreeNodeValue<L>, const N: usize, const L: us
                     && src.recursive_visit(path).last() == dst
         }
     } else {
-        vstd::pervasive::arbitrary()
+        arbitrary()
     }
 }
 

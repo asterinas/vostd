@@ -52,13 +52,13 @@ pub struct ExLsb0(Lsb0);
 /// Type-level declaration only; this does not assume any `BitStore` semantics.
 #[verifier::external_trait_specification]
 pub trait ExBitStore: 'static + core::fmt::Debug {
-    type ExternalTraitSpecificationFor: bitvec::store::BitStore;
+    type ExternalTraitSpecificationFor: BitStore;
 }
 
 /// Type-level declaration only; this does not assume any `BitOrder` semantics.
 #[verifier::external_trait_specification]
 pub trait ExBitOrder: 'static {
-    type ExternalTraitSpecificationFor: bitvec::order::BitOrder;
+    type ExternalTraitSpecificationFor: BitOrder;
 }
 
 /// Verus declaration for bitvec's `BitSliceIndex` trait. Only the associated types

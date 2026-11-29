@@ -34,7 +34,7 @@ use super::{
     //inc_frame_ref_count,
     meta::{AnyFrameMeta, GetFrameError},
 };
-use crate::mm::{AnyUFrameMeta, PAGE_SIZE, Paddr};
+use crate::mm::{AnyUFrameMeta, /* PAGE_SIZE, */ Paddr};
 
 verus! {
 
