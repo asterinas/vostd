@@ -17,6 +17,7 @@ pub const LINUX_BOOT_HEADER_MAGIC: u32 = 0x53726448;
 ///
 /// Originally defined in the linux source tree:
 /// `linux/arch/x86/include/uapi/asm/bootparam.h`
+#[verus_verify]
 #[repr(C, packed)]
 #[derive(Clone, Copy, Debug)]
 pub struct BootParams {
@@ -288,6 +289,8 @@ const EDD_MBR_SIG_MAX: usize = 16;
 const EDDMAXNR: usize = 6;
 
 verus! {
+
+global layout BootParams is size == 4096, align == 1;
 
 global layout SetupHeader is size == 123, align == 1;
 
