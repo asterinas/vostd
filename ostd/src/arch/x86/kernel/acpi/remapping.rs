@@ -15,7 +15,6 @@ use vstd::{
     },
     utf8::{encode_utf8, valid_utf8},
 };
-use vstd_extra::{debug_assert, debug_assert_eq};
 
 use core::mem::size_of;
 use ostd_pod::{decode_pod, from_bytes_spec};

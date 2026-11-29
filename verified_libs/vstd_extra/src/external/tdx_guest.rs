@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! External specification for [TdxTrapFrame].
 //!
-//! [TdxTrapFrame]: https://docs.rs/tdx-guest/0.4.0/tdx_guest/trait.TdxTrapFrame.html
+//! [TdxTrapFrame]: https://docs.rs/tdx-guest/0.5.0/tdx_guest/trait.TdxTrapFrame.html
 use vstd::prelude::*;
 
 use ::tdx_guest::TdxTrapFrame;
