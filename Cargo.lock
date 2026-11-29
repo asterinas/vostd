@@ -1025,6 +1025,7 @@ dependencies = [
  "acpi",
  "bitvec",
  "bytemuck",
+ "log",
  "smallvec",
  "vstd",
  "x86",
