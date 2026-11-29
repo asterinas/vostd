@@ -234,20 +234,3 @@ mod test {
         }
     }
 }
-
-verus! {
-
-proof fn lemma_usize_low_bits_mask_is_mod(x: usize, n: nat)
-    requires
-        n < usize::BITS,
-    ensures
-        (x & (low_bits_mask(n) as usize)) == x % (pow2(n) as usize),
-{
-    if usize::BITS == 64 {
-        lemma_u64_low_bits_mask_is_mod(x as u64, n);
-    } else {
-        lemma_u32_low_bits_mask_is_mod(x as u32, n);
-    }
-}
-
-} // verus!
