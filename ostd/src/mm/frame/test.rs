@@ -153,16 +153,23 @@ mod frame {
         );
     }
 
-    /*
-    #[ktest]
+    /* #[ktest] */
+    #[verus_spec(
+        with Tracked(regions): Tracked<&mut MetaRegionOwners>,
+        requires old(regions).inv(),
+        ensures final(regions).inv(),
+    )]
     fn frame_to_uframe() {
-        let frame = FrameAllocOptions::new()
-            .alloc_frame_with(MockUFrameMeta { value: 42 })
-            .unwrap();
+        let frame = assume_frame_alloc_succeeds!(
+            regions,
+            FrameAllocOptions::new().alloc_frame_with(MockUFrameMeta { value: 42 })
+        )
+        .unwrap();
         let uframe: UFrame = frame.into();
         assert_eq!(uframe.size(), PAGE_SIZE);
     }
 
+    /*
     #[ktest]
     fn frame_conversions() {
         let frame = FrameAllocOptions::new()
@@ -215,7 +222,6 @@ mod linked_list {
             list.is_empty()
         );
         /* `try_from_shared` takes `Tracked(regions)` for verification.
-         * `.ok()` avoids the `Frame: Debug` bound on `Result::unwrap()`.
          * Origin Rust: list.push_front(frame1.try_into().unwrap());
          */
         proof_decl! {
@@ -228,11 +234,10 @@ mod linked_list {
         list.push_front(
             (#[verus_spec(with Tracked(regions))]
             UniqueFrame::try_from_shared(frame1))
-            .ok()
             .unwrap(),
         );
         // 1
-        /* list.push_front(frame2.try_into().unwrap()); */
+        /* Origin Rust: list.push_front(frame2.try_into().unwrap()); */
         proof_decl! {
             let ghost before_unique2 = *regions;
             let tracked mut owner2 = UniqueFrameOwner {
@@ -247,11 +252,10 @@ mod linked_list {
         list.push_front(
             (#[verus_spec(with Tracked(regions))]
             UniqueFrame::try_from_shared(frame2))
-            .ok()
             .unwrap(),
         );
         // 2 1
-        /* list.push_back(frame3.try_into().unwrap()); */
+        /* Origin Rust: list.push_back(frame3.try_into().unwrap()); */
         proof_decl! {
             let ghost before_unique3 = *regions;
             let tracked mut owner3 = UniqueFrameOwner {
@@ -266,7 +270,6 @@ mod linked_list {
         list.push_back(
             (#[verus_spec(with Tracked(regions))]
             UniqueFrame::try_from_shared(frame3))
-            .ok()
             .unwrap(),
         );
         // 2 1 3
@@ -386,154 +389,635 @@ mod linked_list {
         );
     }
 
-    /*
-    #[ktest]
+    /* #[ktest] */
+    #[verus_spec(
+        with Tracked(regions): Tracked<&mut MetaRegionOwners>,
+        requires old(regions).inv(),
+        ensures final(regions).inv(),
+    )]
     fn linked_list_cursor_at() {
         let alloc_options = FrameAllocOptions::new();
-        let frame1 = alloc_options
-            .alloc_frame_with(Link::new(MockUFrameMeta { value: 1 }))
-            .unwrap();
+        let frame1 = assume_frame_alloc_succeeds!(
+            regions,
+            alloc_options.alloc_frame_with(Link::new(MockUFrameMeta { value: 1 }))
+        )
+        .unwrap();
         let frame1_addr = frame1.start_paddr();
-        let frame2 = alloc_options
-            .alloc_frame_with(Link::new(MockUFrameMeta { value: 2 }))
-            .unwrap();
+        let frame2 = assume_frame_alloc_succeeds!(
+            regions,
+            alloc_options.alloc_frame_with(Link::new(MockUFrameMeta { value: 2 }))
+        )
+        .unwrap();
         let frame2_addr = frame2.start_paddr();
-        let frame3 = alloc_options
-            .alloc_frame_with(Link::new(MockUFrameMeta { value: 3 }))
-            .unwrap();
+        let frame3 = assume_frame_alloc_succeeds!(
+            regions,
+            alloc_options.alloc_frame_with(Link::new(MockUFrameMeta { value: 3 }))
+        )
+        .unwrap();
         let frame3_addr = frame3.start_paddr();
 
-        let frame_outside = alloc_options
-            .alloc_frame_with(Link::new(MockUFrameMeta { value: 4 }))
-            .unwrap();
+        let frame_outside = assume_frame_alloc_succeeds!(
+            regions,
+            alloc_options.alloc_frame_with(Link::new(MockUFrameMeta { value: 4 }))
+        )
+        .unwrap();
 
         let mut list = LinkedList::new();
-        list.push_front(frame1.try_into().unwrap());
-        list.push_front(frame2.try_into().unwrap());
-        list.push_front(frame3.try_into().unwrap());
+        proof_decl! { let tracked mut list_own = tracked_empty_list_owner::<MockUFrameMeta>(); }
+        proof! { reveal(LinkedListOwner::relate_region); }
+        proof_decl! {
+            let ghost before = *regions;
+            let tracked mut frame_own = UniqueFrameOwner {
+                meta_own: LinkOwner { slot_vaddr: frame1.slot_vaddr(), in_list: 0 },
+                slot_index: frame1.index(),
+            };
+        }
+        // Origin Rust: list.push_front(frame1.try_into().unwrap());
+        #[verus_spec(with Tracked({
+            list_own.lemma_relate_region_preserved_external_change(before, *regions);
+            &mut *regions
+        }), Tracked(&mut list_own), Tracked(&mut frame_own))]
+        list.push_front(
+            (#[verus_spec(with Tracked(regions))]
+            UniqueFrame::try_from_shared(frame1))
+            .unwrap(),
+        );
+        proof_decl! {
+            let ghost before = *regions;
+            let tracked mut frame_own = UniqueFrameOwner {
+                meta_own: LinkOwner { slot_vaddr: frame2.slot_vaddr(), in_list: 0 },
+                slot_index: frame2.index(),
+            };
+        }
+        // Origin Rust: list.push_front(frame2.try_into().unwrap());
+        #[verus_spec(with Tracked({
+            list_own.lemma_relate_region_preserved_external_change(before, *regions);
+            &mut *regions
+        }), Tracked(&mut list_own), Tracked(&mut frame_own))]
+        list.push_front(
+            (#[verus_spec(with Tracked(regions))]
+            UniqueFrame::try_from_shared(frame2))
+            .unwrap(),
+        );
+        proof_decl! {
+            let ghost before = *regions;
+            let tracked mut frame_own = UniqueFrameOwner {
+                meta_own: LinkOwner { slot_vaddr: frame3.slot_vaddr(), in_list: 0 },
+                slot_index: frame3.index(),
+            };
+        }
+        // Origin Rust: list.push_front(frame3.try_into().unwrap());
+        #[verus_spec(with Tracked({
+            list_own.lemma_relate_region_preserved_external_change(before, *regions);
+            &mut *regions
+        }), Tracked(&mut list_own), Tracked(&mut frame_own))]
+        list.push_front(
+            (#[verus_spec(with Tracked(regions))]
+            UniqueFrame::try_from_shared(frame3))
+            .unwrap(),
+        );
 
-        assert!(!list.contains(frame_outside.start_paddr()));
-        assert!(list.cursor_mut_at(frame_outside.start_paddr()).is_none());
+        proof! {
+            broadcast use group_page_meta;
+            assert(meta_to_index(list_own.list[0].slot_vaddr) == frame_to_index(frame3_addr));
+            assert(meta_to_index(list_own.list[1].slot_vaddr) == frame_to_index(frame2_addr));
+            assert(meta_to_index(list_own.list[2].slot_vaddr) == frame_to_index(frame1_addr));
+        }
+        assert!(
+            !(#[verus_spec(with Tracked(&*regions), Tracked(&list_own))]
+            list.contains(frame_outside.start_paddr()))
+        );
+        proof_decl! { let tracked mut co: Option<CursorOwner<MockUFrameMeta>>; }
+        assert!(
+            (#[verus_spec(with Tracked(&*regions), Tracked(&mut list_own) => Tracked(co))]
+            list.cursor_mut_at(frame_outside.start_paddr()))
+            .is_none()
+        );
 
-        assert!(list.contains(frame1_addr));
-        assert!(list.contains(frame2_addr));
-        assert!(list.contains(frame3_addr));
+        assert!(
+            (#[verus_spec(with Tracked(&*regions), Tracked(&list_own))]
+            list.contains(frame1_addr))
+        );
+        assert!(
+            (#[verus_spec(with Tracked(&*regions), Tracked(&list_own))]
+            list.contains(frame2_addr))
+        );
+        assert!(
+            (#[verus_spec(with Tracked(&*regions), Tracked(&list_own))]
+            list.contains(frame3_addr))
+        );
 
-        let mut cursor = list.cursor_mut_at(frame1_addr).unwrap();
-        assert_eq!(cursor.current_meta().unwrap().value, 1);
-        let mut cursor = list.cursor_mut_at(frame2_addr).unwrap();
-        assert_eq!(cursor.current_meta().unwrap().value, 2);
-        let mut cursor = list.cursor_mut_at(frame3_addr).unwrap();
-        assert_eq!(cursor.current_meta().unwrap().value, 3);
+        let mut cursor =
+            (#[verus_spec(with Tracked(&*regions), Tracked(&mut list_own) => Tracked(co))]
+            list.cursor_mut_at(frame1_addr))
+            .unwrap();
+        proof_decl! { let tracked mut cursor_own = co.tracked_unwrap(); }
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            1
+        );
+        proof! { list_own = cursor_own.list_own; }
+        let mut cursor =
+            (#[verus_spec(with Tracked(&*regions), Tracked(&mut list_own) => Tracked(co))]
+            list.cursor_mut_at(frame2_addr))
+            .unwrap();
+        proof_decl! { let tracked mut cursor_own = co.tracked_unwrap(); }
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            2
+        );
+        proof! { list_own = cursor_own.list_own; }
+        let mut cursor =
+            (#[verus_spec(with Tracked(&*regions), Tracked(&mut list_own) => Tracked(co))]
+            list.cursor_mut_at(frame3_addr))
+            .unwrap();
+        proof_decl! { let tracked mut cursor_own = co.tracked_unwrap(); }
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            3
+        );
     }
 
-    #[ktest]
+    /* #[ktest] */
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(
+        with Tracked(regions): Tracked<&mut MetaRegionOwners>,
+        requires old(regions).inv(),
+        ensures final(regions).inv(),
+    )]
     fn linked_list_cursor_ops() {
         let alloc_options = FrameAllocOptions::new();
-        let frame1 = alloc_options
-            .alloc_frame_with(Link::new(MockUFrameMeta { value: 1 }))
-            .unwrap();
-        let frame2 = alloc_options
-            .alloc_frame_with(Link::new(MockUFrameMeta { value: 2 }))
-            .unwrap();
-        let frame3 = alloc_options
-            .alloc_frame_with(Link::new(MockUFrameMeta { value: 3 }))
-            .unwrap();
-        let frame4 = alloc_options
-            .alloc_frame_with(Link::new(MockUFrameMeta { value: 4 }))
-            .unwrap();
-        let frame5 = alloc_options
-            .alloc_frame_with(Link::new(MockUFrameMeta { value: 5 }))
-            .unwrap();
+        let frame1 = assume_frame_alloc_succeeds!(
+            regions,
+            alloc_options.alloc_frame_with(Link::new(MockUFrameMeta { value: 1 }))
+        )
+        .unwrap();
+        let frame2 = assume_frame_alloc_succeeds!(
+            regions,
+            alloc_options.alloc_frame_with(Link::new(MockUFrameMeta { value: 2 }))
+        )
+        .unwrap();
+        let frame3 = assume_frame_alloc_succeeds!(
+            regions,
+            alloc_options.alloc_frame_with(Link::new(MockUFrameMeta { value: 3 }))
+        )
+        .unwrap();
+        let frame4 = assume_frame_alloc_succeeds!(
+            regions,
+            alloc_options.alloc_frame_with(Link::new(MockUFrameMeta { value: 4 }))
+        )
+        .unwrap();
+        let frame5 = assume_frame_alloc_succeeds!(
+            regions,
+            alloc_options.alloc_frame_with(Link::new(MockUFrameMeta { value: 5 }))
+        )
+        .unwrap();
 
         let mut list = LinkedList::new();
-        assert!(list.is_empty());
-        list.push_front(frame1.try_into().unwrap());
+        proof_decl! { let tracked mut list_own = tracked_empty_list_owner::<MockUFrameMeta>(); }
+        proof! {
+            assert(list_own.relate_region(*regions)) by { reveal(LinkedListOwner::relate_region); }
+        }
+        assert!(
+            (#[verus_spec(with Tracked(&list_own))]
+            list.is_empty())
+        );
+        proof_decl! {
+            let ghost before = *regions;
+            let tracked mut frame_own = UniqueFrameOwner {
+                meta_own: LinkOwner { slot_vaddr: frame1.slot_vaddr(), in_list: 0 },
+                slot_index: frame1.index(),
+            };
+        }
+        // Origin Rust: list.push_front(frame1.try_into().unwrap());
+        #[verus_spec(with Tracked({
+            list_own.lemma_relate_region_preserved_external_change(before, *regions);
+            &mut *regions
+        }), Tracked(&mut list_own), Tracked(&mut frame_own))]
+        list.push_front(
+            (#[verus_spec(with Tracked(regions))]
+            UniqueFrame::try_from_shared(frame1))
+            .unwrap(),
+        );
         // 1 *()
-        list.push_front(frame2.try_into().unwrap());
+        proof_decl! {
+            let ghost before = *regions;
+            let tracked mut frame_own = UniqueFrameOwner {
+                meta_own: LinkOwner { slot_vaddr: frame2.slot_vaddr(), in_list: 0 },
+                slot_index: frame2.index(),
+            };
+        }
+        // Origin Rust: list.push_front(frame2.try_into().unwrap());
+        #[verus_spec(with Tracked({
+            list_own.lemma_relate_region_preserved_external_change(before, *regions);
+            &mut *regions
+        }), Tracked(&mut list_own), Tracked(&mut frame_own))]
+        list.push_front(
+            (#[verus_spec(with Tracked(regions))]
+            UniqueFrame::try_from_shared(frame2))
+            .unwrap(),
+        );
         // 2 *1 ()
-        assert_eq!(list.size(), 2);
+        assert_eq!(
+            (#[verus_spec(with Tracked(&list_own))]
+            list.size()),
+            2
+        );
 
+        proof_decl! { let tracked mut cursor_own = CursorOwner::tracked_front_owner(list_own); }
         let mut cursor = list.cursor_front_mut();
         // *2 1 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 2);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            2
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_next();
+        proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
         // 2 *1 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 1);
-        cursor.insert_before(frame3.try_into().unwrap());
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            1
+        );
+        proof_decl! {
+            let ghost before = *regions;
+            let tracked mut frame_own = UniqueFrameOwner {
+                meta_own: LinkOwner { slot_vaddr: frame3.slot_vaddr(), in_list: 0 },
+                slot_index: frame3.index(),
+            };
+        }
+        // Origin Rust: cursor.insert_before(frame3.try_into().unwrap());
+        #[verus_spec(with Tracked({
+            cursor_own.list_own.lemma_relate_region_preserved_external_change(before, *regions);
+            &mut *regions
+        }), Tracked(&mut cursor_own), Tracked(&mut frame_own))]
+        cursor.insert_before(
+            (#[verus_spec(with Tracked(regions))]
+            UniqueFrame::try_from_shared(frame3))
+            .unwrap(),
+        );
         // 2 3 *1 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 1);
-        cursor.insert_before(frame4.try_into().unwrap());
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            1
+        );
+        proof_decl! {
+            let ghost before = *regions;
+            let tracked mut frame_own = UniqueFrameOwner {
+                meta_own: LinkOwner { slot_vaddr: frame4.slot_vaddr(), in_list: 0 },
+                slot_index: frame4.index(),
+            };
+        }
+        // Origin Rust: cursor.insert_before(frame4.try_into().unwrap());
+        #[verus_spec(with Tracked({
+            cursor_own.list_own.lemma_relate_region_preserved_external_change(before, *regions);
+            &mut *regions
+        }), Tracked(&mut cursor_own), Tracked(&mut frame_own))]
+        cursor.insert_before(
+            (#[verus_spec(with Tracked(regions))]
+            UniqueFrame::try_from_shared(frame4))
+            .unwrap(),
+        );
         // 2 3 4 *1 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 1);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            1
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_next();
+        proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
         // 2 3 4 1 *()
-        assert!(cursor.current_meta().is_none());
-        cursor.insert_before(frame5.try_into().unwrap());
+        assert!(
+            (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+            cursor.current_meta())
+            .is_none()
+        );
+        proof_decl! {
+            let ghost before = *regions;
+            let tracked mut frame_own = UniqueFrameOwner {
+                meta_own: LinkOwner { slot_vaddr: frame5.slot_vaddr(), in_list: 0 },
+                slot_index: frame5.index(),
+            };
+        }
+        // Origin Rust: cursor.insert_before(frame5.try_into().unwrap());
+        #[verus_spec(with Tracked({
+            cursor_own.list_own.lemma_relate_region_preserved_external_change(before, *regions);
+            &mut *regions
+        }), Tracked(&mut cursor_own), Tracked(&mut frame_own))]
+        cursor.insert_before(
+            (#[verus_spec(with Tracked(regions))]
+            UniqueFrame::try_from_shared(frame5))
+            .unwrap(),
+        );
         // 2 3 4 1 5 *()
-        assert!(cursor.current_meta().is_none());
+        assert!(
+            (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+            cursor.current_meta())
+            .is_none()
+        );
 
-        assert_eq!(cursor.as_list().size(), 5);
+        assert_eq!(
+            (#[verus_spec(with Tracked(&cursor_own.list_own))]
+            cursor.as_list().size()),
+            5
+        );
 
+        proof_decl! { let tracked list_own = cursor_own.list_own; }
+        proof_decl! { let tracked mut cursor_own = CursorOwner::tracked_front_owner(list_own); }
         let mut cursor = list.cursor_front_mut();
-        assert_eq!(cursor.current_meta().unwrap().value, 2);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            2
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_next();
-        assert_eq!(cursor.current_meta().unwrap().value, 3);
+        proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            3
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_next();
-        assert_eq!(cursor.current_meta().unwrap().value, 4);
+        proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            4
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_next();
-        assert_eq!(cursor.current_meta().unwrap().value, 1);
+        proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            1
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_next();
-        assert_eq!(cursor.current_meta().unwrap().value, 5);
+        proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            5
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_next();
-        assert!(cursor.current_meta().is_none());
+        proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
+        assert!(
+            (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+            cursor.current_meta())
+            .is_none()
+        );
         // 2 3 4 1 5 *()
 
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_prev();
+        proof! { cursor_own.index = cursor_own.move_prev_owner_spec().index; }
         // 2 3 4 1 *5 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 5);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            5
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_prev();
+        proof! { cursor_own.index = cursor_own.move_prev_owner_spec().index; }
         // 2 3 4 *1 5 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 1);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            1
+        );
 
-        let frame1 = cursor.take_current().unwrap();
+        proof_decl! { let tracked popped: Option<UniqueFrameOwner<Link<MockUFrameMeta>>>; }
+        let frame1 =
+            (#[verus_spec(with Tracked(regions), Tracked(&mut cursor_own) => Tracked(popped))]
+            cursor.take_current())
+            .unwrap();
         // 2 3 4 *5 ()
-        assert_eq!(frame1.meta().value, 1);
-        assert_eq!(cursor.current_meta().unwrap().value, 5);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(popped.tracked_borrow()))]
+                frame1.meta())
+                .value
+            },
+            1
+        );
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            5
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_next();
+        proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
         // 2 3 4 5 *()
-        assert!(cursor.current_meta().is_none());
+        assert!(
+            (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+            cursor.current_meta())
+            .is_none()
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_prev();
+        proof! { cursor_own.index = cursor_own.move_prev_owner_spec().index; }
         // 2 3 4 *5 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 5);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            5
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_prev();
+        proof! { cursor_own.index = cursor_own.move_prev_owner_spec().index; }
         // 2 3 *4 5 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 4);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            4
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_prev();
+        proof! { cursor_own.index = cursor_own.move_prev_owner_spec().index; }
         // 2 *3 4 5 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 3);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            3
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_prev();
+        proof! { cursor_own.index = cursor_own.move_prev_owner_spec().index; }
         // *2 3 4 5 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 2);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            2
+        );
 
-        let frame2 = cursor.take_current().unwrap();
+        proof_decl! { let tracked popped: Option<UniqueFrameOwner<Link<MockUFrameMeta>>>; }
+        let frame2 =
+            (#[verus_spec(with Tracked(regions), Tracked(&mut cursor_own) => Tracked(popped))]
+            cursor.take_current())
+            .unwrap();
         // *3 4 5 ()
-        assert_eq!(frame2.meta().value, 2);
-        assert_eq!(cursor.current_meta().unwrap().value, 3);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(popped.tracked_borrow()))]
+                frame2.meta())
+                .value
+            },
+            2
+        );
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            3
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_next();
+        proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
         // 3 *4 5 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 4);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            4
+        );
+        #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
         cursor.move_next();
+        proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
         // 3 4 *5 ()
-        assert_eq!(cursor.current_meta().unwrap().value, 5);
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
+            5
+        );
         // 3 4 *()
-        let frame5 = cursor.take_current().unwrap();
-        assert_eq!(frame5.meta().value, 5);
-        assert!(cursor.current_meta().is_none());
+        proof_decl! { let tracked popped: Option<UniqueFrameOwner<Link<MockUFrameMeta>>>; }
+        let frame5 =
+            (#[verus_spec(with Tracked(regions), Tracked(&mut cursor_own) => Tracked(popped))]
+            cursor.take_current())
+            .unwrap();
+        assert_eq!(
+            {
+                (#[verus_spec(with Tracked(popped.tracked_borrow()))]
+                frame5.meta())
+                .value
+            },
+            5
+        );
+        assert!(
+            (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+            cursor.current_meta())
+            .is_none()
+        );
 
-        assert_eq!(cursor.as_list().size(), 2);
+        proof! {
+            assert(cursor_own.list_own.values()[0].value == 3);
+            assert(cursor_own.list_own.values()[1].value == 4);
+        }
+        assert_eq!(
+            (#[verus_spec(with Tracked(&cursor_own.list_own))]
+            cursor.as_list().size()),
+            2
+        );
     }
-    */
 }
 
 // Segment tests

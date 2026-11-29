@@ -56,7 +56,7 @@ use crate::{
 verus! {
 
 /// Spec representation of Frame<T> as DynFrame (used when the actual conversion is opaque).
-pub open spec fn frame_as_dynframe<T: AnyFrameMeta + Repr<MetaSlotStorage>>(
+pub open(crate) spec fn frame_as_dynframe<T: AnyFrameMeta + Repr<MetaSlotStorage>>(
     frame: Frame<T>,
 ) -> DynFrame {
     DynFrame {
@@ -75,6 +75,9 @@ fn frame_into_dynframe<T: AnyUFrameMeta>(frame: Frame<T>) -> (res: DynFrame)
     ensures
         res == frame_as_dynframe(frame),
 {
+    proof {
+        use_type_invariant(&frame);
+    }
     /* frame.into() */
     DynFrame {
         ptr: frame.ptr,
@@ -93,14 +96,7 @@ pub open spec fn frame_entry_wf<T: AnyFrameMeta + Repr<MetaSlotStorage>>(
     prop: PageProperty,
     entry_owner: EntryOwner<KernelPtConfig>,
 ) -> bool {
-    let frame_mss = DynFrame {
-        ptr: frame.ptr,
-        _marker: PhantomData,
-        #[cfg(verus_keep_ghost_body)]
-        tracked_slot_perm: frame.tracked_slot_perm,
-        #[cfg(verus_keep_ghost_body)]
-        tracked_metadata_perm: frame.tracked_metadata_perm,
-    };
+    let frame_mss = frame_as_dynframe(frame);
     let item = MappedItem::Tracked(frame_mss, prop);
     let (pa, level, prop_from_item, _perm) = KernelPtConfig::item_into_raw(item);
     &&& frame.inv()

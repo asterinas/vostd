@@ -127,7 +127,7 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotStorage>> FrameRef<'a, M> {
 impl<M: AnyFrameMeta + ?Sized + Repr<MetaSlotStorage>> Deref for FrameRef<'_, M> {
     type Target = Frame<M>;
 
-    #[verus_spec(r => ensures *r == (Frame { tracked_metadata_perm: Tracked(None), ..self@ }))]
+    #[verus_spec(r => ensures *r == self@.without_metadata_perm())]
     fn deref(&self) -> &Self::Target {
         proof {
             use_type_invariant(self);
@@ -230,8 +230,8 @@ unsafe impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + 'static> NonNullPtr for Fr
 
     open spec fn rel_perm(self, perm: Self::Permission) -> bool {
         &&& perm.slot_perm == self.slot_perm()
-        &&& self.tracked_metadata_perm@ == Some(perm.metadata_perm)
-        &&& self.ptr == perm.slot_perm.ptr()
+        &&& self.metadata_perm_option() == Some(perm.metadata_perm)
+        &&& self.slot_ptr() == perm.slot_perm.ptr()
     }
 
     open spec fn ref_perm_view_permission<'a>(perm: Self::RefPermission<'a>) -> Self::Permission {
@@ -274,7 +274,7 @@ unsafe impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + 'static> NonNullPtr for Fr
         Tracked<Self::RefPermission<'a>>,
     ))
         ensures
-            res.0.as_ptr().cast_const().cast::<MetaSlot>() == ptr_ref@.ptr,
+            res.0.as_ptr().cast_const().cast::<MetaSlot>() == ptr_ref@.slot_ptr(),
     {
         proof {
             use_type_invariant(&ptr_ref);
@@ -317,7 +317,7 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotStorage>> FrameRef<'a, M> {
 
     /// Relates an external metadata permission to the non-owning frame handle.
     pub open spec fn external_meta_wf(self, metadata_perm: MetadataPerm) -> bool {
-        (Frame { tracked_metadata_perm: Tracked(None), ..self@ }).external_meta_wf(metadata_perm)
+        self@.without_metadata_perm().external_meta_wf(metadata_perm)
     }
 }
 

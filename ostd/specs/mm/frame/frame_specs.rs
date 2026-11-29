@@ -66,10 +66,26 @@ impl Inv for FrameRawPerms {
 }
 
 impl<M: ?Sized> Frame<M> {
+    pub open(crate) spec fn slot_ptr(self) -> *const MetaSlot {
+        self.ptr
+    }
+
+    pub open(crate) spec fn slot_perm_ref(self) -> &'static ExposedPointsTo<MetaSlot> {
+        self.tracked_slot_perm@
+    }
+
+    pub open(crate) spec fn metadata_perm_option(self) -> Option<FracMetadataPerm> {
+        self.tracked_metadata_perm@
+    }
+
+    pub open(crate) spec fn without_metadata_perm(self) -> Self {
+        Self { tracked_metadata_perm: Tracked(None), ..self }
+    }
+
     /// Accessor for the fractional metadata permission tracked by this `Frame` handle.
     #[verifier::inline]
     pub open spec fn frac_metadata_perm(self) -> FracMetadataPerm {
-        self.tracked_metadata_perm@->0
+        self.metadata_perm_option()->0
     }
 
     /// Accessor for the full metadata permission tracked by the fractional permission.
@@ -80,7 +96,7 @@ impl<M: ?Sized> Frame<M> {
 
     /// Accessor for the [`MetaSlot`] permission tracked by this `Frame` handle.
     pub open spec fn slot_perm(self) -> ExposedPointsTo<MetaSlot> {
-        *self.tracked_slot_perm@
+        *self.slot_perm_ref()
     }
 
     /// Accessor for the id of the `ref_count` field.
@@ -98,9 +114,10 @@ impl<M: ?Sized> Frame<M> {
     /// Address-related invariant shared by owning frames and non-owning
     /// `ManuallyDrop<Frame>` values embedded in `FrameRef`.
     #[verifier::inline]
+    #[verifier::type_invariant]
     pub open spec fn ptr_inv(self) -> bool {
         &&& valid_slot_vaddr(self.slot_vaddr())
-        &&& self.slot_perm().ptr() == self.ptr
+        &&& self.slot_perm().ptr() == self.slot_ptr()
         &&& self.slot_perm().is_init()
     }
 
@@ -117,7 +134,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> Frame<M> {
     /// Relates an externally stored metadata permission to this frame's slot permission.
     pub open spec fn external_meta_wf(self, metadata_perm: MetadataPerm) -> bool {
         &&& self.ptr_inv()
-        &&& self.tracked_metadata_perm@ is None
+        &&& self.metadata_perm_option() is None
         &&& typed_meta_wf::<M>(self.slot_perm(), metadata_perm)
     }
 }
@@ -125,7 +142,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> Frame<M> {
 impl<M: ?Sized> Inv for Frame<M> {
     open spec fn inv(self) -> bool {
         &&& self.ptr_inv()
-        &&& self.tracked_metadata_perm@ is Some
+        &&& self.metadata_perm_option() is Some
         &&& self.frac_metadata_perm().frac() == 1
         &&& MetaSlot::perms_related(self.slot_perm(), self.metadata_perm())
     }
@@ -138,7 +155,7 @@ impl<M: ?Sized> Frame<M> {
 
     #[verifier::inline]
     pub open spec fn slot_vaddr(self) -> Vaddr {
-        self.ptr.addr()
+        self.slot_ptr().addr()
     }
 
     pub open spec fn start_paddr_spec(self) -> Paddr {
@@ -152,14 +169,14 @@ impl<M: ?Sized> Frame<M> {
         let idx = self.index();
         let slot_own = s.slot_owners[idx];
         &&& s.contains(idx)
-        &&& self.tracked_slot_perm@ == s.slots[idx]
+        &&& self.slot_perm_ref() == s.slots[idx]
         &&& self.frac_metadata_perm().id() == slot_own.metadata_perm.id()
     }
 }
 
 impl<M: ?Sized> Frame<M> {
     /// Models a frame handle using the pointer and metadata permissions supplied.
-    pub open spec fn from_perms_spec(
+    pub open(crate) spec fn from_perms_spec(
         slot_perm: &'static ExposedPointsTo<MetaSlot>,
         metadata_perm: Option<FracMetadataPerm>,
     ) -> Self {

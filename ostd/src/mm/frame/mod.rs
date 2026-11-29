@@ -113,14 +113,14 @@ fn acquire_fence() {
 /// frame is a untyped frame. Otherwise, it is a typed frame.
 // #[repr(transparent)]
 pub struct Frame<M: ?Sized> {
-    pub ptr: *const MetaSlot,
-    pub _marker: PhantomData<M>,
+    pub(crate) ptr: *const MetaSlot,
+    pub(crate) _marker: PhantomData<M>,
     /// The permission to access the `MetaSlot` fields.
     #[cfg(verus_keep_ghost_body)]
-    pub tracked_slot_perm: Tracked<&'static ExposedPointsTo<MetaSlot>>,
+    pub(crate) tracked_slot_perm: Tracked<&'static ExposedPointsTo<MetaSlot>>,
     /// One fractional permission for the currently installed metadata.
     #[cfg(verus_keep_ghost_body)]
-    pub tracked_metadata_perm: Tracked<Option<FracMetadataPerm>>,
+    pub(crate) tracked_metadata_perm: Tracked<Option<FracMetadataPerm>>,
 }
 
 #[verifier::external]
@@ -133,13 +133,14 @@ unsafe impl<M: AnyFrameMeta + ?Sized> Sync for Frame<M> {
 
 }
 
-/*
 impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> core::fmt::Debug for Frame<M> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        proof {
+            use_type_invariant(self);
+        }
         write!(f, "Frame({:#x})", self.start_paddr())
     }
 }
-*/
 
 verus!{
 
@@ -426,7 +427,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> Frame<M> {
             Tracked(slot_own): Tracked<&MetaSlotOwner>,
         requires
             self.ptr_inv(),
-            self.tracked_slot_perm@.value().wf(*slot_own),
+            self.slot_perm_ref().value().wf(*slot_own),
         returns
             slot_own.ref_count(),
     )]
@@ -522,7 +523,7 @@ impl<M: ?Sized> Frame<M> {
         requires
             self.ptr_inv(),
         returns
-            self.tracked_slot_perm@.value(),
+            self.slot_perm_ref().value(),
     )]
     pub fn slot<'a>(&'a self) -> &'a MetaSlot {
         // SAFETY: `ptr` points to a valid `MetaSlot` that will never be
@@ -557,8 +558,8 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> Frame<M> {
             perm.slot_vaddr() == frame_to_meta(paddr),
             perm.inv(),
         ensures
-            r.tracked_slot_perm@ == perm.slot_perm,
-            r.tracked_metadata_perm@ == Some(perm.metadata_perm),
+            r.slot_perm_ref() == perm.slot_perm,
+            r.metadata_perm_option() == Some(perm.metadata_perm),
             r.start_paddr_spec() == paddr,
             r.inv(),
     )]
@@ -597,11 +598,11 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage>> RCClone for Frame<M> {
         let idx = self.index();
         &&& pre.inc_frame_reference_region_spec(self.start_paddr_spec(), post)
         &&& post.inv()
-        &&& res.tracked_metadata_perm@ is Some
+        &&& res.metadata_perm_option() is Some
         &&& res.frac_metadata_perm().frac() == 1
         &&& res.frac_metadata_perm().id() == post.slot_owners[idx].metadata_perm.id()
-        &&& res.tracked_slot_perm@ == post.slots[idx]
-        &&& res.ptr == self.ptr
+        &&& res.slot_perm_ref() == post.slots[idx]
+        &&& res.slot_ptr() == self.slot_ptr()
     }
 
     fn clone(&self, Tracked(regions): Tracked<&mut MetaRegionOwners>) -> Self {

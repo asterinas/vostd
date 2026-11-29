@@ -1620,8 +1620,8 @@ unsafe impl PageTableConfig for UserPtConfig {
             Tracked(
                 Some(
                     FrameRawPerms {
-                        slot_perm: item.frame.tracked_slot_perm@,
-                        metadata_perm: item.frame.tracked_metadata_perm@->0,
+                        slot_perm: item.frame.slot_perm_ref(),
+                        metadata_perm: item.frame.frac_metadata_perm(),
                     },
                 ),
             ),
@@ -1652,14 +1652,7 @@ unsafe impl PageTableConfig for UserPtConfig {
         perm: Tracked<Option<Self::Perm>>,
     ) -> Self::Item {
         MappedItem {
-            frame: UFrame {
-                ptr: (perm@->0).slot_perm.ptr(),
-                _marker: PhantomData,
-                #[cfg(verus_keep_ghost_body)]
-                tracked_slot_perm: Tracked((perm@->0).slot_perm),
-                #[cfg(verus_keep_ghost_body)]
-                tracked_metadata_perm: Tracked(Some((perm@->0).metadata_perm)),
-            },
+            frame: UFrame::from_perms_spec((perm@->0).slot_perm, Some((perm@->0).metadata_perm)),
             prop,
         }
     }
