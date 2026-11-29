@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795916555659,
+  "lastUpdate": 1795937199825,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -15600,6 +15600,96 @@ window.BENCHMARK_DATA = {
             "value": 1158628,
             "unit": "rlimit",
             "extra": "smt-run=292ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "64517311+rikosellic@users.noreply.github.com",
+            "name": "Xinyi Wan",
+            "username": "rikosellic"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f5b7ad44d8e8df3bbd37b157257ba1702f3f879f",
+          "message": "Sync the cargo workspace setting with the latest Asterinas and bump version to 0.19.0; fix panic and assert (#1000)\n\n* sync some of the Cargo.toml\n\n* adjust some ostd\\libs Cargo.toml\n\n* fmt\n\n* sync ostd Cargo.toml\n\n* bitflags\n\n* Update mod.rs\n\n* fix: host and target artifact selection in `make doc`\n\n* Use each package’s Cargo edition in dv doc\n\n* minor\n\n* fix the panic system\n\n* remove trans_macros\n\n---------\n\nCo-authored-by: Marsman1996 <lqliuyuwei@outlook.com>",
+          "timestamp": "2026-11-29T15:18:17+08:00",
+          "tree_id": "59df86600e076abf6be306f74c709d90dc7228b5",
+          "url": "https://github.com/asterinas/vostd/commit/f5b7ad44d8e8df3bbd37b157257ba1702f3f879f"
+        },
+        "date": 1795937199254,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1092194854,
+            "unit": "rlimit",
+            "extra": "verified=4881 errors=0 smt-run=214,135ms wall=161,759ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 379986515,
+            "unit": "rlimit",
+            "extra": "smt-run=84,761ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 140956232,
+            "unit": "rlimit",
+            "extra": "smt-run=27,235ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::mapping_set_lemmas",
+            "value": 61974034,
+            "unit": "rlimit",
+            "extra": "smt-run=14,433ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25123617,
+            "unit": "rlimit",
+            "extra": "smt-run=2,476ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8696581,
+            "unit": "rlimit",
+            "extra": "smt-run=1,186ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 7914703,
+            "unit": "rlimit",
+            "extra": "smt-run=887ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3166116,
+            "unit": "rlimit",
+            "extra": "smt-run=542ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=493ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1910601,
+            "unit": "rlimit",
+            "extra": "smt-run=451ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1158628,
+            "unit": "rlimit",
+            "extra": "smt-run=191ms"
           }
         ]
       }
