@@ -12,9 +12,7 @@ use crate::specs::{
     mm::frame::{
         frame_specs::FrameRawPerms,
         mapping::meta_to_index,
-        meta_owners::{
-            FracMetadataPerm, META_STORAGE_SIZE, MetaSlotStorage, MetadataPerm,
-        },
+        meta_owners::{FracMetadataPerm, META_STORAGE_SIZE, MetaSlotStorage, MetadataPerm},
         meta_region_owners::MetaRegionOwners,
     },
 };

@@ -6,6 +6,15 @@ use vstd::{
 
 verus! {
 
+/// Verus proxy for [`core::ptr::DynMetadata`], the metadata of a `*mut dyn Trait`.
+///
+/// Opaque: a vtable pointer has nothing to say in a specification except
+/// equality.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(Dyn)]
+pub struct ExDynMetadata<Dyn: PointeeSized>(core::ptr::DynMetadata<Dyn>);
+
 pub assume_specification<T: PointeeSized>[ <*const T>::map_addr ](
     ptr: *const T,
     f: impl FnOnce(usize) -> usize,

@@ -189,7 +189,7 @@ unsafe impl<C: PageTableConfig> AnyFrameMeta for PageTablePageMeta<C> {
         false
     }
 
-    uninterp spec fn vtable_ptr(&self) -> usize;
+    uninterp spec fn vtable_ptr(&self) -> crate::mm::frame::meta::FrameMetaVtablePtr;
 }
 
 #[verus_verify]

@@ -33,7 +33,9 @@ use crate::mm::frame::{Frame, meta::AnyFrameMeta};
 use crate::mm::frame::{segment::Segment, untyped::AnyUFrameMeta};
 use crate::specs::mm::frame::{
     frame_specs::FrameRawPerms,
-    meta_owners::{FracMetadataPerm, MetaSlotStorage, MetadataPerm, recorded_meta_id},
+    meta_owners::{
+        FracMetadataPerm, MetaSlotStorage, MetadataPerm, id_is_untyped, recorded_meta_id,
+    },
 };
 
 verus! {
@@ -72,10 +74,29 @@ pub axiom fn axiom_reparam_perm_between<A: AnyFrameMeta, B: AnyFrameMeta>(p: Met
         }),
 ;
 
+/// Widening an untyped erasure to the general one leaves the permission alone.
+pub axiom fn axiom_reparam_perm_widen_untyped(p: FracMetadataPerm)
+    ensures
+        reparam_perm::<dyn AnyUFrameMeta, dyn AnyFrameMeta, FracMetadataPerm>(p) == p,
+;
+
+/// Narrowing an erased frame to the untyped erasure leaves the permission alone.
+pub axiom fn axiom_reparam_perm_narrow_untyped_frame(p: FracMetadataPerm)
+    ensures
+        reparam_perm::<dyn AnyFrameMeta, dyn AnyUFrameMeta, FracMetadataPerm>(p) == p,
+;
+
 /// Erasing an *untyped* metadata type leaves the permission alone.
 pub axiom fn axiom_reparam_perm_erase_untyped<M: AnyUFrameMeta>(p: Seq<FrameRawPerms>)
     ensures
         reparam_perm::<M, dyn AnyUFrameMeta, Seq<FrameRawPerms>>(p) == p,
+;
+
+/// Recovering a static metadata type from an erased segment leaves the
+/// permissions alone.
+pub axiom fn axiom_reparam_perm_recover_segment<M: AnyFrameMeta>(p: Seq<FrameRawPerms>)
+    ensures
+        reparam_perm::<dyn AnyFrameMeta, M, Seq<FrameRawPerms>>(p) == p,
 ;
 
 /// Narrowing an erased handle to the untyped erasure leaves the permission alone.
@@ -142,13 +163,48 @@ pub proof fn axiom_frame_erase_transmutable<M: AnyFrameMeta>(f: Frame<M>)
 {
 }
 
-/// Recovering a static metadata type from an erased frame is a valid transmute.
+/// Recovering a static metadata type from an erased frame is a valid transmute,
+/// when the slot records that type.
 ///
-/// The converse of [`axiom_frame_erase_transmutable`].
+/// The converse of [`axiom_frame_erase_transmutable`]. Conditional, unlike the
+/// erasure: a `Frame<M>` promises its slot holds an `M`, so the recorded id must
+/// say so. The layout argument is [`axiom_frame_reparam`]'s; what is trusted is
+/// the metadata claim alone.
 #[verifier::external_body]
 pub proof fn axiom_frame_recover_transmutable<M: AnyFrameMeta>(f: Frame<dyn AnyFrameMeta>)
+    requires
+        f.meta_type_id() == recorded_meta_id::<M>(),
     ensures
         can_transmute::<Frame<dyn AnyFrameMeta>, Frame<M>>(f),
+{
+}
+
+/// Widening an untyped erased frame to the general erasure is a valid transmute.
+///
+/// [`axiom_frame_reparam`]'s layout argument again: both sides are one
+/// `PPtr<MetaSlot>` once ghost fields are erased. `dyn AnyUFrameMeta` has
+/// `AnyFrameMeta` as a supertrait, so the conversion is one Rust would accept.
+#[verifier::external_body]
+pub proof fn axiom_frame_widen_untyped_transmutable(f: Frame<dyn AnyUFrameMeta>)
+    ensures
+        can_transmute::<Frame<dyn AnyUFrameMeta>, Frame<dyn AnyFrameMeta>>(f),
+{
+}
+
+/// Narrowing a general erased frame to the untyped erasure is a valid transmute,
+/// when the slot's recorded metadata is untyped.
+///
+/// The converse of [`axiom_frame_widen_untyped_transmutable`], and the frame
+/// counterpart of [`axiom_segment_untyped_transmutable`]. Unlike the widening
+/// it is conditional: a `Frame<dyn AnyUFrameMeta>` promises untyped metadata,
+/// so the recorded id must say so. The layout argument is
+/// [`axiom_frame_reparam`]'s; what is trusted is the metadata claim alone.
+#[verifier::external_body]
+pub proof fn axiom_frame_narrow_untyped_transmutable(f: Frame<dyn AnyFrameMeta>)
+    requires
+        id_is_untyped(f.meta_type_id()),
+    ensures
+        can_transmute::<Frame<dyn AnyFrameMeta>, Frame<dyn AnyUFrameMeta>>(f),
 {
 }
 
@@ -241,6 +297,22 @@ pub proof fn axiom_segment_untyped_transmutable(s: Segment<dyn AnyFrameMeta>)
         s.len() == 0 || s.is_untyped(),
     ensures
         can_transmute::<Segment<dyn AnyFrameMeta>, Segment<dyn AnyUFrameMeta>>(s),
+{
+}
+
+/// Recovering a static metadata type from an erased segment is a valid
+/// transmute, when every frame records that type.
+///
+/// The segment counterpart of [`axiom_frame_recover_transmutable`], but
+/// conditional like [`axiom_segment_untyped_transmutable`]: by [`Segment::inv`]
+/// every frame records [`Segment::meta_id`], so one id covers them all. The
+/// `len() == 0` disjunct is again not a weakening.
+#[verifier::external_body]
+pub proof fn axiom_segment_recover_transmutable<M: AnyFrameMeta>(s: Segment<dyn AnyFrameMeta>)
+    requires
+        s.len() == 0 || s.meta_id() == recorded_meta_id::<M>(),
+    ensures
+        can_transmute::<Segment<dyn AnyFrameMeta>, Segment<M>>(s),
 {
 }
 
