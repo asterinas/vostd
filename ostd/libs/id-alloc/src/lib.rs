@@ -4,7 +4,7 @@
 #![feature(proc_macro_hygiene)]
 
 use vstd::prelude::*;
-use vstd_extra::{debug_assert, prelude::*};
+use vstd_extra::prelude::*;
 
 use bitvec::prelude::BitVec;
 use core::{fmt::Debug, ops::Range};
