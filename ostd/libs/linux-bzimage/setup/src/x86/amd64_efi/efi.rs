@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd_extra::external::uefi_raw::MemoryType;
+
+#[cfg(verus_keep_ghost)]
+use linux_boot_params::E820Type;
 
 use core::{ffi::CStr, mem::MaybeUninit};
 
@@ -389,11 +395,79 @@ fn populate_e820_from_memory_map<M: MemoryMap>(boot_params: &mut BootParams, mem
     boot_params.e820_entries = num_entries as u8;
 }
 
+#[verus_spec(
+    returns
+        match mem_type {
+            ty if ty == MemoryType::LOADER_CODE
+                || ty == MemoryType::LOADER_DATA
+                || ty == MemoryType::BOOT_SERVICES_CODE
+                || ty == MemoryType::BOOT_SERVICES_DATA
+                || ty == MemoryType::CONVENTIONAL => E820Type::RAM,
+            ty if ty == MemoryType::PERSISTENT_MEMORY => E820Type::PMEM,
+            ty if ty == MemoryType::ACPI_RECLAIM => E820Type::ACPI,
+            ty if ty == MemoryType::ACPI_NON_VOLATILE => E820Type::NVS,
+            ty if ty == MemoryType::UNUSABLE => E820Type::UNUSABLE,
+            #[cfg(feature = "cvm_guest")]
+            ty if ty == MemoryType::UNACCEPTED => if tdx_guest::is_tdx_guest_early() {
+                E820Type::RAM
+            } else {
+                E820Type::RESERVED
+            },
+            _ => E820Type::RESERVED,
+        },
+)]
 fn parse_memory_type(mem_type: boot::MemoryType) -> linux_boot_params::E820Type {
     use linux_boot_params::E820Type;
     use uefi::boot::MemoryType;
 
-    match mem_type {
+    /* Verus rejects associated-constant patterns on external struct `MemoryType`.
+     * Origin Rust:
+     * match mem_type {
+     *     MemoryType::LOADER_CODE
+     *     | MemoryType::LOADER_DATA
+     *     | MemoryType::BOOT_SERVICES_CODE
+     *     | MemoryType::BOOT_SERVICES_DATA
+     *     | MemoryType::CONVENTIONAL => E820Type::RAM,
+     *     MemoryType::PERSISTENT_MEMORY => E820Type::PMEM,
+     *     MemoryType::ACPI_RECLAIM => E820Type::ACPI,
+     *     MemoryType::ACPI_NON_VOLATILE => E820Type::NVS,
+     *     MemoryType::UNUSABLE => E820Type::UNUSABLE,
+     *     MemoryType::UNACCEPTED => {
+     *         #[cfg(feature = "cvm_guest")]
+     *         if tdx_guest::is_tdx_guest_early() {
+     *             return E820Type::RAM;
+     *         }
+     *
+     *         crate::println!(
+     *             "[EFI stub] Warning: UNACCEPTED memory is unsupported outside a confidential VM!"
+     *         );
+     *         E820Type::RESERVED
+     *     }
+     *     MemoryType::RESERVED
+     *     | MemoryType::RUNTIME_SERVICES_CODE
+     *     | MemoryType::RUNTIME_SERVICES_DATA
+     *     | MemoryType::MMIO
+     *     | MemoryType::MMIO_PORT_SPACE => E820Type::RESERVED,
+     *     _ => E820Type::RESERVED,
+     * }
+     */
+    const LOADER_CODE: u32 = MemoryType::LOADER_CODE.0;
+    const LOADER_DATA: u32 = MemoryType::LOADER_DATA.0;
+    const BOOT_SERVICES_CODE: u32 = MemoryType::BOOT_SERVICES_CODE.0;
+    const BOOT_SERVICES_DATA: u32 = MemoryType::BOOT_SERVICES_DATA.0;
+    const CONVENTIONAL: u32 = MemoryType::CONVENTIONAL.0;
+    const PERSISTENT_MEMORY: u32 = MemoryType::PERSISTENT_MEMORY.0;
+    const ACPI_RECLAIM: u32 = MemoryType::ACPI_RECLAIM.0;
+    const ACPI_NON_VOLATILE: u32 = MemoryType::ACPI_NON_VOLATILE.0;
+    const UNUSABLE: u32 = MemoryType::UNUSABLE.0;
+    const UNACCEPTED: u32 = MemoryType::UNACCEPTED.0;
+    const RESERVED: u32 = MemoryType::RESERVED.0;
+    const RUNTIME_SERVICES_CODE: u32 = MemoryType::RUNTIME_SERVICES_CODE.0;
+    const RUNTIME_SERVICES_DATA: u32 = MemoryType::RUNTIME_SERVICES_DATA.0;
+    const MMIO: u32 = MemoryType::MMIO.0;
+    const MMIO_PORT_SPACE: u32 = MemoryType::MMIO_PORT_SPACE.0;
+
+    match mem_type.0 {
         // UEFI Specification, 7.2 Memory Allocation Services:
         //   Following the ExitBootServices() call, the image implicitly owns all unused memory in
         //   the map. This includes memory types EfiLoaderCode, EfiLoaderData, EfiBootServicesCode,
@@ -403,18 +477,16 @@ fn parse_memory_type(mem_type: boot::MemoryType) -> linux_boot_params::E820Type 
         //
         // TODO: Linux takes memory attributes into account. See
         // <https://github.com/torvalds/linux/blob/b7f94fcf55469ad3ef8a74c35b488dbfa314d1bb/arch/x86/platform/efi/efi.c#L133-L139>.
-        MemoryType::LOADER_CODE
-        | MemoryType::LOADER_DATA
-        | MemoryType::BOOT_SERVICES_CODE
-        | MemoryType::BOOT_SERVICES_DATA
-        | MemoryType::CONVENTIONAL => E820Type::RAM,
+        LOADER_CODE | LOADER_DATA | BOOT_SERVICES_CODE | BOOT_SERVICES_DATA | CONVENTIONAL => {
+            E820Type::RAM
+        }
 
         // Some memory types have special meanings.
-        MemoryType::PERSISTENT_MEMORY => E820Type::PMEM,
-        MemoryType::ACPI_RECLAIM => E820Type::ACPI,
-        MemoryType::ACPI_NON_VOLATILE => E820Type::NVS,
-        MemoryType::UNUSABLE => E820Type::UNUSABLE,
-        MemoryType::UNACCEPTED => {
+        PERSISTENT_MEMORY => E820Type::PMEM,
+        ACPI_RECLAIM => E820Type::ACPI,
+        ACPI_NON_VOLATILE => E820Type::NVS,
+        UNUSABLE => E820Type::UNUSABLE,
+        UNACCEPTED => {
             #[cfg(feature = "cvm_guest")]
             if tdx_guest::is_tdx_guest_early() {
                 return E820Type::RAM;
@@ -427,11 +499,9 @@ fn parse_memory_type(mem_type: boot::MemoryType) -> linux_boot_params::E820Type 
         }
 
         // Other memory types are treated as reserved.
-        MemoryType::RESERVED
-        | MemoryType::RUNTIME_SERVICES_CODE
-        | MemoryType::RUNTIME_SERVICES_DATA
-        | MemoryType::MMIO
-        | MemoryType::MMIO_PORT_SPACE => E820Type::RESERVED,
+        RESERVED | RUNTIME_SERVICES_CODE | RUNTIME_SERVICES_DATA | MMIO | MMIO_PORT_SPACE => {
+            E820Type::RESERVED
+        }
         _ => E820Type::RESERVED,
     }
 }
