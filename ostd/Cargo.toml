@@ -51,7 +51,7 @@ volatile = "0.6.1"
 [target.x86_64-unknown-none.dependencies]
 acpi.workspace = true
 bit_field.workspace = true
-# int-to-c-enum.workspace = true
+int-to-c-enum.workspace = true
 linux-boot-params.workspace = true
 multiboot2.workspace = true
 tdx-guest = { workspace = true, optional = true }
@@ -74,7 +74,7 @@ unwinding = { workspace = true, features = ["fde-static"] }
 
 [target.loongarch64-unknown-none-softfloat.dependencies]
 fdt.workspace = true
-# int-to-c-enum.workspace = true
+int-to-c-enum.workspace = true
 loongArch64.workspace = true
 unwinding = { workspace = true, features = ["fde-gnu-eh-frame-hdr"] }
 

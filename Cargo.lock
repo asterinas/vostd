@@ -315,6 +315,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "int-to-c-enum"
+version = "0.2.0"
+dependencies = [
+ "int-to-c-enum-derive",
+]
+
+[[package]]
+name = "int-to-c-enum-derive"
+version = "0.2.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.101",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -485,6 +501,7 @@ dependencies = [
  "iced-x86",
  "id-alloc",
  "inherit-methods-macro",
+ "int-to-c-enum",
  "linux-boot-params",
  "log",
  "loongArch64",
@@ -523,6 +540,7 @@ name = "ostd-pod"
 version = "0.1.1"
 dependencies = [
  "ostd-pod-derive",
+ "padding-struct",
  "vstd",
  "vstd_extra",
 ]
@@ -542,6 +560,16 @@ version = "0.19.0"
 dependencies = [
  "vstd",
  "vstd_extra",
+]
+
+[[package]]
+name = "padding-struct"
+version = "0.2.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.101",
+ "zerocopy",
 ]
 
 [[package]]
