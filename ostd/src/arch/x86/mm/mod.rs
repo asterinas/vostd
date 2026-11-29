@@ -287,7 +287,7 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
                     flushed.vas.contains(va) <==> (range.start <= va < range.end && (va
                         - range.start) % PAGE_SIZE as int == 0 && va < next_bound) by {
                     if range.start <= va < range.end && (va - range.start) % PAGE_SIZE as int == 0
-                        && va < next_bound && va >= vaddr
+                        && vaddr <= va < next_bound
                     {
                         assert((va - vaddr) % PAGE_SIZE as int == 0);
                         assert(va == vaddr);
