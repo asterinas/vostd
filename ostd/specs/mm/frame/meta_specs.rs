@@ -49,7 +49,7 @@ impl StructToField for MetaSlot {
 
     /// The three fields the metadata chain never touches. They are named only
     /// so that [`Self::combine`] can put them back unchanged.
-    type Remainder = (PAtomicU64, PPtr<usize>, PAtomicU64);
+    type Remainder = (PAtomicU64, PPtr<crate::mm::frame::meta::FrameMetaVtablePtr>, PAtomicU64);
 
     open spec fn split(self) -> (Self::FirstField, Self::Remainder) {
         (self.storage, (self.ref_count, self.vtable_ptr, self.in_list))
@@ -91,6 +91,7 @@ impl MetaSlot {
         &&& metadata_perm.vtable_ptr_perm.is_init()
         &&& slot_perm.value().storage.id() == metadata_perm.storage_perm.id()
         &&& slot_perm.value().vtable_ptr == metadata_perm.vtable_ptr_perm.pptr()
+        &&& metadata_perm.vtable_ptr_perm.value().type_id() == metadata_perm.meta_type_id
     }
 
     pub proof fn lemma_layout()

@@ -29,7 +29,7 @@ use crate::mm::{
     page_table::RCClone,
 };
 
-use core::{fmt::Debug, mem::ManuallyDrop, ops::Range};
+use core::{any::Any, fmt::Debug, mem::ManuallyDrop, ops::Range};
 
 use super::{
     Frame,
@@ -178,7 +178,7 @@ impl<M: AnyFrameMeta + ?Sized> Debug for Segment<M> {
 /// [`From<Segment<M>>`](Segment) for the conversion that produces one.
 pub type USegment = Segment<dyn AnyUFrameMeta>;
 
-impl<M: AnyFrameMeta + OwnerOf> RCClone for Segment<M> {
+impl<M: AnyFrameMeta + ?Sized> RCClone for Segment<M> {
     open spec fn clone_requires(self, perm: MetaRegionOwners) -> bool {
         &&& self.inv()
         &&& perm.inv()
@@ -745,7 +745,7 @@ impl<M: AnyFrameMeta + ?Sized> Segment<M> {
 }
 
 #[verus_verify]
-impl<M: AnyFrameMeta + OwnerOf> Segment<M> {
+impl<M: AnyFrameMeta + ?Sized> Segment<M> {
     /// Splits the frames into two at the given byte offset from the start.
     ///
     /// The resulting frames cannot be empty. So the offset cannot be neither
@@ -1066,7 +1066,7 @@ impl<M: AnyFrameMeta + OwnerOf> Segment<M> {
     }
 }
 
-impl<M: AnyFrameMeta> FromSpecImpl<Frame<M>> for Segment<M> {
+impl<M: AnyFrameMeta + ?Sized> FromSpecImpl<Frame<M>> for Segment<M> {
     open spec fn obeys_from_spec() -> bool {
         true
     }
@@ -1109,7 +1109,7 @@ impl<M: AnyFrameMeta + OwnerOf> Segment<M> {
 }
 
 #[verus_verify]
-impl<M: AnyFrameMeta> From<Frame<M>> for Segment<M> {
+impl<M: AnyFrameMeta + ?Sized> From<Frame<M>> for Segment<M> {
     fn from(frame: Frame<M>) -> Self {
         assume(frame.inv());
 
@@ -1140,7 +1140,7 @@ impl<M: AnyFrameMeta> From<Frame<M>> for Segment<M> {
     }
 }
 
-impl<M: AnyFrameMeta + OwnerOf> Iterator for Segment<M> {
+impl<M: AnyFrameMeta + ?Sized> Iterator for Segment<M> {
     type Item = Frame<M>;
 
     #[verifier::rlimit(200)]
@@ -1176,7 +1176,7 @@ impl<M: AnyFrameMeta + OwnerOf> Iterator for Segment<M> {
     }
 }
 
-impl<M: AnyFrameMeta + OwnerOf> IteratorSpecImpl for Segment<M> {
+impl<M: AnyFrameMeta + ?Sized> IteratorSpecImpl for Segment<M> {
     open spec fn obeys_prophetic_iter_laws(&self) -> bool {
         true
     }
@@ -1214,7 +1214,7 @@ impl<M: AnyFrameMeta + OwnerOf> IteratorSpecImpl for Segment<M> {
     }
 }
 
-impl<M: AnyFrameMeta> Segment<M> {
+impl<M: AnyFrameMeta + ?Sized> Segment<M> {
     #[verus_spec(
         with Tracked(regions): Tracked<&mut MetaRegionOwners>
         requires
@@ -1319,103 +1319,90 @@ impl<M: AnyFrameMeta> Segment<M> {
     }
 }
 
-/*impl<M: AnyFrameMeta> TryFrom<Segment<dyn AnyFrameMeta>> for Segment<M> {
-    type Error = Segment<dyn AnyFrameMeta>;
-
-    open spec fn clone_ensures(
-        self,
-        old_perm: MetaRegionOwners,
-        new_perm: MetaRegionOwners,
-        res: Self,
-    ) -> bool {
-        &&& res.range == self.range
-        &&& res.inv()
-        &&& new_perm.inv()
-    }
-
-    fn clone(&self, Tracked(perm): Tracked<&mut MetaRegionOwners>) -> (res: Self) {
-        let mut paddr = self.range.start;
-
-        let ghost old_perm = *perm;
-        loop
-            invariant
-                perm.inv(),
-                self.inv(),
-                perm.slots == old_perm.slots,
-                perm.slot_owners.dom() == old_perm.slot_owners.dom(),
-                // Linear-drop pilot: cloning a Segment doesn't mint or
-                // redeem its obligation — the per-frame ref-count bump is
-                // an Arc-style operation.
-                self.range.start <= paddr <= self.range.end,
-                paddr % PAGE_SIZE == 0,
-                paddr <= MAX_PADDR,
-                forall|pa: Paddr|
-                    #![trigger frame_to_index(pa)]
-                    (paddr <= pa < self.range.end && pa % PAGE_SIZE == 0) ==> {
-                        let idx = frame_to_index(pa);
-                        &&& perm.contains(idx)
-                        &&& valid_frame_paddr(pa)
-                        &&& perm.ref_count(idx) > 0
-                        &&& perm.ref_count(idx) + 1
-                            < REF_COUNT_MAX
-                        &&& !MetaSlot::inc_ref_count_panic_cond(
-                            perm.slot_owners[idx].ref_count_perm,
-                        )
-                    },
-            decreases self.range.end - paddr,
-        {
-            if paddr >= self.range.end {
-                break;
-            }
-            #[verus_spec(with Tracked(perm))]
-            crate::mm::frame::inc_frame_ref_count(paddr);
-
-            paddr = paddr + PAGE_SIZE;
-        }
-        // Since segments are homogeneous, we can safely assume that the rest
-        // of the frames are of the same type. We just debug-check here.
-        #[cfg(debug_assertions)]
-        {
-            for paddr in seg.range.clone().step_by(PAGE_SIZE) {
-                let frame = unsafe { Frame::<dyn AnyFrameMeta>::from_raw(paddr) };
-                let frame = ManuallyDrop::new(frame);
-                debug_assert!((frame.dyn_meta() as &dyn core::any::Any).is::<M>());
-            }
-        }
-        // SAFETY: The metadata is coerceable and the struct is transmutable.
-        Ok(unsafe { core::mem::transmute::<Segment<dyn AnyFrameMeta>, Segment<M>>(seg) })
-    }
-}
-
-impl TryFrom<Segment<dyn AnyFrameMeta>> for USegment {
-    type Error = Segment<dyn AnyFrameMeta>;
-
-    /// Try converting a [`Segment<dyn AnyFrameMeta>`] into [`USegment`].
+/// The erased-to-typed segment downcast.
+///
+/// Inherent rather than upstream's `TryFrom`, for the same reason as
+/// [`Frame::<M>::try_from`] and `USegment::try_from` below: it needs `seg.inv()`.
+/// `Segment::<M>::try_from(seg)` is upstream's call unchanged.
+impl<M: AnyFrameMeta> Segment<M> {
+    /// Tries converting a [`Segment<dyn AnyFrameMeta>`] into [`Segment<M>`].
     ///
     /// If the usage of the page is not the same as the expected usage, it will
     /// return the dynamic page itself as is.
-    fn try_from(seg: Segment<dyn AnyFrameMeta>) -> core::result::Result<Self, Self::Error> {
-        // SAFETY: for each page there would be a forgotten handle
-        // when creating the `Segment` object.
-        let first_frame = unsafe { Frame::<dyn AnyFrameMeta>::from_raw(seg.range.start) };
-        let first_frame = ManuallyDrop::new(first_frame);
-        if !first_frame.dyn_meta().is_untyped() {
+    ///
+    /// Tests a single frame, as `USegment::try_from` does: by [`Segment::inv`]
+    /// every frame records [`Segment::meta_id`]. Upstream's `debug_assert!` loop
+    /// over the rest checks what is here an invariant, so it is dropped. An
+    /// empty segment answers `Ok` without reading anything; see
+    /// `USegment::try_from` for the upstream bug this avoids.
+    ///
+    /// # Verified Properties
+    /// ## Preconditions
+    /// - the segment satisfies its invariant.
+    ///
+    /// ## Postconditions
+    /// - the result is `Ok` exactly when the segment is empty or its frames
+    ///   record `M`;
+    /// - `Ok` keeps the range, identity, permissions and invariant;
+    /// - `Err` returns the input unchanged.
+    ///
+    /// Exact, unlike `USegment::try_from`: [`Any::is`] decides the type, where
+    /// [`AnyFrameMeta::is_untyped`] is only sound.
+    pub fn try_from(seg: Segment<dyn AnyFrameMeta>) -> (r: core::result::Result<
+        Self,
+        Segment<dyn AnyFrameMeta>,
+    >)
+        requires
+            seg.inv(),
+        ensures
+            r is Ok <==> (seg.len() == 0 || seg.meta_id() == recorded_meta_id::<M>()),
+            r is Ok ==> {
+                &&& r->Ok_0.range() == seg.range()
+                &&& r->Ok_0.meta_id() == seg.meta_id()
+                &&& r->Ok_0.raw_perms() == seg.raw_perms()
+                &&& r->Ok_0.inv()
+            },
+            r is Err ==> r->Err_0 == seg,
+    {
+        proof {
+            seg.lemma_inv_parts();
+        }
+        let is_m = if seg.size() == 0 {
+            assert(seg.len() == 0);
+            true
+        } else {
+            proof {
+                assert(seg.len() > 0) by (nonlinear_arith)
+                    requires
+                        seg.start_paddr() % PAGE_SIZE == 0,
+                        seg.end_paddr() % PAGE_SIZE == 0,
+                        seg.start_paddr() < seg.end_paddr(),
+                        seg.len() == (seg.size() / PAGE_SIZE) as int,
+                        seg.size() == seg.end_paddr() - seg.start_paddr(),
+                ;
+                assert(seg.raw_perms()[0].slot_vaddr() == frame_to_meta(seg.start_paddr()));
+            }
+            let tracked perms = seg.tracked_perms.borrow().tracked_borrow();
+            let tracked first = perms.tracked_borrow(0);
+            let meta = super::meta::dyn_meta_at(frame_to_meta(seg.start_paddr()), Tracked(first));
+            (meta as &dyn Any).is::<M>()
+        };
+        if !is_m {
             return Err(seg);
         }
-        // Since segments are homogeneous, we can safely assume that the rest
-        // of the frames are of the same type. We just debug-check here.
-        #[cfg(debug_assertions)]
-        {
-            for paddr in seg.range.clone().step_by(PAGE_SIZE) {
-                let frame = unsafe { Frame::<dyn AnyFrameMeta>::from_raw(paddr) };
-                let frame = ManuallyDrop::new(frame);
-                debug_assert!(frame.dyn_meta().is_untyped());
-            }
+        proof {
+            axiom_segment_recover_transmutable::<M>(seg);
+            axiom_segment_reparam::<dyn AnyFrameMeta, M>(seg);
+            axiom_reparam_perm_recover_segment::<M>(seg.tracked_perms@->0);
         }
         // SAFETY: The metadata is coerceable and the struct is transmutable.
-        Ok(unsafe { core::mem::transmute::<Segment<dyn AnyFrameMeta>, USegment>(seg) })
+        let res = unsafe { core::mem::transmute::<Segment<dyn AnyFrameMeta>, Segment<M>>(seg) };
+        proof {
+            res.lemma_inv_from_parts();
+        }
+        Ok(res)
     }
-} */
+}
 
 impl<M: AnyFrameMeta + ?Sized> Inv for Segment<M> {
     /// The invariant of a [`Segment`]:

@@ -4,10 +4,7 @@ use vstd::{prelude::*, simple_pptr::PPtr};
 use vstd_extra::{
     auxiliary::OptionExtraFns,
     ownership::*,
-    raw_ptr::{
-        ExposedPointsTo, ptr_from_addr, ptr_mut_from_addr, ptr_mut_ref, ptr_mut_ref_via, ptr_ref,
-        ptr_ref_via,
-    },
+    raw_ptr::{ExposedPointsTo, ptr_from_addr, ptr_mut_from_addr, ptr_mut_ref, ptr_ref},
     transmute::{can_transmute, transmuted},
 };
 
@@ -299,8 +296,9 @@ impl<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE> + OwnerOf> UniqueFrame<M> {
         let tracked meta_perm = MetaSlot::meta_perm::<M>(points_to, metadata_perms);
         // SAFETY: The type is tracked by the type system.
         #[verus_spec(with Tracked(points_to))]
-        let meta_addr = self.slot().addr_of();
-        ptr_ref_via::<MetaSlot, M>(meta_addr, Tracked(points_to), Tracked(meta_perm))
+        let meta_ptr = self.slot().as_meta_ptr::<M>();
+        // Origin Rust: unsafe { &*self.slot().as_meta_ptr::<M>() }
+        vstd::raw_ptr::ptr_ref(meta_ptr as *const M, Tracked(meta_perm))
     }
 
     /// Gets the mutable metadata of this page.
@@ -341,8 +339,9 @@ impl<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE> + OwnerOf> UniqueFrame<M> {
         // SAFETY: The type is tracked by the type system.
         // And we have the exclusive access to the metadata.
         #[verus_spec(with Tracked(points_to))]
-        let meta_addr = slot.addr_of();
-        ptr_mut_ref_via::<MetaSlot, M>(meta_addr, Tracked(points_to), Tracked(meta_perm))
+        let meta_ptr = slot.as_meta_ptr::<M>();
+        // Origin Rust: unsafe { &mut *self.slot().as_meta_ptr::<M>() }
+        vstd::raw_ptr::ptr_mut_ref(meta_ptr, Tracked(meta_perm))
     }
 }
 

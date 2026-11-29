@@ -31,7 +31,6 @@
 //! can create custom metadata types by implementing the [`AnyFrameMeta`] trait.
 use core::any::{Any, TypeId};
 use vstd::std_specs::convert::FromSpecImpl;
-use vstd::std_specs::convert::TryFromSpecImpl;
 use vstd::{
     assert_maps_equal, assert_sets_equal, atomic::PermissionU64, map::assert_maps_equal_internal,
     prelude::*, simple_pptr::PPtr, std_specs::cmp::PartialEqSpecImpl,
@@ -40,7 +39,7 @@ use vstd_extra::transmute::{can_transmute, transmuted};
 use vstd_extra::typing::tagged::MaxSize;
 use vstd_extra::{
     ownership::*,
-    raw_ptr::{ExposedPointsTo, ptr_from_addr, ptr_ref, ptr_ref_via},
+    raw_ptr::{ExposedPointsTo, ptr_from_addr, ptr_ref},
 };
 
 pub mod allocator;
@@ -81,7 +80,7 @@ use core::{
 };
 
 //pub use allocator::GlobalFrameAllocator;
-use meta::{AnyFrameMeta, GetFrameError, MetaSlot, REF_COUNT_UNUSED, mapping};
+use meta::{AnyFrameMeta, GetFrameError, MetaSlot, REF_COUNT_UNUSED, mapping, ptr_ref_dyn_meta};
 pub use segment::Segment;
 use untyped::{AnyUFrameMeta, UFrame};
 
@@ -293,8 +292,9 @@ impl<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE> + OwnerOf> Frame<M> {
         }
         // SAFETY: The type is tracked by the typed storage permission.
         #[verus_spec(with Tracked(slot_perm))]
-        let meta_addr = self.slot().addr_of();
-        ptr_ref_via::<MetaSlot, M>(meta_addr, Tracked(slot_perm), Tracked(meta_perm))
+        let meta_ptr = self.slot().as_meta_ptr::<M>();
+        // Origin Rust: unsafe { &*self.slot().as_meta_ptr::<M>() }
+        vstd::raw_ptr::ptr_ref(meta_ptr as *const M, Tracked(meta_perm))
     }
 }
 
@@ -783,42 +783,51 @@ impl Frame<dyn AnyFrameMeta> {
     /// Gets the dynamically-typed metadata of this frame.
     ///
     /// If the type is known at compile time, use [`Frame::meta`] instead.
-    #[verifier::external_body]
-    pub fn dyn_meta(&self) -> (r: &dyn AnyFrameMeta)
+    ///
+    /// # Verification Design
+    /// Requires [`Frame::inv`] for the permissions it reads through. A frame
+    /// borrowed through a [`FrameRef`] carries no metadata permission, so it
+    /// cannot call this; nothing in the crate does.
+    #[verus_spec(r =>
+        requires
+            self.inv(),
         ensures
             type_id_of(r) == self.meta_type_id(),
-    {
-        unimplemented!();
-
+    )]
+    pub fn dyn_meta(&self) -> &dyn AnyFrameMeta {
+        proof_decl! {
+            let tracked slot_perm = self.tracked_slot_perm.borrow();
+            let tracked metadata_perm = self.tracked_metadata_perm.tracked_borrow().tracked_borrow();
+        }
         let slot = self.slot();
-
-        // SAFETY: `write_meta` stored the vtable word here and it is never
-        // written again, so it is initialized and safe to read immutably.
-        let vtable_ptr = unsafe { *(slot.vtable_ptr.0 as *const usize) };
-
-        // SAFETY: the word was produced by `vtable_ptr_of`, which narrows a
-        // `DynMetadata<dyn AnyFrameMeta>` to an address; this widens it back.
-        // Upstream stores the `DynMetadata` directly and needs no transmute.
-        let vtable_ptr: core::ptr::DynMetadata<dyn AnyFrameMeta> = unsafe {
-            core::mem::transmute(vtable_ptr)
-        };
-
-        let meta_ptr: *const dyn AnyFrameMeta = core::ptr::from_raw_parts(
-            slot as *const MetaSlot,
-            vtable_ptr,
-        );
-
         // SAFETY: The metadata is initialized and valid.
-        unsafe { &*meta_ptr }
+        let meta_ptr = unsafe {
+            #[verus_spec(with Tracked(slot_perm), Tracked(metadata_perm))]
+            slot.dyn_meta_ptr()
+        };
+        /* `vstd` has no permission for a `dyn` pointee; see `ptr_ref_dyn_meta`.
+         * Origin Rust: unsafe { &*self.slot().dyn_meta_ptr() }
+         */
+        ptr_ref_dyn_meta(meta_ptr, Tracked(slot_perm), Tracked(metadata_perm))
     }
 }
 
-impl<M: AnyFrameMeta> TryFromSpecImpl<Frame<dyn AnyFrameMeta>> for Frame<M> {
-    open spec fn obeys_try_from_spec() -> bool {
-        true
-    }
-
-    open spec fn try_from_spec(v: Frame<dyn AnyFrameMeta>) -> Result<Self, Self::Error> {
+/// The erased-to-typed frame downcast.
+///
+/// An *inherent* impl rather than upstream's `TryFrom`, which is what lets the
+/// conversion carry a `requires`: a trait method impl may not, and this one
+/// needs `dyn_frame.inv()` for [`Frame::dyn_meta`]. Inherent functions win
+/// resolution, so `Frame::<M>::try_from(dyn_frame)` is upstream's call
+/// unchanged. `TryFrom`'s generic uses (`try_into`, `?`-conversion) are lost
+/// until [`Frame::inv`] can be a type invariant, which [`FrameRef`]'s
+/// permission-less inner frame currently rules out. Compare
+/// `Segment::<dyn AnyUFrameMeta>::try_from`.
+impl<M: AnyFrameMeta> Frame<M> {
+    /// The result of [`Self::try_from`].
+    pub open spec fn try_from_spec(v: Frame<dyn AnyFrameMeta>) -> Result<
+        Self,
+        Frame<dyn AnyFrameMeta>,
+    > {
         if v.meta_type_id() == type_id::<M>() {
             Ok(
                 Frame {
@@ -834,16 +843,20 @@ impl<M: AnyFrameMeta> TryFromSpecImpl<Frame<dyn AnyFrameMeta>> for Frame<M> {
             Err(v)
         }
     }
-}
-
-impl<M: AnyFrameMeta> TryFrom<Frame<dyn AnyFrameMeta>> for Frame<M> {
-    type Error = Frame<dyn AnyFrameMeta>;
 
     /// Tries converting a [`Frame<dyn AnyFrameMeta>`] into the statically-typed [`Frame`].
     ///
     /// If the usage of the frame is not the same as the expected usage, it will
     /// return the dynamic frame itself as is.
-    fn try_from(dyn_frame: Frame<dyn AnyFrameMeta>) -> (res: Result<Self, Self::Error>) {
+    pub fn try_from(dyn_frame: Frame<dyn AnyFrameMeta>) -> (res: Result<
+        Self,
+        Frame<dyn AnyFrameMeta>,
+    >)
+        requires
+            dyn_frame.inv(),
+        ensures
+            res == Self::try_from_spec(dyn_frame),
+    {
         if (dyn_frame.dyn_meta() as &dyn Any).is::<M>() {
             proof {
                 axiom_frame_recover_transmutable::<M>(dyn_frame);
@@ -886,6 +899,36 @@ impl<M: AnyFrameMeta> FromSpecImpl<Frame<M>> for Frame<dyn AnyFrameMeta> {
     }
 }
 
+impl FromSpecImpl<UFrame> for Frame<dyn AnyFrameMeta> {
+    open spec fn obeys_from_spec() -> bool {
+        true
+    }
+
+    open spec fn from_spec(v: UFrame) -> Self {
+        Frame {
+            ptr: v.ptr,
+            _marker: PhantomData,
+            #[cfg(verus_keep_ghost_body)]
+            tracked_slot_perm: v.tracked_slot_perm,
+            #[cfg(verus_keep_ghost_body)]
+            tracked_metadata_perm: v.tracked_metadata_perm,
+        }
+    }
+}
+
+/// Widens an untyped frame handle to the general erasure.
+impl From<UFrame> for Frame<dyn AnyFrameMeta> {
+    fn from(frame: UFrame) -> (r: Self) {
+        proof {
+            axiom_frame_widen_untyped_transmutable(frame);
+            axiom_frame_reparam::<dyn AnyUFrameMeta, dyn AnyFrameMeta>(frame);
+            axiom_reparam_perm_widen_untyped(frame.tracked_metadata_perm@->0);
+        }
+        // SAFETY: The metadata is coerceable and the struct is transmutable.
+        unsafe { core::mem::transmute::<UFrame, Frame<dyn AnyFrameMeta>>(frame) }
+    }
+}
+
 /// Erases a frame handle's metadata type, yielding a `Frame<dyn AnyFrameMeta>`.
 impl<M: AnyFrameMeta> From<Frame<M>> for Frame<dyn AnyFrameMeta> {
     fn from(frame: Frame<M>) -> (r: Self) {
@@ -900,26 +943,70 @@ impl<M: AnyFrameMeta> From<Frame<M>> for Frame<dyn AnyFrameMeta> {
     }
 }
 
-} // verus!
-/*
-
-impl TryFrom<Frame<dyn AnyFrameMeta>> for UFrame {
-    type Error = Frame<dyn AnyFrameMeta>;
-
+/// The erased-to-untyped frame downcast.
+///
+/// Inherent rather than upstream's `TryFrom`, for [`Frame::<M>::try_from`]'s
+/// reason: it needs `dyn_frame.inv()` for [`Frame::dyn_meta`], and a trait
+/// method impl cannot require it. `UFrame::try_from(dyn_frame)` is upstream's
+/// call unchanged. Compare `USegment::try_from`.
+impl Frame<dyn AnyUFrameMeta> {
     /// Tries converting a [`Frame<dyn AnyFrameMeta>`] into [`UFrame`].
     ///
     /// If the usage of the frame is not the same as the expected usage, it will
     /// return the dynamic frame itself as is.
-    fn try_from(dyn_frame: Frame<dyn AnyFrameMeta>) -> Result<Self, Self::Error> {
-        if dyn_frame.dyn_meta().is_untyped() {
+    ///
+    /// # Verified Properties
+    /// ## Preconditions
+    /// - the frame satisfies its invariant.
+    ///
+    /// ## Postconditions
+    /// - `Ok` implies the recorded metadata is untyped, and the result keeps the
+    ///   frame's pointer, permissions and invariant;
+    /// - `Err` returns the input unchanged.
+    ///
+    /// An implication rather than [`Frame::<M>::try_from`]'s exact spec, because
+    /// [`AnyFrameMeta::is_untyped`] is only sound with respect to
+    /// `is_untyped_spec`.
+    pub fn try_from(dyn_frame: Frame<dyn AnyFrameMeta>) -> (r: Result<
+        Self,
+        Frame<dyn AnyFrameMeta>,
+    >)
+        requires
+            dyn_frame.inv(),
+        ensures
+            r is Ok ==> {
+                &&& id_is_untyped(dyn_frame.meta_type_id())
+                &&& r->Ok_0.ptr == dyn_frame.ptr
+                &&& r->Ok_0.slot_perm() == dyn_frame.slot_perm()
+                &&& r->Ok_0.frac_metadata_perm() == dyn_frame.frac_metadata_perm()
+                &&& r->Ok_0.inv()
+            },
+            r is Err ==> r->Err_0 == dyn_frame,
+    {
+        let meta = dyn_frame.dyn_meta();
+        let untyped = meta.is_untyped();
+        proof {
+            axiom_untyped_recorded_by_id(meta);
+            dyn_frame.lemma_inv_parts();
+        }
+        if untyped {
+            proof {
+                axiom_frame_narrow_untyped_transmutable(dyn_frame);
+                axiom_frame_reparam::<dyn AnyFrameMeta, dyn AnyUFrameMeta>(dyn_frame);
+                axiom_reparam_perm_narrow_untyped_frame(dyn_frame.tracked_metadata_perm@->0);
+            }
             // SAFETY: The metadata is coerceable and the struct is transmutable.
-            Ok(unsafe { core::mem::transmute::<Frame<dyn AnyFrameMeta>, UFrame>(dyn_frame) })
+            let res = unsafe { core::mem::transmute::<Frame<dyn AnyFrameMeta>, UFrame>(dyn_frame) };
+            proof {
+                res.lemma_inv_from_parts();
+            }
+            Ok(res)
         } else {
             Err(dyn_frame)
         }
     }
-}*/
-verus! {
+}
+
 
 /// Increases the reference count of the frame by one.
 ///

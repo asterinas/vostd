@@ -122,24 +122,8 @@ impl MaxSize<{ LINK_INNER_SIZE }> for MockUFrameMeta {
 }
 
 // SAFETY: The default `on_drop` callback does not access frame memory.
-unsafe impl AnyFrameMeta for MockUFrameMeta {
-    uninterp spec fn vtable_ptr(&self) -> usize;
-
-    fn is_untyped(&self) -> bool
-        returns
-            true,
-    {
-        true
-    }
-}
-
-impl crate::mm::frame::untyped::AnyUFrameMeta for MockUFrameMeta {
-
-}
-
-// SAFETY: The default `on_drop` callback does not access frame memory.
 unsafe impl AnyFrameMeta for MockFrameMeta {
-    uninterp spec fn vtable_ptr(&self) -> usize;
+    uninterp spec fn vtable_ptr(&self) -> crate::mm::frame::meta::FrameMetaVtablePtr;
 }
 
 impl MetaSlotStorage {
@@ -161,7 +145,7 @@ unsafe impl TaggedStorage<META_STORAGE_SIZE> for MetaSlotStorage {
 }
 
 unsafe impl AnyFrameMeta for MetaSlotStorage {
-    uninterp spec fn vtable_ptr(&self) -> usize;
+    uninterp spec fn vtable_ptr(&self) -> crate::mm::frame::meta::FrameMetaVtablePtr;
 }
 
 /// The type of a recorded metadata identity.
@@ -224,7 +208,7 @@ pub proof fn lemma_usage_of_held<M: AnyFrameMeta + MaxSize<META_STORAGE_SIZE>>(p
 /// Permissions to access metadata.
 pub tracked struct MetadataPerm {
     pub storage_perm: pcell_maybe_uninit::PointsTo<MetaSlotStorage>,
-    pub vtable_ptr_perm: vstd::simple_pptr::PointsTo<usize>,
+    pub vtable_ptr_perm: vstd::simple_pptr::PointsTo<crate::mm::frame::meta::FrameMetaVtablePtr>,
     pub ghost meta_type_id: MetaTypeId,
 }
 
@@ -279,7 +263,9 @@ impl MetaSlotOwner {
         self.metadata_perm().storage_perm
     }
 
-    pub open spec fn vtable_ptr_perm(self) -> vstd::simple_pptr::PointsTo<usize> {
+    pub open spec fn vtable_ptr_perm(self) -> vstd::simple_pptr::PointsTo<
+        crate::mm::frame::meta::FrameMetaVtablePtr,
+    > {
         self.metadata_perm().vtable_ptr_perm
     }
 }
@@ -323,6 +309,7 @@ impl Inv for MetaSlotOwner {
             &&& !self.metadata_perm.is_resource_vacant()
             &&& self.metadata_perm.frac() + self.ref_count() == REF_COUNT_MAX
             &&& self.vtable_ptr_perm().is_init()
+            &&& self.vtable_ptr_perm().value().type_id() == self.metadata_perm().meta_type_id
             &&& self.storage_perm().is_init()
             &&& self.in_list_perm.value() == 0
         }
