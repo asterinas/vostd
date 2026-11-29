@@ -14,7 +14,7 @@ mod qemu;
 pub use qemu::*;
 
 /// All the configurable fields within a scheme.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Scheme {
     /// The working directory.
     ///
@@ -52,12 +52,12 @@ pub struct Scheme {
 
 macro_rules! inherit_optional {
     ($from:ident, $to:ident, .$field:ident) => {
-        if $to.$field.is_none() {
-            $to.$field = $from.$field.clone();
-        } else {
-            if let Some($field) = &$from.$field {
-                $to.$field.as_mut().unwrap().inherit($field);
+        if let Some(ref mut to_field) = $to.$field {
+            if let Some(from_field) = &$from.$field {
+                to_field.inherit(from_field);
             }
+        } else {
+            $to.$field = $from.$field.clone();
         }
     };
 }
@@ -95,6 +95,12 @@ impl Scheme {
                 if qemu.path.is_none() {
                     qemu.path.clone_from(&from_qemu.path);
                     self.work_dir.clone_from(&from.work_dir);
+                }
+                if qemu.log_file.is_none() {
+                    qemu.log_file.clone_from(&from_qemu.log_file);
+                }
+                if qemu.with_daemons.is_none() {
+                    qemu.with_daemons.clone_from(&from_qemu.with_daemons);
                 }
             }
         } else {

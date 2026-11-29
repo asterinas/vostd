@@ -17,17 +17,17 @@ use super::{
 use crate::{
     errors::tcp::ListenError,
     ext::Ext,
-    iface::{BindPortConfig, BoundPort, PollableIfaceMut},
+    iface::{BindPortConfig, BoundTcpPort, PacketSlice, PollableIfaceMut},
     socket::{
         option::{RawTcpOption, RawTcpSetOption},
-        unbound::{new_tcp_socket, RawTcpSocket},
+        unbound::{RawTcpSocket, new_tcp_socket},
     },
     socket_table::{ConnectionKey, ListenerKey},
 };
 
 pub type TcpListener<E> = Socket<TcpListenerInner<E>, E>;
 
-pub struct TcpBacklog<E: Ext> {
+pub(super) struct TcpBacklog<E: Ext> {
     socket: Box<RawTcpSocket>,
     max_conn: usize,
     pub(super) connecting: BTreeMap<ConnectionKey, TcpConnection<E>>,
@@ -50,6 +50,7 @@ impl<E: Ext> TcpListenerInner<E> {
 }
 
 impl<E: Ext> Inner<E> for TcpListenerInner<E> {
+    type BoundPort = BoundTcpPort<E>;
     type Observer = E::TcpEventObserver;
 
     fn on_drop(this: &Arc<SocketBg<Self, E>>) {
@@ -68,14 +69,12 @@ impl<E: Ext> TcpListener<E> {
     ///
     /// Polling the iface is _not_ required after this method succeeds.
     pub fn new_listen(
-        bound: BoundPort<E>,
+        bound: BoundTcpPort<E>,
         max_conn: usize,
         option: &RawTcpOption,
         observer: E::TcpEventObserver,
-    ) -> Result<Self, (BoundPort<E>, ListenError)> {
-        let Some(local_endpoint) = bound.endpoint() else {
-            return Err((bound, ListenError::Unaddressable));
-        };
+    ) -> Result<Self, (BoundTcpPort<E>, ListenError)> {
+        let local_endpoint = bound.endpoint();
 
         let iface = bound.iface().clone();
         let mut sockets = iface.common().sockets();
@@ -132,10 +131,13 @@ impl<E: Ext> TcpListener<E> {
             let mut socket = accepted.0.inner.lock();
 
             socket.listener = None;
-            socket.remote_endpoint()
+
+            // A queued connection may have been reset, which clears smoltcp's internal endpoint tuple.
+            // Use the saved connection key so that it can still be accepted.
+            accepted.0.connection_key().remote_endpoint()
         };
 
-        Some((accepted, remote_endpoint.unwrap()))
+        Some((accepted, remote_endpoint))
     }
 
     /// Returns whether there is a TCP connection to accept.
@@ -164,7 +166,7 @@ impl<E: Ext> TcpListener<E> {
         };
 
         // The lock on `connecting`/`connected` cannot be locked after locking `self`, otherwise we
-        // might get a deadlock. due to inconsistent lock order problems.
+        // might get a deadlock due to inconsistent lock order problems.
         connecting.values().for_each(|socket| socket.reset());
         connected.iter().for_each(|socket| socket.reset());
     }
@@ -197,6 +199,7 @@ impl<E: Ext> TcpListenerBg<E> {
         iface: &mut PollableIfaceMut<E>,
         ip_repr: &IpRepr,
         tcp_repr: &TcpRepr,
+        payload: PacketSlice<'_>,
     ) -> (TcpProcessResult, Option<Arc<TcpConnectionBg<E>>>) {
         let mut backlog = self.inner.backlog.lock();
 
@@ -216,7 +219,7 @@ impl<E: Ext> TcpListenerBg<E> {
 
         let result = match backlog
             .socket
-            .process(iface.context_mut(), ip_repr, tcp_repr)
+            .process(iface.context_mut(), ip_repr, tcp_repr, payload)
         {
             None => TcpProcessResult::Processed,
             Some((ip_repr, tcp_repr)) => TcpProcessResult::ProcessedWithReply(ip_repr, tcp_repr),
@@ -236,7 +239,7 @@ impl<E: Ext> TcpListenerBg<E> {
         let conn = TcpConnection::new_cyclic(
             self.bound
                 .iface()
-                .bind(BindPortConfig::Backlog(self.bound.port()))
+                .bind_tcp(BindPortConfig::new_backlog(self.bound.endpoint()))
                 .unwrap(),
             |weak| {
                 TcpConnectionInner::new(

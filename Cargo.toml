@@ -1,59 +1,302 @@
+# The Cargo workspace configuration shared by in-kernel crates.
+#
+# Most crates in Asterinas are written and built for the kernel space.
+# The user-space and host-native exceptions are listed in `workspace.exclude`.
+
 [workspace]
 resolver = "2"
+# All in-kernel crates.
+#
+# These crates share a single workspace
+# so their `Cargo.toml` files do not need to repeat common settings.
 members = [
     "osdk/deps/frame-allocator",
     "osdk/deps/heap-allocator",
     "osdk/deps/test-kernel",
     "ostd",
     "ostd/libs/align_ext",
-    "ostd/libs/ostd-macros",
     "ostd/libs/id-alloc",
-    "ostd/libs/linux-bzimage/builder",
+    "ostd/libs/int-to-c-enum",
+    "ostd/libs/int-to-c-enum/derive",
     "ostd/libs/linux-bzimage/boot-params",
+    "ostd/libs/linux-bzimage/builder",
     "ostd/libs/linux-bzimage/setup",
+    "ostd/libs/ostd-macros",
+    "ostd/libs/ostd-pod",
+    "ostd/libs/ostd-pod/macros",
     "ostd/libs/ostd-test",
+    "ostd/libs/padding-struct",
     "kernel",
-    "kernel/comps/block",
-    "kernel/comps/console",
-    "kernel/comps/framebuffer",
-    "kernel/comps/input",
-    "kernel/comps/keyboard",
-    "kernel/comps/network",
-    "kernel/comps/softirq",
-    "kernel/comps/systree",
-    "kernel/comps/logger",
-    "kernel/comps/mlsdisk",
-    "kernel/comps/time",
-    "kernel/comps/virtio",
-    "kernel/libs/cpio-decoder",
-    "kernel/libs/int-to-c-enum",
-    "kernel/libs/int-to-c-enum/derive",
+    "kernel/comps/drm",
+    "kernel/comps/i8042",
+    "kernel/comps/simpledrm",
+    "kernel/comps/uart",
+    "kernel/core",
+    "kernel/core/comps/block",
+    "kernel/core/comps/cmdline",
+    "kernel/core/comps/console",
+    "kernel/core/comps/device",
+    "kernel/core/comps/framebuffer",
+    "kernel/core/comps/input",
+    "kernel/core/comps/logger",
+    "kernel/core/comps/mlsdisk",
+    "kernel/core/comps/network",
+    "kernel/core/comps/nvme",
+    "kernel/core/comps/pci",
+    "kernel/core/comps/softirq",
+    "kernel/core/comps/systree",
+    "kernel/core/comps/time",
+    "kernel/core/comps/virtio",
+    "kernel/libs/aster-bigtcp",
+    "kernel/libs/aster-fuse",
     "kernel/libs/aster-rights",
     "kernel/libs/aster-rights-proc",
     "kernel/libs/aster-util",
-    "kernel/libs/aster-bigtcp",
+    "kernel/libs/atomic-integer-wrapper",
+    "kernel/libs/cpio-decoder",
+    "kernel/libs/device-id",
+    "kernel/libs/dma-pool",
+    "kernel/libs/fdt-util",
+    "kernel/libs/io-util",
     "kernel/libs/jhash",
     "kernel/libs/keyable-arc",
+    "kernel/libs/logo-ascii-art",
+    "kernel/libs/ring-buffer",
+    "kernel/libs/sparse-id-alloc",
+    "kernel/libs/short-vis-path",
     "kernel/libs/typeflags",
     "kernel/libs/typeflags-util",
-    "kernel/libs/atomic-integer-wrapper",
     "kernel/libs/xarray",
 ]
+# All OSDK-based in-kernel crates.
+#
+# Use `cargo osdk <cmd>` for these crates.
+# When adding a workspace crate that depends on OSTD,
+# include it in `default-members`
+# unless it requires special handling,
+# such as only compiling on specific architectures
+# or relying on its own Cargo configuration.
+default-members = [
+    "osdk/deps/frame-allocator",
+    "osdk/deps/heap-allocator",
+    "osdk/deps/test-kernel",
+    "ostd",
+    "kernel",
+    "kernel/comps/drm",
+    "kernel/comps/i8042",
+    "kernel/comps/simpledrm",
+    "kernel/comps/uart",
+    "kernel/core",
+    "kernel/core/comps/block",
+    "kernel/core/comps/cmdline",
+    "kernel/core/comps/console",
+    "kernel/core/comps/device",
+    "kernel/core/comps/framebuffer",
+    "kernel/core/comps/input",
+    "kernel/core/comps/logger",
+    "kernel/core/comps/mlsdisk",
+    "kernel/core/comps/network",
+    "kernel/core/comps/nvme",
+    "kernel/core/comps/pci",
+    "kernel/core/comps/softirq",
+    "kernel/core/comps/systree",
+    "kernel/core/comps/time",
+    "kernel/core/comps/virtio",
+    "kernel/libs/aster-bigtcp",
+    "kernel/libs/aster-fuse",
+    "kernel/libs/aster-util",
+    "kernel/libs/device-id",
+    "kernel/libs/dma-pool",
+    "kernel/libs/fdt-util",
+    "kernel/libs/io-util",
+    "kernel/libs/ring-buffer",
+    "kernel/libs/sparse-id-alloc",
+    "kernel/libs/xarray",
+]
+# All user-space or host-native crates.
+#
+# Use plain `cargo <cmd>` for these crates.
+# Their crate-level `Cargo.toml` files are not affected
+# by the shared in-kernel workspace configuration.
 exclude = [
     "kernel/libs/comp-sys/cargo-component",
     "kernel/libs/comp-sys/component",
     "kernel/libs/comp-sys/component-macro",
     "kernel/libs/comp-sys/controlled",
     "osdk",
+    "tools/sctrace",
 ]
 
 [workspace.lints.rust]
-unsafe_op_in_unsafe_fn = "warn"
+redundant_imports = "warn"
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(ktest)'] }
+unreachable_pub = "warn"
+unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 allow_attributes = "warn"
+inconsistent_struct_constructor = "warn"
+redundant_test_prefix = "warn"
 
-# Cargo only looks at the profile settings 
+# Keys under `workspace.package` and the `package` section of each crate
+# follow the ordering suggested at:
+# https://github.com/crate-ci/cargo-cargofmt/issues/29#issuecomment-3647516745
+#
+# FIXME: The current key order is not yet finalized.
+# Once `cargo-cargofmt` becomes stable, we will use it to enforce a consistent key order.
+[workspace.package]
+version = "0.19.0"
+repository = "https://github.com/asterinas/asterinas"
+license = "MPL-2.0"
+edition = "2024"
+
+[workspace.dependencies]
+ostd = { path = "ostd", version = "0.19.0" }
+
+# Crates under ostd/libs
+align_ext = { path = "ostd/libs/align_ext", version = "0.1.0" }
+id-alloc = { path = "ostd/libs/id-alloc", version = "0.1.0" }
+int-to-c-enum = { path = "ostd/libs/int-to-c-enum", version = "0.2.0" }
+int-to-c-enum-derive = { path = "ostd/libs/int-to-c-enum/derive", version = "0.2.0" }
+linux-boot-params = { path = "ostd/libs/linux-bzimage/boot-params", version = "0.19.0" }
+ostd-macros = { path = "ostd/libs/ostd-macros", version = "0.19.0" }
+ostd-pod = { path = "ostd/libs/ostd-pod", version = "0.4.0" }
+ostd-pod-macros = { path = "ostd/libs/ostd-pod/macros", version = "0.4.0" }
+ostd-test = { path = "ostd/libs/ostd-test", version = "0.19.0" }
+padding-struct = { path = "ostd/libs/padding-struct", version = "0.2.0" }
+
+aster-core = { path = "kernel/core", default-features = false }
+
+# Crates under kernel/comps
+aster-drm = { path = "kernel/comps/drm" }
+aster-i8042 = { path = "kernel/comps/i8042" }
+aster-simpledrm = { path = "kernel/comps/simpledrm" }
+aster-uart = { path = "kernel/comps/uart" }
+
+# Crates under kernel/core/comps
+aster-block = { path = "kernel/core/comps/block" }
+aster-cmdline = { path = "kernel/core/comps/cmdline" }
+aster-console = { path = "kernel/core/comps/console" }
+aster-device = { path = "kernel/core/comps/device" }
+aster-framebuffer = { path = "kernel/core/comps/framebuffer" }
+aster-input = { path = "kernel/core/comps/input" }
+aster-logger = { path = "kernel/core/comps/logger" }
+aster-network = { path = "kernel/core/comps/network" }
+aster-nvme = { path = "kernel/core/comps/nvme" }
+aster-pci = { path = "kernel/core/comps/pci" }
+aster-softirq = { path = "kernel/core/comps/softirq" }
+aster-systree = { path = "kernel/core/comps/systree" }
+aster-time = { path = "kernel/core/comps/time" }
+aster-virtio = { path = "kernel/core/comps/virtio" }
+
+# Crates under kernel/libs
+aster-bigtcp = { path = "kernel/libs/aster-bigtcp" }
+aster-fuse = { path = "kernel/libs/aster-fuse" }
+aster-rights = { path = "kernel/libs/aster-rights" }
+aster-rights-proc = { path = "kernel/libs/aster-rights-proc" }
+aster-util = { path = "kernel/libs/aster-util" }
+atomic-integer-wrapper = { path = "kernel/libs/atomic-integer-wrapper" }
+cpio-decoder = { path = "kernel/libs/cpio-decoder" }
+device-id = { path = "kernel/libs/device-id" }
+dma-pool = { path = "kernel/libs/dma-pool" }
+fdt-util = { path = "kernel/libs/fdt-util" }
+io-util = { path = "kernel/libs/io-util" }
+jhash = { path = "kernel/libs/jhash" }
+keyable-arc = { path = "kernel/libs/keyable-arc" }
+logo-ascii-art = { path = "kernel/libs/logo-ascii-art" }
+ring-buffer = { path = "kernel/libs/ring-buffer" }
+short-vis-path = { path = "kernel/libs/short-vis-path" }
+sparse-id-alloc = { path = "kernel/libs/sparse-id-alloc" }
+typeflags = { path = "kernel/libs/typeflags" }
+typeflags-util = { path = "kernel/libs/typeflags-util" }
+xarray = { path = "kernel/libs/xarray" }
+
+# Crates under kernel/libs/comp-sys
+component = { path = "kernel/libs/comp-sys/component" }
+
+# Crates under osdk/deps
+osdk-frame-allocator = { path = "osdk/deps/frame-allocator" }
+osdk-heap-allocator = { path = "osdk/deps/heap-allocator" }
+
+# External dependencies only for unsafe crates (i.e., crates under ostd directory)
+acpi = "=5.2.0" # This upstream often bump minor versions with API changes
+bit_field = "0.10.4"
+gimli = { version = "0.28", default-features = false, features = ["read-core"] }
+minicov = "=0.3.9" # This upstream may use an LLVM version which is incompatible with the one used by the Rust toolchain.
+multiboot2 = "0.24.0"
+num-traits = { version = "0.2", default-features = false }
+sbi-rt = "0.0.3"
+serde = { version = "1.0.192", default-features = false, features = ["alloc", "derive"] }
+smallvec = "1.13.2"
+uart_16550 = "0.3.0"
+uefi = { version = "0.37.0", features = ["global_allocator", "panic_handler", "logger", "qemu"]}
+uefi-raw = "0.14.0"
+volatile = "0.6.1"
+x86 = "0.52.0"
+
+# External dependencies only for safe crates (i.e., crates under kernel or osdk/deps directories)
+#
+# Enable `force-soft` feature to disable `AES-NI` and `CLMUL` intrinsics, ensuring that the implementation
+# relies solely on software, and in the software implementation, unsafe code is rarely used.
+# FIXME: to utilize `AES-NI` and `CLMUL` intrinsics, some specific flags must be added to `RUSTFLAGS`,
+# i.e. `-Ctarget-cpu=sandybridge -Ctarget-feature=+aes,+sse2,+sse4.1,+ssse3`.
+# This suggests that `Asterinas` should support saving and restoring the `FPU` state within the kernel context,
+# a capability it currently lacks.
+aes-gcm = { version = "0.9.4", features = ["force-soft"] }
+bittle = "0.5.6"
+chrono = { version = "0.4.38", default-features = false }
+const_format = "0.2.35"
+ctr = "0.8.0"
+font8x8 = { version = "0.2.5", default-features = false, features = [ "unicode" ] }
+getset = "0.1.2"
+hashbrown = { version = "0.14.3", features = ["serde"]  }
+inventory = "0.3.24"
+itertools = "0.10.5"
+lending-iterator = "0.1.7"
+lru = "0.16.3"
+owo-colors = "4.2.2"
+paste = "1.0.15"
+postcard = "1.0.6"
+smoltcp = { git = "https://github.com/asterinas/smoltcp", tag = "r_2026-08-11_1b7629c", default-features = false, features = [
+    "alloc",
+    "log",
+    "medium-ethernet",
+    "medium-ip",
+    "proto-ipv4",
+    "proto-ipv6",
+    "socket-udp",
+    "socket-tcp",
+] }
+takeable = "0.2.2"
+time = { version = "0.3", default-features = false, features = ["alloc"] }
+
+# External dependencies for both safe and unsafe crates
+bitflags = "2.13"
+bitvec = { version = "1.0.1", default-features = false, features = ["alloc"] }
+crc32fast = "1.4"
+fdt = { version = "0.1.5", features = ["pretty-printing"] }
+inherit-methods-macro = { git = "https://github.com/asterinas/inherit-methods-macro", rev = "98f7e3e", version = "0.1.0" }
+intrusive-collections = { version = "0.9.6", features = ["nightly"] }
+log = "0.4"
+loongArch64 = "0.2.5"
+miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }
+rand = { version = "0.9.2", default-features = false }
+riscv = { version = "0.15.0", features = ["s-mode"] }
+spin = "0.9.4"
+tdx-guest = "0.5.0"
+unwinding = { version = "0.2.11", default-features = false, features = ["hide-trace", "panic", "personality", "unwinder"] }
+x86_64 = "0.15.5"
+xmas-elf = "0.10.0"
+# Note: when updating the zerocopy version,
+# also update it in `ostd/libs/ostd-pod/README.md`.
+zerocopy = { version = "0.8.34", features = [ "derive" ] }
+
+# Proc-macro dependencies
+proc-macro2 = { version = "1.0.95", features = ["span-locations"] }
+quote = "1.0.35"
+syn = { version = "2.0.77", features = ["full", "parsing", "fold", "visit-mut"] }
+
+# Cargo only looks at the profile settings
 # in the Cargo.toml manifest at the root of the workspace
 
 [profile.dev]
@@ -65,7 +308,7 @@ panic = "unwind"
 
 # Release profile configuration with Link Time Optimization (LTO) enabled.
 #
-# This profile is optimized for maximum runtime performance, 
+# This profile is optimized for maximum runtime performance,
 # (achieving a 2% reduction in latency for the getpid system call).
 # However, enabling LTO significantly increases compilation times,
 # approximately doubling them compared to when LTO is not enabled.

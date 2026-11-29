@@ -4,7 +4,7 @@
 
 use std::{
     ffi::OsStr,
-    fs::{self, create_dir_all, OpenOptions},
+    fs::{self, OpenOptions, create_dir_all},
     io::Write,
     path::{Path, PathBuf},
     process::Output,
@@ -123,8 +123,7 @@ pub(crate) fn depends_on_local_ostd(manifest_path: impl AsRef<Path>) {
     let mut manifest: Table = toml::from_str(&manifest_content).unwrap();
     let dep = manifest
         .get_mut("dependencies")
-        .map(Value::as_table_mut)
-        .flatten()
+        .and_then(Value::as_table_mut)
         .unwrap();
 
     let mut table = Table::new();
@@ -145,11 +144,10 @@ pub(crate) fn depends_on_coverage(manifest_path: impl AsRef<Path>, osdk_path: im
     // Add features = ["coverage"] to ostd dependency
     let dep = manifest
         .get_mut("dependencies")
-        .map(Value::as_table_mut)
-        .flatten()
+        .and_then(Value::as_table_mut)
         .unwrap();
 
-    if let Some(ostd_dep) = dep.get_mut("ostd").map(Value::as_table_mut).flatten() {
+    if let Some(ostd_dep) = dep.get_mut("ostd").and_then(Value::as_table_mut) {
         let features = vec![Value::String("coverage".to_string())];
         ostd_dep.insert("features".to_string(), Value::Array(features));
     }
@@ -161,14 +159,23 @@ pub(crate) fn depends_on_coverage(manifest_path: impl AsRef<Path>, osdk_path: im
 
     fs::write(manifest_path, manifest.to_string().as_bytes()).unwrap();
 
-    // Modify OSDK.toml to add logfile=qemu.log to chardev line
+    // Configure QEMU to write the log and OSDK to inspect it.
     if osdk_path.as_ref().exists() {
         let osdk_content = fs::read_to_string(&osdk_path).unwrap();
         let modified_content = osdk_content.replace(
             "-chardev stdio,id=mux,mux=on,signal=off \\",
             "-chardev stdio,id=mux,mux=on,signal=off,logfile=qemu.log \\",
         );
-        fs::write(osdk_path, modified_content).unwrap();
+        let mut osdk_manifest: Table = toml::from_str(&modified_content).unwrap();
+        osdk_manifest
+            .get_mut("qemu")
+            .and_then(Value::as_table_mut)
+            .unwrap()
+            .insert(
+                "log_file".to_string(),
+                Value::String("qemu.log".to_string()),
+            );
+        fs::write(osdk_path, osdk_manifest.to_string()).unwrap();
     }
 }
 
@@ -177,10 +184,7 @@ pub(crate) fn add_tdx_scheme(osdk_path: impl AsRef<Path>) -> std::io::Result<()>
         .parent()
         .unwrap()
         .join("scheme.tdx.template");
-    let mut file = OpenOptions::new()
-        .write(true)
-        .append(true)
-        .open(osdk_path)?;
+    let mut file = OpenOptions::new().append(true).open(osdk_path)?;
     let tdx_qemu_cfg = fs::read_to_string(template_path)?;
     file.write_all(format!("\n\n{}", tdx_qemu_cfg).as_bytes())?;
     Ok(())
@@ -195,7 +199,7 @@ fn conditionally_add_tdx_args<T: AsRef<OsStr>, I: IntoIterator<Item = T> + Copy>
     args: I,
 ) {
     if is_tdx_enabled() && contains_build_run_or_test(args) {
-        command.args(&["--scheme", "tdx"]);
+        command.args(["--scheme", "tdx"]);
     }
 }
 

@@ -5,6 +5,7 @@ use std::{
     ffi::OsStr,
     fs::{self, File},
     io::{BufRead, BufReader, Result, Write},
+    os::unix::fs::MetadataExt,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::Command,
@@ -15,12 +16,19 @@ use crate::{error::Errno, error_msg};
 
 use quote::ToTokens;
 
-/// The version of OSTD on crates.io.
-///
-/// OSTD shares the same version with OSDK, so just use the version of OSDK here.
-pub const OSTD_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub fn ostd_dep() -> String {
-    format!("ostd = {{ version = \"{}\" }}", OSTD_VERSION)
+    if let Some("1") = option_env!("OSDK_LOCAL_DEV") {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("CARGO_MANIFEST_DIR should have a parent directory")
+            .join("ostd");
+        let path = path.to_string_lossy();
+        format!("ostd = {{ path = \"{}\" }}", path)
+    } else {
+        // OSTD shares the same version with OSDK, so just use the version of OSDK here.
+        const OSTD_VERSION: &str = env!("CARGO_PKG_VERSION");
+        format!("ostd = {{ version = \"{}\" }}", OSTD_VERSION)
+    }
 }
 
 fn cargo() -> Command {
@@ -77,7 +85,7 @@ pub fn get_target_directory() -> PathBuf {
 }
 
 /// Information about an OSDK crate.
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 pub struct CrateInfo {
     pub name: String,
     pub version: String,
@@ -293,21 +301,19 @@ pub fn trace_panic_from_log(qemu_log: File, bin_path: PathBuf) {
             println!("[OSDK] The kernel seems panicked. Parsing stack trace for source lines:");
             trace_exists = true;
         }
-        if trace_exists {
-            if let Some(cap) = pc_matcher.captures(&line) {
-                let pc = cap.get(1).unwrap().as_str();
-                let mut stdin = addr2line_proc.stdin.as_ref().unwrap();
-                stdin.write_all(pc.as_bytes()).unwrap();
-                stdin.write_all(b"\n").unwrap();
-                let mut function = String::new();
-                let mut line = String::new();
-                let mut stdout = BufReader::new(addr2line_proc.stdout.as_mut().unwrap());
-                stdout.read_line(&mut function).unwrap();
-                stdout.read_line(&mut line).unwrap();
-                stack_num += 1;
-                println!("({: >3}) {}", stack_num, function.trim());
-                println!("          at {}", line.trim());
-            }
+        if trace_exists && let Some(cap) = pc_matcher.captures(&line) {
+            let pc = cap.get(1).unwrap().as_str();
+            let mut stdin = addr2line_proc.stdin.as_ref().unwrap();
+            stdin.write_all(pc.as_bytes()).unwrap();
+            stdin.write_all(b"\n").unwrap();
+            let mut function = String::new();
+            let mut line = String::new();
+            let mut stdout = BufReader::new(addr2line_proc.stdout.as_mut().unwrap());
+            stdout.read_line(&mut function).unwrap();
+            stdout.read_line(&mut line).unwrap();
+            stack_num += 1;
+            println!("({: >3}) {}", stack_num, function.trim());
+            println!("          at {}", line.trim());
         }
     }
     addr2line_proc.kill().unwrap();
@@ -386,10 +392,26 @@ impl Drop for DirGuard {
 /// - `to`: The destination file path.
 ///
 /// # Returns
-/// - `Ok(0)` if the hard link is successfully created (no data was copied).
+/// - `Ok(0)` if the hard link is successfully created or both paths already point to the same file
+///   (no data was copied).
 /// - `Ok(size)` where `size` is the number of bytes copied if the hard link failed and a copy was performed.
 /// - `Err(error)` if an error occurred during the copy operation.
 pub fn hard_link_or_copy<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> Result<u64> {
+    let from_metadata = fs::metadata(&from)?;
+    // If the destination is already a hard link to the source, creating another hard link will
+    // fail because the destination exists, and falling back to `fs::copy` would truncate the file.
+    if let Ok(to_metadata) = fs::metadata(&to)
+        && from_metadata.dev() == to_metadata.dev()
+        && from_metadata.ino() == to_metadata.ino()
+    {
+        info!(
+            "Skipping copy because {:?} and {:?} point to the same file",
+            from.as_ref(),
+            to.as_ref()
+        );
+        return Ok(0);
+    }
+
     if fs::hard_link(&from, &to).is_err() {
         info!("Copying {:?} -> {:?}", from.as_ref(), to.as_ref());
         return fs::copy(from, to);

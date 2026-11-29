@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
-pub type Result<T> = core::result::Result<T, self::Error>;
+pub type Result<T, E = Error> = core::result::Result<T, E>;
 
 /// Errors of CPIO decoder.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     MagicError,
     Utf8Error,
@@ -14,10 +14,9 @@ pub enum Error {
     IoError,
 }
 
-impl From<core2::io::Error> for Error {
-    #[inline]
-    fn from(err: core2::io::Error) -> Self {
-        use core2::io::ErrorKind;
+impl From<alloc::io::Error> for Error {
+    fn from(err: alloc::io::Error) -> Self {
+        use alloc::io::ErrorKind;
 
         match err.kind() {
             ErrorKind::UnexpectedEof => Self::BufferShortError,

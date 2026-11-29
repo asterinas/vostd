@@ -5,15 +5,15 @@
 use core::{marker::PhantomData, ops::BitOr as Or};
 
 use crate::{
-    if_::{If, IfOp},
     And, AndOp, False, OrOp, SameAs, SameAsOp, True,
+    if_::{If, IfOp},
 };
 
 /// A marker trait for type-level sets.
 pub trait Set {}
 
 /// An non-empty type-level set.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Cons<T, S: Set>(PhantomData<(T, S)>);
 
 impl<T, S: Set> Cons<T, S> {
@@ -24,7 +24,7 @@ impl<T, S: Set> Cons<T, S> {
 }
 
 /// An empty type-level set.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Nil;
 
 impl<T, S: Set> Set for Cons<T, S> {}
@@ -76,9 +76,9 @@ where
     SuperT: SameAs<SubT>,
     SetContainOp<SuperS, SubT>: And<SetIncludeOp<SuperS, SubS>>,
     SameAsOp<SuperT, SubT>: If<
-        SetIncludeOp<SuperS, SubS>,
-        AndOp<SetContainOp<SuperS, SubT>, SetIncludeOp<SuperS, SubS>>,
-    >,
+            SetIncludeOp<SuperS, SubS>,
+            AndOp<SetContainOp<SuperS, SubT>, SetIncludeOp<SuperS, SubS>>,
+        >,
 {
     type Output = IfOp<
         SameAsOp<SuperT, SubT>,

@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
 
-use alloc::{string::String, sync::Arc};
+use alloc::sync::Arc;
 
 use smoltcp::{
-    iface::Config,
-    phy::{Device, TxToken},
-    wire::{self, Ipv4Cidr, Ipv4Packet},
+    iface::{Config, Context},
+    wire::{self, EthernetAddress, Ipv4Cidr, Ipv6Cidr},
 };
 
 use crate::{
-    device::WithDevice,
+    device::{AnyNetworkDevice, WithDevice, new_interface},
     ext::Ext,
     iface::{
-        common::{IfaceCommon, InterfaceFlags, InterfaceType},
+        Iface, InterfaceName,
+        common::{
+            IfaceCommon, InterfaceFlags, InterfaceType, PhyProcessResult, PollPhy, TxPacketWithDst,
+        },
         iface::internal::IfaceInternal,
         time::get_network_timestamp,
-        Iface, ScheduleNextPoll,
     },
+    packet::{FreshTxPacket, LinkLayer, RxPacket, TxPacket},
 };
 
 pub struct IpIface<D, E: Ext> {
@@ -25,22 +27,27 @@ pub struct IpIface<D, E: Ext> {
 }
 
 impl<D: WithDevice, E: Ext> IpIface<D, E> {
+    // TODO: Support interfaces with multiple IPv4/IPv6 addresses or without IPv4 addresses.
     pub fn new(
         driver: D,
         ip_cidr: Ipv4Cidr,
-        name: String,
+        ipv6_cidr: Option<Ipv6Cidr>,
+        name: InterfaceName,
         sched_poll: E::ScheduleNextPoll,
         type_: InterfaceType,
         flags: InterfaceFlags,
     ) -> Arc<Self> {
         let interface = driver.with(|device| {
-            let config = Config::new(smoltcp::wire::HardwareAddress::Ip);
+            let config = Config::new(wire::HardwareAddress::Ip);
             let now = get_network_timestamp();
 
-            let mut interface = smoltcp::iface::Interface::new(config, device, now);
+            let mut interface = new_interface(config, device.capabilities(), now);
             interface.update_ip_addrs(|ip_addrs| {
                 debug_assert!(ip_addrs.is_empty());
                 ip_addrs.push(wire::IpCidr::Ipv4(ip_cidr)).unwrap();
+                if let Some(ipv6_cidr) = ipv6_cidr {
+                    ip_addrs.push(wire::IpCidr::Ipv6(ipv6_cidr)).unwrap();
+                }
             });
             interface
         });
@@ -58,29 +65,38 @@ impl<D, E: Ext> IfaceInternal<E> for IpIface<D, E> {
 }
 
 impl<D: WithDevice + 'static, E: Ext> Iface<E> for IpIface<D, E> {
+    fn ethernet_addr(&self) -> Option<EthernetAddress> {
+        None
+    }
+
     fn poll(&self) {
-        self.driver.with(|device| {
-            let next_poll = self.common.poll(
-                device,
-                |data, _iface_cx, tx_token| Some((Ipv4Packet::new_checked(data).ok()?, tx_token)),
-                |pkt, iface_cx, tx_token| {
-                    let ip_repr = pkt.ip_repr();
-                    tx_token.consume(ip_repr.buffer_len(), |buffer| {
-                        ip_repr.emit(&mut buffer[..], &iface_cx.checksum_caps());
-                        pkt.emit_payload(
-                            &ip_repr,
-                            &mut buffer[ip_repr.header_len()..],
-                            &iface_cx.caps,
-                        );
-                    });
-                },
-            );
-            self.common.sched_poll().schedule_next_poll(next_poll);
-        });
+        self.common.poll(&self.driver, self);
     }
 
     fn mtu(&self) -> usize {
         self.driver
             .with(|device| device.capabilities().max_transmission_unit)
+    }
+}
+
+impl<D: WithDevice + 'static, E: Ext> PollPhy for IpIface<D, E> {
+    fn process(
+        &self,
+        packet: RxPacket<LinkLayer>,
+        _iface_cx: &mut Context,
+    ) -> Option<PhyProcessResult> {
+        Some(PhyProcessResult::Ip(packet.peel(0)))
+    }
+
+    fn dispatch(
+        &self,
+        packet: TxPacketWithDst,
+        _iface_cx: &mut Context,
+    ) -> Option<TxPacket<LinkLayer>> {
+        Some(packet.packet.pack(0))
+    }
+
+    fn alloc_tx_buffer(&self, payload_len: usize) -> Result<FreshTxPacket, ostd::Error> {
+        D::Device::alloc_tx_buffer(payload_len)
     }
 }

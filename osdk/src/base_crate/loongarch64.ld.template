@@ -16,6 +16,8 @@ SECTIONS
 
     __kernel_start = . + KERNEL_VMA_OFFSET;
 
+    PROVIDE(__executable_start = __kernel_start);
+
     .boot                   : AT(ADDR(.boot)) {
         KEEP(*(.boot))
         # FIXME: We want to create a separate .boot.stack section so that the
@@ -32,6 +34,16 @@ SECTIONS
     .text                   : AT(ADDR(.text) - KERNEL_VMA_OFFSET) {
         *(.text .text.*)
         PROVIDE(__etext = .);
+    }
+
+    # The section to store exception table (ExTable).
+    # This table is used for recovering from specific exception handling faults
+    # occurring at known points in the code.
+    # Ref: /ostd/src/ex_table.rs
+    .ex_table               : AT(ADDR(.ex_table) - KERNEL_VMA_OFFSET) {
+        __ex_table = .;
+        KEEP(*(SORT(.ex_table)))
+        __ex_table_end = .;
     }
 
     .rodata                 : AT(ADDR(.rodata) - KERNEL_VMA_OFFSET) {
@@ -61,7 +73,7 @@ SECTIONS
         KEEP(*(SORT(.init_array .init_array.*)))
         __einit_array = .;
     }
-    
+
     # A list of the sensitive IoPort ranges in OSTD which will be used during
     # the initialization of IoPortAllocator.
     .sensitive_io_ports     : AT(ADDR(.sensitive_io_ports) - KERNEL_VMA_OFFSET) {

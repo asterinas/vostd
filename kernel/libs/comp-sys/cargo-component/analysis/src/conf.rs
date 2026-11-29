@@ -1,15 +1,18 @@
 // Licensed under the Apache License, Version 2.0 or the MIT License.
 // Copyright (C) 2023-2024 Ant Group.
 
-use std::collections::{BTreeMap, HashSet};
-use std::{env, fs, io, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashSet},
+    env, fs, io,
+    path::PathBuf,
+};
 
 use once_cell::sync::OnceCell;
 use toml::Value;
 
 pub static CONFIG: OnceCell<Config> = OnceCell::new();
 
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 pub struct Config {
     components: BTreeMap<String, ComponentName>,
     whitelists: BTreeMap<Ident, WhiteList>,
@@ -105,7 +108,7 @@ impl Config {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 pub struct WhiteList {
     components: BTreeMap<String, bool>,
 }
@@ -128,7 +131,7 @@ impl WhiteList {
 }
 
 // rust crate name does not allow '-', so when we store ,all '-' will be replaced with '_'
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Path {
     segments: Vec<String>,
 }
@@ -160,7 +163,7 @@ impl Path {
         Self { segments }
     }
 
-    pub fn iter(&self) -> std::slice::Iter<String> {
+    pub fn iter(&self) -> std::slice::Iter<'_, String> {
         self.segments.iter()
     }
 

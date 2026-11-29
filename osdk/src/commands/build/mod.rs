@@ -11,27 +11,27 @@ use std::{
     time::SystemTime,
 };
 
-use bin::make_elf_for_qemu;
+use bin::{make_aarch64_image, make_elf_for_qemu, make_install_bzimage, make_stripped_boot_elf};
 
-use super::util::{cargo, profile_name_adapter, COMMON_CARGO_ARGS, DEFAULT_TARGET_RELPATH};
+use super::util::{COMMON_CARGO_ARGS, DEFAULT_TARGET_RELPATH, cargo, profile_name_adapter};
 use crate::{
     arch::Arch,
-    base_crate::{new_base_crate, BaseCrateType},
+    base_crate::{BaseCrateType, new_base_crate},
     bundle::{
+        Bundle,
         bin::{AsterBin, AsterBinType, AsterElfMeta},
         file::BundleFile,
-        Bundle,
     },
     cli::BuildArgs,
     config::{
-        scheme::{ActionChoice, BootMethod},
         Config,
+        scheme::{ActionChoice, BootMethod, BootProtocol},
     },
     error::Errno,
     error_msg,
     util::{
-        get_cargo_metadata, get_current_crates, get_kernel_crate, get_target_directory, CrateInfo,
-        DirGuard,
+        CrateInfo, DirGuard, get_cargo_metadata, get_current_crates, get_kernel_crate,
+        get_target_directory,
     },
 };
 
@@ -103,7 +103,9 @@ fn get_reusable_existing_bundle(
 ) -> Option<Bundle> {
     let existing_bundle = Bundle::load(&bundle_path);
     let Some(existing_bundle) = existing_bundle else {
-        info!("Building a new bundle: No cached bundle found or validation of the existing bundle failed");
+        info!(
+            "Building a new bundle: No cached bundle found or validation of the existing bundle failed"
+        );
         return None;
     };
     if let Err(e) = existing_bundle.can_run_with_config(config, action) {
@@ -130,9 +132,9 @@ pub fn do_cached_build(
     action: ActionChoice,
     rustflags: &[&str],
 ) -> Bundle {
-    let (build, boot) = match action {
-        ActionChoice::Run => (&config.run.build, &config.run.boot),
-        ActionChoice::Test => (&config.test.build, &config.test.boot),
+    let (build, boot, grub) = match action {
+        ActionChoice::Run => (&config.run.build, &config.run.boot, &config.run.grub),
+        ActionChoice::Test => (&config.test.build, &config.test.boot, &config.test.grub),
     };
 
     let mut rustflags = rustflags.to_vec();
@@ -148,11 +150,11 @@ pub fn do_cached_build(
     );
 
     // Check the existing bundle's reusability
-    if let Some(existing_bundle) = get_reusable_existing_bundle(&bundle_path, config, action) {
-        if aster_elf.modified_time() < &existing_bundle.last_modified_time() {
-            info!("Reusing existing bundle: aster_elf is unchanged");
-            return existing_bundle;
-        }
+    if let Some(existing_bundle) = get_reusable_existing_bundle(&bundle_path, config, action)
+        && aster_elf.modified_time() < &existing_bundle.last_modified_time()
+    {
+        info!("Reusing existing bundle: aster_elf is unchanged");
+        return existing_bundle;
     }
 
     // Build a new bundle
@@ -162,12 +164,14 @@ pub fn do_cached_build(
     }
     let mut bundle = Bundle::new(&bundle_path, config, action);
 
+    let boot_elf = make_stripped_boot_elf(&osdk_output_directory, &aster_elf, build.strip_elf);
+
     match boot.method {
         BootMethod::GrubRescueIso | BootMethod::GrubQcow2 => {
             info!("Building boot device image");
             let bootdev_image = grub::create_bootdev_image(
                 &osdk_output_directory,
-                &aster_elf,
+                &boot_elf,
                 boot.initramfs.as_ref(),
                 config,
                 action,
@@ -180,9 +184,21 @@ pub fn do_cached_build(
             }
             bundle.consume_aster_bin(aster_elf);
         }
-        BootMethod::QemuDirect => {
-            let qemu_elf = make_elf_for_qemu(&osdk_output_directory, &aster_elf, build.strip_elf);
-            bundle.consume_aster_bin(qemu_elf);
+        BootMethod::VmmDirect => {
+            let aster_bin = if config.target_arch == Arch::Aarch64 {
+                make_aarch64_image(&osdk_output_directory, &boot_elf)
+            } else if grub.boot_protocol == BootProtocol::Linux {
+                make_install_bzimage(
+                    &osdk_output_directory,
+                    &osdk_output_directory,
+                    &boot_elf,
+                    build.linux_x86_legacy_boot,
+                    config.build.encoding.clone(),
+                )
+            } else {
+                make_elf_for_qemu(boot_elf)
+            };
+            bundle.consume_aster_bin(aster_bin);
         }
     }
 
@@ -203,7 +219,7 @@ fn build_kernel_elf(
 
     let mut rustflags = Vec::from(rustflags);
     // Asterinas does not support PIC yet.
-    rustflags.extend(vec![
+    rustflags.extend([
         &rustc_linker_script_arg,
         "-C relocation-model=static",
         "-C relro-level=off",
@@ -224,10 +240,31 @@ fn build_kernel_elf(
         // It makes running on Intel CPUs after Ivy Bridge (2012) faster, but much slower
         // on older CPUs.
         rustflags.push("-C target-feature=+ermsb");
+    } else if matches!(arch, Arch::RiscV64) {
+        // Enable the Zicbom extension for RISC-V to support cache block operations.
+        rustflags.push("-C target-feature=+zicbom");
     }
 
     let mut command = cargo();
     command.env_remove("RUSTUP_TOOLCHAIN");
+    command.env(
+        "OSDK_BUILD_USERNAME",
+        whoami::fallible::username().unwrap_or("unknown".to_string()),
+    );
+    command.env(
+        "OSDK_BUILD_HOSTNAME",
+        whoami::fallible::hostname().unwrap_or("unknown".to_string()),
+    );
+    command.env(
+        "OSDK_BUILD_RUSTC",
+        format!(
+            "rustc {}",
+            rustc_version::version()
+                .map(|v| v.to_string())
+                .unwrap_or_else(|_| "unknown".to_string())
+        ),
+    );
+
     command.env("RUSTFLAGS", rustflags.join(" "));
     command.arg("build");
     command.arg("--features").arg(features.join(" "));
@@ -248,7 +285,7 @@ fn build_kernel_elf(
     let mut env_cflags = std::env::var(CFLAGS).unwrap_or_default();
     env_cflags += " -fPIC";
 
-    if features.contains(&"coverage".to_string()) {
+    if features.iter().any(|f| f == "coverage") {
         // This is a workaround for minicov <https://github.com/Amanieu/minicov/issues/29>,
         // makes coverage work on x86_64-unknown-none.
         env_cflags += " -D__linux__";

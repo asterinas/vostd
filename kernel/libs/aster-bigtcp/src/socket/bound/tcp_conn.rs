@@ -4,29 +4,33 @@ use alloc::{
     boxed::Box,
     sync::{Arc, Weak},
 };
-use core::ops::{Deref, DerefMut};
+use core::{
+    num::NonZeroUsize,
+    ops::{Deref, DerefMut},
+};
 
 use aster_softirq::BottomHalfDisabled;
 use ostd::sync::{SpinLock, SpinLockGuard};
 use smoltcp::{
-    socket::{tcp::State, PollAt},
+    socket::{PollAt, tcp::State},
     time::Duration,
     wire::{IpEndpoint, IpRepr, TcpControl, TcpRepr},
 };
 
 use super::{
+    ReceiveBehavior,
     common::{Inner, NeedIfacePoll, Socket, SocketBg},
     tcp_listen::TcpListenerBg,
 };
 use crate::{
     define_boolean_value,
-    errors::tcp::{ConnectError, RecvError, SendError},
+    errors::tcp::{ConnectError, IoError, RecvError, SendError},
     ext::Ext,
-    iface::{BoundPort, PollKey, PollableIfaceMut},
+    iface::{BoundTcpPort, PacketSlice, PollKey, PollableIfaceMut},
     socket::{
         event::SocketEvents,
         option::{RawTcpOption, RawTcpSetOption},
-        unbound::{new_tcp_socket, RawTcpSocket},
+        unbound::{RawTcpSocket, new_tcp_socket},
     },
     socket_table::ConnectionKey,
 };
@@ -110,7 +114,7 @@ impl<E: Ext> RawTcpSocketExt<E> {
 
 define_boolean_value!(
     /// Whether the TCP connection became dead.
-    TcpConnBecameDead
+    pub(crate) TcpConnBecameDead
 );
 
 impl<E: Ext> RawTcpSocketExt<E> {
@@ -244,12 +248,13 @@ impl<E: Ext> TcpConnectionInner<E> {
         }
     }
 
-    pub(super) fn lock(&self) -> SpinLockGuard<RawTcpSocketExt<E>, BottomHalfDisabled> {
+    pub(super) fn lock(&self) -> SpinLockGuard<'_, RawTcpSocketExt<E>, BottomHalfDisabled> {
         self.socket.lock()
     }
 }
 
 impl<E: Ext> Inner<E> for TcpConnectionInner<E> {
+    type BoundPort = BoundTcpPort<E>;
     type Observer = E::TcpEventObserver;
 
     fn on_drop(this: &Arc<SocketBg<Self, E>>) {
@@ -289,22 +294,25 @@ impl<E: Ext> TcpConnection<E> {
     ///
     /// Polling the iface is _always_ required after this method succeeds.
     pub fn new_connect(
-        bound: BoundPort<E>,
+        mut bound: BoundTcpPort<E>,
         remote_endpoint: IpEndpoint,
         option: &RawTcpOption,
         observer: E::TcpEventObserver,
-    ) -> Result<Self, (BoundPort<E>, ConnectError)> {
-        let Some(local_endpoint) = bound.endpoint() else {
-            return Err((bound, ConnectError::Unaddressable));
+    ) -> Result<Self, (BoundTcpPort<E>, ConnectError)> {
+        let iface = bound.iface().clone();
+
+        let mut interface = iface.common().interface();
+
+        // A TCP socket can initially be bound to a broadcast address; however, when connecting
+        // later, its address will fall back to a unicast address.
+        let connection_key = {
+            bound.ensure_unicast(&interface);
+            let local_endpoint = bound.endpoint();
+            ConnectionKey::from((local_endpoint, remote_endpoint))
         };
 
-        let iface = bound.iface().clone();
-        // We have to lock `interface` before locking `sockets`
-        // to avoid dead lock due to inconsistent lock orders.
-        let mut interface = iface.common().interface();
+        // Lock order: `interface` -> `sockets`
         let mut sockets = iface.common().sockets();
-
-        let connection_key = ConnectionKey::from((local_endpoint, remote_endpoint));
 
         if sockets.lookup_connection(&connection_key).is_some() {
             return Err((bound, ConnectError::AddressInUse));
@@ -357,12 +365,12 @@ impl<E: Ext> TcpConnection<E> {
         }
     }
 
-    /// Converts back to the [`BoundPort`].
+    /// Converts back to the [`BoundTcpPort`].
     ///
     /// This method will succeed if the connection is fully closed and no network events can reach
     /// this connection. We guarantee that this method will always succeed if
     /// [`Self::connect_state`] returns [`ConnectState::Refused`].
-    pub fn into_bound_port(mut self) -> Option<BoundPort<E>> {
+    pub fn into_bound_port(mut self) -> Option<BoundTcpPort<E>> {
         let this: TcpConnectionBg<E> = Arc::into_inner(self.0.take())?;
         Some(this.bound)
     }
@@ -370,9 +378,12 @@ impl<E: Ext> TcpConnection<E> {
     /// Sends some data.
     ///
     /// Polling the iface _may_ be required after this method succeeds.
-    pub fn send<F, R>(&self, f: F) -> Result<(R, NeedIfacePoll), SendError>
+    pub fn send<F, CopyErr>(
+        &self,
+        mut f: F,
+    ) -> Result<(NonZeroUsize, NeedIfacePoll), IoError<SendError, CopyErr>>
     where
-        F: FnOnce(&mut [u8]) -> (usize, R),
+        F: FnMut(&mut [u8]) -> Result<usize, (CopyErr, usize)>,
     {
         let common = self.iface().common();
         let mut iface = common.interface();
@@ -381,10 +392,56 @@ impl<E: Ext> TcpConnection<E> {
 
         if socket.is_rst_closed {
             socket.is_rst_closed = false;
-            return Err(SendError::ConnReset);
+            return Err(IoError::Socket(SendError::ConnReset));
         }
-        let result = socket.send(f)?;
 
+        let mut total_sent_bytes = 0;
+        let mut need_wrap_continuation = true;
+
+        let result = loop {
+            let mut sent_bytes = 0;
+            let mut socket_buffer_len = 0;
+
+            // `socket.send` exposes the largest contiguous writable range. If the free space in
+            // the transmit ring buffer wraps, one logical stream write may span two such ranges,
+            // so continue at most once while holding the same socket lock to avoid an avoidable
+            // short write.
+            let send_result = socket.send(|socket_buffer| {
+                socket_buffer_len = socket_buffer.len();
+                match f(socket_buffer) {
+                    Ok(current_sent_bytes) => {
+                        sent_bytes = current_sent_bytes;
+                        (current_sent_bytes, Ok(()))
+                    }
+                    Err((err, current_sent_bytes)) => {
+                        sent_bytes = current_sent_bytes;
+                        (current_sent_bytes, Err(err))
+                    }
+                }
+            });
+
+            let copy_result = match send_result {
+                Err(_) if total_sent_bytes > 0 => break total_sent_bytes,
+                res => res?,
+            };
+
+            total_sent_bytes += sent_bytes;
+
+            if let Err(err) = copy_result {
+                if total_sent_bytes == 0 {
+                    return Err(IoError::Copy(err));
+                }
+                break total_sent_bytes;
+            }
+
+            if sent_bytes < socket_buffer_len || !need_wrap_continuation {
+                break total_sent_bytes;
+            }
+
+            need_wrap_continuation = false;
+        };
+
+        let result = NonZeroUsize::new(result).ok_or(IoError::NoProgress)?;
         let poll_at = socket.poll_at(iface.context_mut());
         let need_poll = iface.update_next_poll_at_ms(&self.0, poll_at);
 
@@ -394,9 +451,13 @@ impl<E: Ext> TcpConnection<E> {
     /// Receives some data.
     ///
     /// Polling the iface _may_ be required after this method succeeds.
-    pub fn recv<F, R>(&self, f: F) -> Result<(R, NeedIfacePoll), RecvError>
+    pub fn recv<CopyFn, CopyErr>(
+        &self,
+        behavior: ReceiveBehavior,
+        mut copy_fn: CopyFn,
+    ) -> Result<(NonZeroUsize, NeedIfacePoll), IoError<RecvError, CopyErr>>
     where
-        F: FnOnce(&mut [u8]) -> (usize, R),
+        CopyFn: FnMut(&[u8]) -> Result<usize, (CopyErr, usize)>,
     {
         let common = self.iface().common();
         let mut iface = common.interface();
@@ -404,16 +465,75 @@ impl<E: Ext> TcpConnection<E> {
         let mut socket = self.0.inner.lock();
 
         if socket.is_recv_shut && socket.recv_queue() == 0 {
-            return Err(RecvError::Finished);
+            return Err(IoError::Socket(RecvError::Finished));
         }
-        let result = match socket.recv(f) {
-            Err(_) if socket.is_rst_closed => {
-                socket.is_rst_closed = false;
-                return Err(RecvError::ConnReset);
-            }
-            res => res,
-        }?;
 
+        let mut total_recv_bytes = 0;
+        let mut need_wrap_continuation = behavior.will_consume_data();
+
+        let result = loop {
+            let mut recv_bytes = 0;
+            let mut socket_buffer_len = 0;
+
+            // `socket.recv` exposes the largest contiguous readable range. If the receive ring
+            // buffer wraps, one logical stream read may span two such ranges, so continue at most
+            // once while holding the same socket lock to avoid an avoidable short read.
+            let mut copy_socket_buffer = |socket_buffer: &[u8]| {
+                socket_buffer_len = socket_buffer.len();
+                match copy_fn(socket_buffer) {
+                    Ok(current_recv_bytes) => {
+                        recv_bytes = current_recv_bytes;
+                        (current_recv_bytes, Ok(()))
+                    }
+                    Err((err, current_recv_bytes)) => {
+                        recv_bytes = current_recv_bytes;
+                        (current_recv_bytes, Err(err))
+                    }
+                }
+            };
+
+            let recv_result = match behavior {
+                ReceiveBehavior::Recv => {
+                    socket.recv(|socket_buffer| copy_socket_buffer(socket_buffer))
+                }
+                ReceiveBehavior::Peek => {
+                    // FIXME: This implementation relies on `socket.peek()`, which only returns the
+                    // first contiguous readable range. We need more powerful smoltcp APIs to peek the
+                    // wrapped receive buffer without extra caching and copying.
+                    let recv_queue = socket.recv_queue();
+                    socket.peek(recv_queue).map(|socket_buffer| {
+                        let (_, copy_result) = copy_socket_buffer(socket_buffer);
+                        copy_result
+                    })
+                }
+            };
+
+            let copy_result = match recv_result {
+                Err(_) if socket.is_rst_closed && total_recv_bytes == 0 => {
+                    socket.is_rst_closed = false;
+                    return Err(IoError::Socket(RecvError::ConnReset));
+                }
+                Err(_) if total_recv_bytes > 0 => break total_recv_bytes,
+                res => res?,
+            };
+
+            total_recv_bytes += recv_bytes;
+
+            if let Err(err) = copy_result {
+                if total_recv_bytes == 0 {
+                    return Err(IoError::Copy(err));
+                }
+                break total_recv_bytes;
+            }
+
+            if recv_bytes < socket_buffer_len || !need_wrap_continuation {
+                break total_recv_bytes;
+            }
+
+            need_wrap_continuation = false;
+        };
+
+        let result = NonZeroUsize::new(result).ok_or(IoError::NoProgress)?;
         let poll_at = socket.poll_at(iface.context_mut());
         let need_poll = iface.update_next_poll_at_ms(&self.0, poll_at);
 
@@ -549,7 +669,7 @@ impl<E: Ext> TcpConnectionBg<E> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum TcpProcessResult {
     NotProcessed,
     Processed,
@@ -563,6 +683,7 @@ impl<E: Ext> TcpConnectionBg<E> {
         iface: &mut PollableIfaceMut<E>,
         ip_repr: &IpRepr,
         tcp_repr: &TcpRepr,
+        payload: PacketSlice<'_>,
     ) -> (TcpProcessResult, TcpConnBecameDead) {
         let mut socket = self.inner.lock();
 
@@ -613,7 +734,7 @@ impl<E: Ext> TcpConnectionBg<E> {
         // to be queued.
         let mut events = SocketEvents::CAN_RECV | SocketEvents::CAN_SEND;
 
-        let result = match socket.process(iface.context_mut(), ip_repr, tcp_repr) {
+        let result = match socket.process(iface.context_mut(), ip_repr, tcp_repr, payload) {
             None => TcpProcessResult::Processed,
             Some((ip_repr, tcp_repr)) => TcpProcessResult::ProcessedWithReply(ip_repr, tcp_repr),
         };
@@ -663,7 +784,12 @@ impl<E: Ext> TcpConnectionBg<E> {
             }
             is_rst |= tcp_repr.control == TcpControl::Rst;
             events |= SocketEvents::CAN_RECV | SocketEvents::CAN_SEND;
-            reply = socket.process(iface.context_mut(), ip_repr, tcp_repr);
+            reply = socket.process(
+                iface.context_mut(),
+                ip_repr,
+                tcp_repr,
+                PacketSlice::from(tcp_repr.payload),
+            );
         }
 
         let (state_events, became_dead) =

@@ -8,19 +8,18 @@ use core::{
 };
 
 use ostd::{
-    cpu_local,
+    cpu_local, irq,
     mm::{
-        heap::{GlobalHeapAllocator, HeapSlot, SlabSlotList, SlotInfo},
         PAGE_SIZE,
+        heap::{GlobalHeapAllocator, HeapSlot, SlabSlotList, SlotInfo},
     },
     sync::{LocalIrqDisabled, SpinLock},
-    trap,
 };
 
 use crate::slab_cache::SlabCache;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(usize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum CommonSizeClass {
     Bytes8 = 8,
     Bytes16 = 16,
@@ -293,10 +292,11 @@ pub struct HeapAllocator;
 impl GlobalHeapAllocator for HeapAllocator {
     fn alloc(&self, layout: Layout) -> Result<HeapSlot, AllocError> {
         let Some(class) = CommonSizeClass::from_layout(layout) else {
-            return HeapSlot::alloc_large(layout.size().div_ceil(PAGE_SIZE) * PAGE_SIZE);
+            let size = layout.size().div_ceil(PAGE_SIZE) * PAGE_SIZE;
+            return HeapSlot::alloc_large(size);
         };
 
-        let irq_guard = trap::irq::disable_local();
+        let irq_guard = irq::disable_local();
         let this_cache = LOCAL_POOL.get_with(&irq_guard);
         let mut local_cache = this_cache.borrow_mut();
 
@@ -309,7 +309,7 @@ impl GlobalHeapAllocator for HeapAllocator {
             return Ok(());
         };
 
-        let irq_guard = trap::irq::disable_local();
+        let irq_guard = irq::disable_local();
         let this_cache = LOCAL_POOL.get_with(&irq_guard);
         let mut local_cache = this_cache.borrow_mut();
 

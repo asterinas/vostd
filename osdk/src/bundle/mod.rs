@@ -4,13 +4,13 @@ pub mod bin;
 pub mod file;
 pub mod vm_image;
 
-use bin::AsterBin;
+use bin::{AsterBin, AsterBinType};
 use file::{BundleFile, Initramfs};
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
-    process,
-    time::Duration,
+    process::{self, ExitStatus},
+    time::{Duration, Instant},
 };
 use tempfile::NamedTempFile;
 use vm_image::{AsterVmImage, AsterVmImageType};
@@ -21,14 +21,27 @@ use std::{
 };
 
 use crate::{
+    arch::Arch,
     config::{
-        scheme::{ActionChoice, BootMethod},
         Config,
+        scheme::{Action, ActionChoice, BootMethod, BootProtocol},
     },
+    daemon::{DaemonSupervisor, SignalGuard},
     error::Errno,
     error_msg,
-    util::{new_command_checked_exists, DirGuard},
+    util::{DirGuard, new_command_checked_exists},
 };
+
+/// Timeout for monitor reads; this is intentionally longer than the daemon
+/// supervision poll interval because monitor responses are socket-based.
+const MONITOR_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How long to wait for QEMU to create its monitor socket after it is spawned.
+///
+/// QEMU usually creates the socket within tens of milliseconds, but it can take
+/// a second or more on a busy machine, e.g., when several kernels are being
+/// built and booted at the same time.
+const MONITOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The osdk bundle artifact that stores as `bundle` directory.
 ///
@@ -41,7 +54,7 @@ pub struct Bundle {
 }
 
 /// The osdk bundle artifact manifest that stores as `bundle.toml`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct BundleManifest {
     pub initramfs: Option<Initramfs>,
     pub aster_bin: Option<AsterBin>,
@@ -49,6 +62,39 @@ pub struct BundleManifest {
     pub config: Config,
     pub action: ActionChoice,
     pub last_modified: SystemTime,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum QemuExit {
+    Success,
+    Failed,
+    Unknown,
+}
+
+pub(crate) fn classify_qemu_exit_status(exit_status: ExitStatus) -> QemuExit {
+    if exit_status.success() {
+        return QemuExit::Success;
+    }
+
+    let Some(qemu_exit_code) = exit_status.code() else {
+        return QemuExit::Unknown;
+    };
+
+    // For x86 QEMU with `isa-debug-exit`, the guest exit code is encoded as
+    // `(code << 1) | 1`. Do not decode QEMU's own failure exit code `1`.
+    if qemu_exit_code == 1 {
+        return QemuExit::Unknown;
+    }
+
+    let kernel_exit_code = qemu_exit_code >> 1;
+    match kernel_exit_code {
+        // Corresponds to `ostd::QemuExitCode::Success`.
+        0x10 => QemuExit::Success,
+        // Corresponds to `ostd::QemuExitCode::Failed`.
+        0x20 => QemuExit::Failed,
+        // Unknown exit code, e.g., a triple fault.
+        _ => QemuExit::Unknown,
+    }
 }
 
 impl Bundle {
@@ -92,20 +138,20 @@ impl Bundle {
 
         let _dir_guard = DirGuard::change_dir(&path);
 
-        if let Some(aster_bin) = &manifest.aster_bin {
-            if !aster_bin.validate() {
-                return None;
-            }
+        if let Some(aster_bin) = &manifest.aster_bin
+            && !aster_bin.validate()
+        {
+            return None;
         }
-        if let Some(vm_image) = &manifest.vm_image {
-            if !vm_image.validate() {
-                return None;
-            }
+        if let Some(vm_image) = &manifest.vm_image
+            && !vm_image.validate()
+        {
+            return None;
         }
-        if let Some(initramfs) = &manifest.initramfs {
-            if !initramfs.validate() {
-                return None;
-            }
+        if let Some(initramfs) = &manifest.initramfs
+            && !initramfs.validate()
+        {
+            return None;
         }
 
         Some(Self {
@@ -143,10 +189,23 @@ impl Bundle {
 
         // Checkout if the files on disk supports the boot method
         match config_action.boot.method {
-            BootMethod::QemuDirect => {
+            BootMethod::VmmDirect => {
                 if self.manifest.aster_bin.is_none() {
-                    return Err("Kernel binary is required for direct QEMU booting".to_owned());
+                    return Err("Kernel ELF is required for direct ELF booting".to_owned());
                 };
+
+                // Validate the kernel binary type against the configured boot protocol.
+                // This prevents reusing an incompatible binary (e.g. ELF vs. `bzImage`) when
+                // switching boot methods (for example, from a Grub ISO to `vmm-direct`),
+                // which would otherwise cause boot failures.
+                let aster_bin_type = self.manifest.aster_bin.as_ref().unwrap().typ();
+                let expects_linux = matches!(aster_bin_type, AsterBinType::BzImage(_));
+                let actual_linux = config_action.grub.boot_protocol == BootProtocol::Linux;
+                if expects_linux != actual_linux {
+                    return Err(
+                        "The boot protocol is not compatible with the kernel binary".to_owned()
+                    );
+                }
             }
             BootMethod::GrubRescueIso => {
                 let Some(ref vm_image) = self.manifest.vm_image else {
@@ -193,6 +252,16 @@ impl Bundle {
     }
 
     pub fn run(&self, config: &Config, action: ActionChoice) {
+        let exit_status = self.run_qemu_and_wait(config, action);
+        // FIXME: When panicking it sometimes returns success, why?
+        match classify_qemu_exit_status(exit_status) {
+            QemuExit::Success => {}
+            QemuExit::Failed => std::process::exit(1),
+            QemuExit::Unknown => std::process::exit(2),
+        }
+    }
+
+    pub(crate) fn run_qemu_and_wait(&self, config: &Config, action: ActionChoice) -> ExitStatus {
         match self.can_run_with_config(config, action) {
             Ok(()) => {}
             Err(msg) => {
@@ -205,11 +274,15 @@ impl Bundle {
             ActionChoice::Test => &config.test,
         };
 
+        let signal_guard = match SignalGuard::install() {
+            Ok(guard) => guard,
+            Err(errno) => process::exit(errno as _),
+        };
         let mut qemu_cmd = new_command_checked_exists(&action.qemu.path);
         qemu_cmd.current_dir(&config.work_dir);
 
         match action.boot.method {
-            BootMethod::QemuDirect => {
+            BootMethod::VmmDirect => {
                 let aster_bin = self.manifest.aster_bin.as_ref().unwrap();
                 qemu_cmd
                     .arg("-kernel")
@@ -253,8 +326,8 @@ impl Bundle {
         };
 
         match shlex::split(&action.qemu.args) {
-            Some(v) => {
-                for arg in v {
+            Some(args) => {
+                for arg in args {
                     qemu_cmd.arg(arg);
                 }
             }
@@ -264,52 +337,134 @@ impl Bundle {
             }
         }
 
-        let exit_status = if action.qemu.with_monitor {
-            let qemu_socket = NamedTempFile::new().unwrap().into_temp_path();
+        let mut daemon_supervisor = match DaemonSupervisor::start(
+            &action.qemu.with_daemons,
+            &config.work_dir,
+            &signal_guard,
+        ) {
+            Ok(supervisor) => supervisor,
+            Err(errno) => process::exit(errno as _),
+        };
+
+        let exit_status = if action.qemu.with_monitor
+            && let Some(qemu_log_file) = &action.qemu.log_file
+        {
+            let qemu_log_path = config.work_dir.join(qemu_log_file);
+            let qemu_monitor_socket_path = NamedTempFile::new().unwrap().into_temp_path();
             qemu_cmd.arg("-monitor").arg(format!(
                 "unix:{},server,nowait",
-                qemu_socket.to_string_lossy()
+                qemu_monitor_socket_path.to_string_lossy()
             ));
 
             info!("Running QEMU: {qemu_cmd:#?}");
-            let mut qemu_child = qemu_cmd.spawn().unwrap();
-            std::thread::sleep(Duration::from_secs(1)); // Wait for QEMU to start
-            let mut qemu_monitor_stream = UnixStream::connect(qemu_socket).unwrap();
-
-            // Check VM status every 0.1 seconds and break the loop if the VM is stopped.
-            while qemu_monitor_stream.write_all(b"info status\n").is_ok() {
-                let status = BufReader::new(&qemu_monitor_stream)
-                    .lines()
-                    .find(|line| line.as_ref().is_ok_and(|s| s.starts_with("VM status:")));
-                if status.is_some_and(|msg| msg.unwrap() == "VM status: paused (shutdown)") {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            let Ok(mut qemu_child) = qemu_cmd.spawn() else {
+                daemon_supervisor.abort(None, Errno::ExecuteCommand);
+            };
+            let mut qemu_monitor_stream = match connect_to_qemu_monitor(
+                &qemu_monitor_socket_path,
+                &mut qemu_child,
+                &signal_guard,
+            ) {
+                Ok(stream) => stream,
+                Err(errno) => daemon_supervisor.abort(Some(&mut qemu_child), errno),
+            };
+            wait_until_guest_kernel_shutdown(
+                config,
+                &qemu_log_path,
+                &mut qemu_monitor_stream,
+                &mut qemu_child,
+                &signal_guard,
+                &mut daemon_supervisor,
+            );
             info!("VM is paused (shutdown)");
 
-            self.post_run_action(config, Some(&mut qemu_monitor_stream));
+            self.post_run_action(config, action, Some(&mut qemu_monitor_stream));
 
             let _ = qemu_monitor_stream.write_all(b"quit\n");
-            qemu_child.wait().unwrap()
+            match daemon_supervisor.wait_for_qemu(&mut qemu_child) {
+                Ok(status) => status,
+                Err(errno) => daemon_supervisor.abort(Some(&mut qemu_child), errno),
+            }
         } else {
             info!("Running QEMU: {qemu_cmd:#?}");
-            let exit_status = qemu_cmd.status().unwrap();
-            self.post_run_action(config, None);
+            let Ok(mut qemu_child) = qemu_cmd.spawn() else {
+                daemon_supervisor.abort(None, Errno::ExecuteCommand);
+            };
+            let exit_status = match daemon_supervisor.wait_for_qemu(&mut qemu_child) {
+                Ok(status) => status,
+                Err(errno) => daemon_supervisor.abort(Some(&mut qemu_child), errno),
+            };
+            self.post_run_action(config, action, None);
             exit_status
         };
 
-        // FIXME: When panicking it sometimes returns success, why?
-        if !exit_status.success() {
-            // FIXME: Exit code manipulation is not needed when using non-x86 QEMU
-            let qemu_exit_code = exit_status.code().unwrap();
-            let kernel_exit_code = qemu_exit_code >> 1;
-            match kernel_exit_code {
-                0x10 /*ostd::QemuExitCode::Success*/ => { std::process::exit(0); },
-                0x20 /*ostd::QemuExitCode::Failed*/ => { std::process::exit(1); },
-                _ /* unknown, e.g., a triple fault */ => { std::process::exit(2) },
+        fn wait_until_guest_kernel_shutdown(
+            config: &Config,
+            qemu_log_path: &Path,
+            qemu_monitor_stream: &mut UnixStream,
+            qemu_child: &mut process::Child,
+            signal: &SignalGuard,
+            daemon_supervisor: &mut DaemonSupervisor<'_>,
+        ) {
+            qemu_monitor_stream
+                .set_read_timeout(Some(MONITOR_POLL_INTERVAL))
+                .unwrap_or_else(|err| {
+                    error_msg!("Failed to set read timeout: {:?}", err);
+                    daemon_supervisor.abort(Some(qemu_child), Errno::ExecuteCommand);
+                });
+            let mut monitor_reader = BufReader::new(&mut *qemu_monitor_stream);
+            let mut line = String::new();
+
+            // Check VM status every 0.1 seconds and break the loop if the VM is stopped or hanging.
+            while monitor_reader.get_mut().write_all(b"info status\n").is_ok() {
+                if signal.received_signal().is_some() {
+                    daemon_supervisor.abort(Some(qemu_child), Errno::Interrupted);
+                }
+                if let Err(errno) = daemon_supervisor.reap_exited_daemons() {
+                    daemon_supervisor.abort(Some(qemu_child), errno);
+                }
+                let Ok(qemu_status) = qemu_child.try_wait() else {
+                    daemon_supervisor.abort(Some(qemu_child), Errno::ExecuteCommand);
+                };
+                if qemu_status.is_some() {
+                    break;
+                }
+
+                let guest_shutdown = loop {
+                    line.clear();
+                    let Ok(bytes_read) = monitor_reader.read_line(&mut line) else {
+                        break false;
+                    };
+                    if bytes_read == 0 {
+                        break false;
+                    }
+                    if line.starts_with("VM status:") {
+                        break line.trim_end() == "VM status: paused (shutdown)";
+                    }
+                };
+
+                if guest_shutdown {
+                    break;
+                }
+
+                if config.target_arch == Arch::RiscV64
+                    && let Ok(log_file) = std::fs::File::open(qemu_log_path)
+                {
+                    let log = rev_buf_reader::RevBufReader::new(&log_file);
+                    if log.lines().next().is_some_and(|line| {
+                        line.as_ref().is_ok_and(|s| {
+                            s.contains("SBI system_reset cannot shut down the underlying machine")
+                        })
+                    }) {
+                        break;
+                    }
+                }
+                std::thread::sleep(MONITOR_POLL_INTERVAL);
             }
         }
+
+        daemon_supervisor.stop_all();
+        exit_status
     }
 
     /// Move the vm_image into the bundle.
@@ -337,22 +492,64 @@ impl Bundle {
         std::fs::write(manifest_file_path, manifest_file_content).unwrap();
     }
 
-    fn post_run_action(&self, config: &Config, qemu_monitor_stream: Option<&mut UnixStream>) {
-        // Find the QEMU output in "qemu.log", read it and check if it failed with a panic.
+    fn post_run_action(
+        &self,
+        config: &Config,
+        action: &Action,
+        qemu_monitor_stream: Option<&mut UnixStream>,
+    ) {
+        let Some(qemu_log_file) = &action.qemu.log_file else {
+            return;
+        };
+
+        // Read the configured QEMU output and check if it failed with a panic.
         // Setting a QEMU log is required for source line stack trace because piping the output
         // is less desirable when running QEMU with serial redirected to standard I/O.
-        let qemu_log_path = config.work_dir.join("qemu.log");
-        if let Ok(file) = std::fs::File::open(&qemu_log_path) {
-            if let Some(aster_bin) = &self.manifest.aster_bin {
-                crate::util::trace_panic_from_log(file, self.path.join(aster_bin.path()));
-            }
+        let qemu_log_path = config.work_dir.join(qemu_log_file);
+        if let Ok(file) = std::fs::File::open(&qemu_log_path)
+            && let Some(aster_bin) = &self.manifest.aster_bin
+        {
+            crate::util::trace_panic_from_log(file, self.path.join(aster_bin.path()));
         }
 
-        // Find the coverage data information in "qemu.log", and dump it if found.
-        if let Some(qemu_monitor_stream) = qemu_monitor_stream {
-            if let Ok(file) = std::fs::File::open(&qemu_log_path) {
-                crate::util::dump_coverage_from_qemu(file, qemu_monitor_stream);
-            }
+        // Find the coverage data information in the QEMU log, and dump it if found.
+        if let Some(qemu_monitor_stream) = qemu_monitor_stream
+            && let Ok(file) = std::fs::File::open(&qemu_log_path)
+        {
+            crate::util::dump_coverage_from_qemu(file, qemu_monitor_stream);
         }
     }
+}
+
+/// Connects to the QEMU monitor socket at `socket_path`.
+///
+/// QEMU creates the socket while it starts up, so this function keeps
+/// retrying until a connection succeeds. If QEMU exits or the socket is still
+/// not ready after `MONITOR_CONNECT_TIMEOUT`, it prints which one happened and
+/// returns `Errno::ExecuteCommand`. If a termination signal is received while
+/// waiting, it returns `Errno::Interrupted` so the caller can clean up.
+fn connect_to_qemu_monitor(
+    socket_path: &Path,
+    qemu_child: &mut process::Child,
+    signal: &SignalGuard,
+) -> Result<UnixStream, Errno> {
+    let deadline = Instant::now() + MONITOR_CONNECT_TIMEOUT;
+    while Instant::now() < deadline {
+        if signal.received_signal().is_some() {
+            return Err(Errno::Interrupted);
+        }
+        if let Ok(stream) = UnixStream::connect(socket_path) {
+            return Ok(stream);
+        }
+        if let Ok(Some(status)) = qemu_child.try_wait() {
+            error_msg!("QEMU exited ({status}) before its monitor socket was ready");
+            return Err(Errno::ExecuteCommand);
+        }
+        std::thread::sleep(MONITOR_POLL_INTERVAL);
+    }
+    error_msg!(
+        "QEMU monitor socket {} is not ready after {MONITOR_CONNECT_TIMEOUT:?}",
+        socket_path.display()
+    );
+    Err(Errno::ExecuteCommand)
 }

@@ -11,12 +11,15 @@ use smoltcp::{
     wire::{IpRepr, UdpRepr},
 };
 
-use super::common::{Inner, Socket, SocketBg};
+use super::{
+    ReceiveBehavior,
+    common::{Inner, Socket, SocketBg},
+};
 use crate::{
     errors::udp::SendError,
     ext::Ext,
-    iface::BoundPort,
-    socket::{event::SocketEvents, unbound::new_udp_socket, RawUdpSocket},
+    iface::{BoundUdpPort, PacketSlice},
+    socket::{RawUdpSocket, event::SocketEvents, unbound::new_udp_socket},
 };
 
 pub type UdpSocket<E> = Socket<UdpSocketInner, E>;
@@ -28,6 +31,7 @@ pub struct UdpSocketInner {
 }
 
 impl<E: Ext> Inner<E> for UdpSocketInner {
+    type BoundPort = BoundUdpPort<E>;
     type Observer = E::UdpEventObserver;
 
     fn on_drop(this: &Arc<SocketBg<Self, E>>) {
@@ -47,11 +51,17 @@ impl<E: Ext> UdpSocketBg<E> {
         cx: &mut Context,
         ip_repr: &IpRepr,
         udp_repr: &UdpRepr,
-        udp_payload: &[u8],
+        udp_payload: PacketSlice<'_>,
     ) -> bool {
+        if !self.accepts(ip_repr, udp_repr) {
+            return false;
+        }
+
         let mut socket = self.inner.socket.lock();
 
-        if !socket.accepts(cx, ip_repr, udp_repr) {
+        // The socket can close concurrently. If this happens, skip it because
+        // `RawUdpSocket::process` requires the socket to be open.
+        if !socket.is_open() {
             return false;
         }
 
@@ -66,6 +76,15 @@ impl<E: Ext> UdpSocketBg<E> {
         self.notify_events(SocketEvents::CAN_RECV);
 
         true
+    }
+
+    fn accepts(&self, ip_repr: &IpRepr, udp_repr: &UdpRepr) -> bool {
+        // This must be stricter than `RawUdpSocket::accepts` so that `RawUdpSocket::process` is
+        // guaranteed to work correctly if this method returns true.
+        //
+        // `RawUdpSocket::accepts` accepts all incoming broadcast and multicast packets, which is not
+        // what we want.
+        ip_repr.dst_addr() == *self.bound.addr() && udp_repr.dst_port == self.bound.port()
     }
 
     /// Tries to generate an outgoing packet and dispatches the generated packet.
@@ -103,11 +122,18 @@ impl<E: Ext> UdpSocket<E> {
     ///
     /// Polling the iface is _not_ required after this method succeeds.
     pub fn new_bind(
-        bound: BoundPort<E>,
+        bound: BoundUdpPort<E>,
         observer: E::UdpEventObserver,
-    ) -> Result<Self, (BoundPort<E>, smoltcp::socket::udp::BindError)> {
-        let Some(local_endpoint) = bound.endpoint() else {
-            return Err((bound, smoltcp::socket::udp::BindError::Unaddressable));
+    ) -> Result<Self, (BoundUdpPort<E>, smoltcp::socket::udp::BindError)> {
+        let local_endpoint = {
+            let mut endpoint = bound.endpoint();
+
+            // This is the address used to send packets. Source addresses can never be the broadcast
+            // address, even if it is the address that the socket binds to.
+            let interface = bound.iface().common().interface();
+            endpoint.addr = interface.map_broadcast_to_local(endpoint.addr);
+
+            endpoint
         };
 
         let socket = {
@@ -149,14 +175,11 @@ impl<E: Ext> UdpSocket<E> {
     {
         let mut socket = self.0.inner.socket.lock();
 
-        if size > socket.packet_send_capacity() {
+        if size > socket.payload_send_capacity() {
             return Err(SendError::TooLarge);
         }
 
-        let buffer = match socket.send(size, meta) {
-            Ok(data) => data,
-            Err(err) => return Err(err.into()),
-        };
+        let buffer = socket.send(size, meta)?;
         let result = f(buffer);
 
         self.0
@@ -170,14 +193,24 @@ impl<E: Ext> UdpSocket<E> {
     /// Receives some data.
     ///
     /// Polling the iface is _not_ required after this method succeeds.
-    pub fn recv<F, R>(&self, f: F) -> Result<R, smoltcp::socket::udp::RecvError>
+    pub fn recv<CopyFn, R>(
+        &self,
+        behavior: ReceiveBehavior,
+        copy_fn: CopyFn,
+    ) -> Result<R, smoltcp::socket::udp::RecvError>
     where
-        F: FnOnce(&[u8], UdpMetadata) -> R,
+        CopyFn: FnOnce(&[u8], UdpMetadata) -> R,
     {
         let mut socket = self.0.inner.socket.lock();
 
-        let (data, meta) = socket.recv()?;
-        let result = f(data, meta);
+        let (data, meta) = match behavior {
+            ReceiveBehavior::Recv => socket.recv()?,
+            ReceiveBehavior::Peek => {
+                let (data, meta) = socket.peek()?;
+                (data, *meta)
+            }
+        };
+        let result = copy_fn(data, meta);
 
         Ok(result)
     }

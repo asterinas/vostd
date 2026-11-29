@@ -5,13 +5,13 @@
 use std::{path::PathBuf, process};
 
 use crate::{
-    arch::{get_default_arch, Arch},
+    arch::{Arch, get_default_arch},
     config::unix_args::{apply_kv_array, get_key, split_to_kv_array},
     error::Errno,
     error_msg,
 };
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct QemuScheme {
     /// The additional arguments for running QEMU, in the form of raw
     /// command line arguments.
@@ -34,9 +34,14 @@ pub struct QemuScheme {
     pub path: Option<PathBuf>,
     /// Whether to run QEMU as daemon and connect to it in monitor mode.
     pub with_monitor: Option<bool>,
+    /// The QEMU output log used for panic translation and coverage collection.
+    /// Relative paths are resolved from the OSDK working directory.
+    pub log_file: Option<PathBuf>,
+    /// Host daemons and their arguments to run for the duration of QEMU.
+    pub with_daemons: Option<Vec<DaemonScheme>>,
 }
 
-#[derive(Debug, Clone, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Serialize)]
 pub struct Qemu {
     pub args: String,
     /// This finalized config has a unorthodox `Option` because
@@ -47,6 +52,11 @@ pub struct Qemu {
     pub path: PathBuf,
     /// Whether to run QEMU as daemon and connect to it in monitor mode.
     pub with_monitor: bool,
+    /// The QEMU output log used for panic translation and coverage collection.
+    pub log_file: Option<PathBuf>,
+    /// Host daemons and their arguments to run for the duration of QEMU.
+    #[serde(default)]
+    pub with_daemons: Vec<DaemonScheme>,
 }
 
 impl Default for Qemu {
@@ -56,12 +66,14 @@ impl Default for Qemu {
             bootdev_append_options: None,
             path: PathBuf::from(get_default_arch().system_qemu()),
             with_monitor: false,
+            log_file: None,
+            with_daemons: Vec::new(),
         }
     }
 }
 
 // Implements `PartialEq` for `Qemu`, comparing `args` while ignoring numeric characters
-// (random ports), and comparing other fields (`bootdev_append_options` and `path`) normally.
+// (random ports), and comparing the remaining settings normally.
 impl PartialEq for Qemu {
     fn eq(&self, other: &Self) -> bool {
         fn strip_numbers(input: &str) -> String {
@@ -72,6 +84,8 @@ impl PartialEq for Qemu {
             && self.bootdev_append_options == other.bootdev_append_options
             && self.path == other.path
             && self.with_monitor == other.with_monitor
+            && self.log_file == other.log_file
+            && self.with_daemons == other.with_daemons
     }
 }
 
@@ -101,6 +115,12 @@ impl QemuScheme {
         if self.with_monitor.is_none() {
             self.with_monitor.clone_from(&from.with_monitor);
         }
+        if self.log_file.is_none() {
+            self.log_file.clone_from(&from.log_file);
+        }
+        if self.with_daemons.is_none() {
+            self.with_daemons.clone_from(&from.with_daemons);
+        }
     }
 
     pub fn finalize(self, arch: Arch) -> Qemu {
@@ -109,8 +129,17 @@ impl QemuScheme {
             bootdev_append_options: self.bootdev_append_options,
             path: self.path.unwrap_or(PathBuf::from(arch.system_qemu())),
             with_monitor: self.with_monitor.unwrap_or(false),
+            log_file: self.log_file,
+            with_daemons: self.with_daemons.unwrap_or_default(),
         }
     }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct DaemonScheme {
+    pub(crate) path: PathBuf,
+    #[serde(default)]
+    pub(crate) args: Vec<String>,
 }
 
 // Below are checked keys in qemu arguments. The key list is non-exhaustive.

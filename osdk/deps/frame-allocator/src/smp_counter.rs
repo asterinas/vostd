@@ -2,7 +2,7 @@
 
 //! A fast and scalable SMP counter.
 
-use ostd::cpu::{all_cpus, local::StaticCpuLocal, CpuId};
+use ostd::cpu::{CpuId, all_cpus, local::StaticCpuLocal};
 
 use core::sync::atomic::{AtomicIsize, Ordering};
 
@@ -79,26 +79,22 @@ impl FastSmpCounter {
             total =
                 total.wrapping_add(self.per_cpu_counter.get_on_cpu(cpu).load(Ordering::Relaxed));
         }
-        if total < 0 {
-            0
-        } else {
-            total as usize
-        }
+        if total < 0 { 0 } else { total as usize }
     }
 }
 
 #[cfg(ktest)]
 mod test {
-    use ostd::{cpu::PinCurrentCpu, prelude::*, trap};
+    use ostd::{cpu::PinCurrentCpu, irq, prelude::*};
 
     #[ktest]
-    fn test_per_cpu_counter() {
+    fn per_cpu_counter() {
         fast_smp_counter! {
             /// The total size of free memory.
-            pub static FREE_SIZE_COUNTER: usize;
+            pub(crate) static FREE_SIZE_COUNTER: usize;
         }
 
-        let guard = trap::irq::disable_local();
+        let guard = irq::disable_local();
         let cur_cpu = guard.current_cpu();
         FREE_SIZE_COUNTER.add(cur_cpu, 10);
         assert_eq!(FREE_SIZE_COUNTER.get(), 10);

@@ -6,8 +6,8 @@ use core::{alloc::Layout, cell::RefCell};
 
 use ostd::{
     cpu_local,
-    mm::{Paddr, PAGE_SIZE},
-    trap::irq::DisabledLocalIrqGuard,
+    irq::DisabledLocalIrqGuard,
+    mm::{PAGE_SIZE, Paddr},
 };
 
 cpu_local! {
@@ -26,14 +26,14 @@ struct CacheOfSizes {
 /// Each cache array contains at most `COUNT` segments. Each segment contains
 /// `NR_CONT_FRAMES` contiguous frames.
 struct CacheArray<const NR_CONT_FRAMES: usize, const COUNT: usize> {
-    inner: [Option<Paddr>; COUNT],
+    inner: [Paddr; COUNT],
     size: usize,
 }
 
 impl<const NR_CONT_FRAMES: usize, const COUNT: usize> CacheArray<NR_CONT_FRAMES, COUNT> {
     const fn new() -> Self {
         Self {
-            inner: [const { None }; COUNT],
+            inner: [0; COUNT],
             size: 0,
         }
     }
@@ -58,7 +58,10 @@ impl<const NR_CONT_FRAMES: usize, const COUNT: usize> CacheArray<NR_CONT_FRAMES,
             Layout::from_size_align(nr_to_alloc * Self::segment_size(), PAGE_SIZE).unwrap(),
         )?;
 
-        for i in 1..nr_to_alloc {
+        // `rev()` keeps future allocations contiguous from lower to higher
+        // addresses. This increases the likelihood that they can be merged,
+        // for example, when performing device operations.
+        for i in (1..nr_to_alloc).rev() {
             self.push_front(allocated + i * Self::segment_size());
         }
 
@@ -90,7 +93,7 @@ impl<const NR_CONT_FRAMES: usize, const COUNT: usize> CacheArray<NR_CONT_FRAMES,
             return None;
         }
 
-        self.inner[self.size] = Some(frame);
+        self.inner[self.size] = frame;
         self.size += 1;
         Some(())
     }
@@ -100,7 +103,7 @@ impl<const NR_CONT_FRAMES: usize, const COUNT: usize> CacheArray<NR_CONT_FRAMES,
             return None;
         }
 
-        let frame = self.inner[self.size - 1].take().unwrap();
+        let frame = self.inner[self.size - 1];
         self.size -= 1;
         Some(frame)
     }
@@ -119,7 +122,7 @@ impl CacheOfSizes {
 
 pub(super) fn alloc(guard: &DisabledLocalIrqGuard, layout: Layout) -> Option<Paddr> {
     let nr_frames = layout.size() / PAGE_SIZE;
-    if layout.align() > layout.size() {
+    if layout.align() > PAGE_SIZE {
         return super::pools::alloc(guard, layout);
     }
 

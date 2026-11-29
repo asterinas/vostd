@@ -12,24 +12,26 @@ boot.kcmd_args = [
     "HOME=/",
     "USER=root",
     "PATH=/bin:/benchmark",
-    "init=/usr/bin/busybox",
+    "rdinit=/usr/bin/busybox",
 ]
 boot.init_args = ["sh", "-l"]
 boot.initramfs = "/tmp/osdk_test_file"
 
 [test]
-boot.method = "qemu-direct"
+boot.method = "vmm-direct"
 
 [grub]
-protocol = "multiboot2"
+boot_protocol = "multiboot2"
 display_grub_menu = true
 
 [qemu]
+log_file = "qemu-serial.log"
 args = """\
     -machine q35 \
     -smp $SMP \
     -m $MEM \
 """
+with_daemons = [{ path = "test-service", args = ["--test"] }]
 
 [scheme."iommu"]
 supported_archs = ["x86_64"]

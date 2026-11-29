@@ -7,13 +7,13 @@ use std::{
 };
 
 use linux_bzimage_builder::{
-    encode_kernel, legacy32_rust_target_json, make_bzimage, BzImageType, PayloadEncoding,
+    BzImageType, PayloadEncoding, encode_kernel, legacy32_rust_target_json, make_bzimage,
 };
 
 use crate::{
     arch::Arch,
     bundle::{
-        bin::{AsterBin, AsterBinType, AsterBzImageMeta, AsterElfMeta},
+        bin::{AsterBin, AsterBinType, AsterBzImageMeta},
         file::BundleFile,
     },
     util::{get_current_crates, hard_link_or_copy, new_command_checked_exists},
@@ -80,7 +80,11 @@ pub fn make_install_bzimage(
     )
 }
 
-pub fn make_elf_for_qemu(install_dir: impl AsRef<Path>, elf: &AsterBin, strip: bool) -> AsterBin {
+pub fn make_stripped_boot_elf(
+    install_dir: impl AsRef<Path>,
+    elf: &AsterBin,
+    strip: bool,
+) -> AsterBin {
     let result_elf_path = {
         let elf_name = elf
             .path()
@@ -89,7 +93,7 @@ pub fn make_elf_for_qemu(install_dir: impl AsRef<Path>, elf: &AsterBin, strip: b
             .to_str()
             .unwrap()
             .to_string();
-        install_dir.as_ref().join(elf_name + ".qemu_elf")
+        install_dir.as_ref().join(elf_name + ".elf")
     };
 
     if strip {
@@ -103,7 +107,7 @@ pub fn make_elf_for_qemu(install_dir: impl AsRef<Path>, elf: &AsterBin, strip: b
         match status {
             Ok(status) => {
                 if !status.success() {
-                    panic!("Failed to strip kernel elf.");
+                    panic!("Failed to strip kernel ELF");
                 }
             }
             Err(err) => match err.kind() {
@@ -111,7 +115,7 @@ pub fn make_elf_for_qemu(install_dir: impl AsRef<Path>, elf: &AsterBin, strip: b
                     "`rust-strip` command not found. Please
                     try `cargo install cargo-binutils` and then rerun."
                 ),
-                _ => panic!("Strip kernel elf failed, err:{:#?}", err),
+                _ => panic!("Strip kernel ELF failed, error: {:#?}", err),
             },
         }
     } else {
@@ -119,6 +123,16 @@ pub fn make_elf_for_qemu(install_dir: impl AsRef<Path>, elf: &AsterBin, strip: b
         hard_link_or_copy(elf.path(), &result_elf_path).unwrap();
     }
 
+    AsterBin::new(
+        &result_elf_path,
+        elf.arch(),
+        elf.typ().clone(),
+        elf.version().clone(),
+        strip,
+    )
+}
+
+pub fn make_elf_for_qemu(elf: AsterBin) -> AsterBin {
     if elf.arch() == Arch::X86_64 {
         // Because QEMU denies a x86_64 multiboot ELF file (GRUB2 accept it, btw),
         // modify `em_machine` to pretend to be an x86 (32-bit) ELF image,
@@ -128,7 +142,7 @@ pub fn make_elf_for_qemu(install_dir: impl AsRef<Path>, elf: &AsterBin, strip: b
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
-            .open(&result_elf_path)
+            .open(elf.path())
             .unwrap();
 
         let bytes: [u8; 2] = [0x03, 0x00];
@@ -138,17 +152,56 @@ pub fn make_elf_for_qemu(install_dir: impl AsRef<Path>, elf: &AsterBin, strip: b
         file.flush().unwrap();
     }
 
+    elf
+}
+
+pub fn make_aarch64_image(install_path: impl AsRef<Path>, aster_elf: &AsterBin) -> AsterBin {
+    let result_elf_path = {
+        let full_elf_name = aster_elf.path().file_name().unwrap().to_str().unwrap();
+        let elf_name = full_elf_name
+            .strip_suffix(".qemu_elf")
+            .unwrap_or(full_elf_name);
+        install_path
+            .as_ref()
+            .join(elf_name.to_string() + ".qemu_bin")
+    };
+
+    // QEMU treats ELF kernels as non-Linux [1], where the initrd will not be loaded [2] and the
+    // device tree address will not be passed [3]. Therefore, we remove the ELF information and use
+    // the Linux AArch64 boot protocol [4] to boot the raw image instead.
+    //
+    // [1]: https://github.com/qemu/qemu/blob/499039798cdad7d86b787fec0eaf1da4151c0f05/hw/arm/boot.c#L920
+    // [2]: https://github.com/qemu/qemu/blob/499039798cdad7d86b787fec0eaf1da4151c0f05/hw/arm/boot.c#L1010
+    // [3]: https://github.com/qemu/qemu/blob/499039798cdad7d86b787fec0eaf1da4151c0f05/hw/arm/boot.c#L1091
+    // [4]: https://docs.kernel.org/arch/arm64/booting.html
+    let status = new_command_checked_exists("rust-objcopy")
+        .arg("-O")
+        .arg("binary")
+        .arg(aster_elf.path())
+        .arg(result_elf_path.as_os_str())
+        .status();
+
+    match status {
+        Ok(status) => {
+            if !status.success() {
+                panic!("Failed to generate AArch64 Image");
+            }
+        }
+        Err(err) => match err.kind() {
+            std::io::ErrorKind::NotFound => panic!(
+                "`rust-objcopy` command not found. Please
+                    try `cargo install cargo-binutils` and then rerun."
+            ),
+            _ => panic!("Generate AArch64 Image failed, error: {:#?}", err),
+        },
+    }
+
     AsterBin::new(
         &result_elf_path,
-        elf.arch(),
-        AsterBinType::Elf(AsterElfMeta {
-            has_linux_header: false,
-            has_pvh_header: false,
-            has_multiboot_header: true,
-            has_multiboot2_header: true,
-        }),
-        elf.version().clone(),
-        strip,
+        aster_elf.arch(),
+        aster_elf.typ().clone(),
+        aster_elf.version().clone(),
+        aster_elf.stripped(),
     )
 }
 
@@ -187,6 +240,11 @@ fn install_setup_with_arch(
         cmd.arg("--version").arg(env!("CARGO_PKG_VERSION"));
     }
     cmd.arg("--target").arg(arch);
+    // Custom json target requires this cargo flag.
+    // See https://doc.rust-lang.org/cargo/reference/unstable.html#target-spec-json
+    if arch.ends_with(".json") {
+        cmd.arg("-Zjson-target-spec");
+    }
     cmd.arg("-Zbuild-std=core,alloc,compiler_builtins");
     cmd.arg("-Zbuild-std-features=compiler-builtins-mem");
     // Specify the build target directory to avoid cargo running

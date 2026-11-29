@@ -17,16 +17,18 @@
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_code)]
+#![feature(alloc_io)]
 
 extern crate alloc;
 
+#[cfg(not(test))]
+use alloc::string::{String, ToString};
 use alloc::{
-    string::{String, ToString},
+    io::{Read, Write},
     vec,
 };
 use core::cmp::min;
 
-use core2::io::{Read, Write};
 use int_to_c_enum::TryFromInt;
 use lending_iterator::prelude::*;
 
@@ -97,11 +99,12 @@ where
 
 /// A file entry in the CPIO.
 #[derive(Debug)]
-pub struct CpioEntry<'a, R> {
+pub struct CpioEntry<'a, R: Read> {
     metadata: FileMetadata,
     name: String,
     reader: &'a mut R,
-    data_padding_len: usize,
+    // The entry's data (plus padding) that has not been consumed yet.
+    unread_data: usize,
 }
 
 impl<'a, R> CpioEntry<'a, R>
@@ -109,7 +112,7 @@ where
     R: Read,
 {
     fn new(reader: &'a mut R) -> Result<Self> {
-        let (metadata, name, data_padding_len) = {
+        let (metadata, name) = {
             let header = Header::new(reader)?;
             let name = {
                 let name_size = read_hex_bytes_to_u32(&header.name_size)? as usize;
@@ -124,22 +127,23 @@ where
             } else {
                 FileMetadata::new(&header)?
             };
-            let data_padding_len = {
-                let header_padding_len = align_up_pad(header.len() + name.len() + 1, 4);
-                if header_padding_len > 0 {
-                    let mut pad_buf = vec![0u8; header_padding_len];
-                    reader.read_exact(&mut pad_buf)?;
-                }
-                align_up_pad(metadata.size() as usize, 4)
-            };
+            // The header (and file name) is padded up to a 4-byte boundary
+            // before the file data begins.
+            let header_padding_len = align_up_pad(header.len() + name.len() + 1, 4);
+            if header_padding_len > 0 {
+                let mut pad_buf = vec![0u8; header_padding_len];
+                reader.read_exact(&mut pad_buf)?;
+            }
 
-            (metadata, name, data_padding_len)
+            (metadata, name)
         };
+        // The data and its padding are unconsumed until `read_all` (or drop).
+        let unread_data = metadata.size() as usize + align_up_pad(metadata.size() as usize, 4);
         Ok(Self {
             metadata,
             name,
             reader,
-            data_padding_len,
+            unread_data,
         })
     }
 
@@ -159,23 +163,42 @@ where
         W: Write,
     {
         let data_len = self.metadata().size() as usize;
+        let data_padding_len = align_up_pad(data_len, 4);
         let mut send_len = 0;
         let mut buffer = vec![0u8; 0x1000];
         while send_len < data_len {
             let len = min(buffer.len(), data_len - send_len);
             self.reader.read_exact(&mut buffer[..len])?;
+            self.unread_data -= len;
             writer.write_all(&buffer[..len])?;
             send_len += len;
         }
-        if self.data_padding_len > 0 {
-            self.reader
-                .read_exact(&mut buffer[..self.data_padding_len])?;
+        if data_padding_len > 0 {
+            self.reader.read_exact(&mut buffer[..data_padding_len])?;
+            self.unread_data -= data_padding_len;
         }
         Ok(())
     }
 
     pub fn is_trailer(&self) -> bool {
         self.name == TRAILER_NAME
+    }
+}
+
+impl<R: Read> Drop for CpioEntry<'_, R> {
+    /// Skips any data the caller did not read, leaving the reader aligned to the
+    /// next header.
+    fn drop(&mut self) {
+        let mut buffer = [0u8; 512];
+        while self.unread_data > 0 {
+            let chunk = min(buffer.len(), self.unread_data);
+            if self.reader.read_exact(&mut buffer[..chunk]).is_err() {
+                // The stream cannot be realigned. The next `next()` will observe
+                // the desynchronized stream and reports it.
+                break;
+            }
+            self.unread_data -= chunk;
+        }
     }
 }
 
@@ -281,7 +304,7 @@ impl FileMetadata {
 
 /// The type of the file.
 #[repr(u32)]
-#[derive(Copy, Clone, Debug, Eq, PartialEq, TryFromInt)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, TryFromInt)]
 pub enum FileType {
     /// FIFO special file
     FiFo = 0o010000,
@@ -292,17 +315,12 @@ pub enum FileType {
     /// Block device
     Block = 0o060000,
     /// Regular file
+    #[default]
     File = 0o100000,
     /// Symbolic link
     Link = 0o120000,
     /// Socket
     Socket = 0o140000,
-}
-
-impl Default for FileType {
-    fn default() -> Self {
-        Self::File
-    }
 }
 
 const MAGIC: &[u8] = b"070701";
@@ -326,11 +344,11 @@ struct Header {
 }
 
 impl Header {
-    pub fn new<R>(reader: &mut R) -> Result<Self>
+    fn new<R>(reader: &mut R) -> Result<Self>
     where
         R: Read,
     {
-        let mut buf = vec![0u8; core::mem::size_of::<Self>()];
+        let mut buf = vec![0u8; size_of::<Self>()];
         reader.read_exact(&mut buf)?;
 
         let header = Self {
@@ -356,7 +374,7 @@ impl Header {
     }
 
     fn len(&self) -> usize {
-        core::mem::size_of::<Self>()
+        size_of::<Self>()
     }
 }
 

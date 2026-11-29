@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use alloc::{
-    collections::{vec_deque, BTreeMap, VecDeque},
+    collections::{BTreeMap, VecDeque, vec_deque},
     string::{String, ToString},
 };
 use core::{fmt::Display, iter::zip, ops::Deref};
 
-pub type PathElement = String;
+pub(crate) type PathElement = String;
 
-pub type KtestPathIter<'a> = vec_deque::Iter<'a, PathElement>;
+pub(super) type KtestPathIter<'a> = vec_deque::Iter<'a, PathElement>;
 
 #[derive(Debug)]
-pub struct KtestPath {
+pub(crate) struct KtestPath {
     path: VecDeque<PathElement>,
 }
 
@@ -26,45 +26,47 @@ impl From<&str> for KtestPath {
 }
 
 impl KtestPath {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             path: VecDeque::new(),
         }
     }
 
-    pub fn from(s: &str) -> Self {
+    pub(crate) fn from(s: &str) -> Self {
         Self {
             path: s.split("::").map(PathElement::from).collect(),
         }
     }
 
-    pub fn push_back(&mut self, s: &str) {
+    pub(crate) fn push_back(&mut self, s: &str) {
         self.path.push_back(PathElement::from(s));
     }
 
-    pub fn pop_back(&mut self) -> Option<PathElement> {
+    #[cfg_attr(not(ktest), expect(dead_code))]
+    pub(crate) fn pop_back(&mut self) -> Option<PathElement> {
         self.path.pop_back()
     }
 
     #[expect(dead_code)]
-    pub fn push_front(&mut self, s: &str) {
+    pub(crate) fn push_front(&mut self, s: &str) {
         self.path.push_front(PathElement::from(s))
     }
 
-    pub fn pop_front(&mut self) -> Option<PathElement> {
+    pub(crate) fn pop_front(&mut self) -> Option<PathElement> {
         self.path.pop_front()
     }
 
     #[expect(dead_code)]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.path.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.path.is_empty()
     }
 
-    pub fn starts_with(&self, other: &Self) -> bool {
+    #[cfg_attr(not(ktest), expect(dead_code))]
+    pub(crate) fn starts_with(&self, other: &Self) -> bool {
         if self.path.len() < other.path.len() {
             return false;
         }
@@ -76,7 +78,8 @@ impl KtestPath {
         true
     }
 
-    pub fn ends_with(&self, other: &Self) -> bool {
+    #[cfg_attr(not(ktest), expect(dead_code))]
+    pub(crate) fn ends_with(&self, other: &Self) -> bool {
         if self.path.len() < other.path.len() {
             return false;
         }
@@ -88,7 +91,7 @@ impl KtestPath {
         true
     }
 
-    pub fn iter(&self) -> KtestPathIter {
+    pub(crate) fn iter(&self) -> KtestPathIter<'_> {
         self.path.iter()
     }
 }
@@ -121,7 +124,7 @@ mod path_test {
     use super::*;
 
     #[ktest]
-    fn test_ktest_path() {
+    fn basics() {
         let mut path = KtestPath::new();
         path.push_back("a");
         path.push_back("b");
@@ -134,7 +137,7 @@ mod path_test {
     }
 
     #[ktest]
-    fn test_ktest_path_starts_with() {
+    fn starts_with() {
         let mut path = KtestPath::new();
         path.push_back("a");
         path.push_back("b");
@@ -149,7 +152,7 @@ mod path_test {
     }
 
     #[ktest]
-    fn test_ktest_path_ends_with() {
+    fn ends_with() {
         let mut path = KtestPath::new();
         path.push_back("a");
         path.push_back("b");
@@ -165,20 +168,20 @@ mod path_test {
 }
 
 #[derive(Debug)]
-pub struct SuffixTrie {
+pub(super) struct SuffixTrie {
     children: BTreeMap<PathElement, SuffixTrie>,
     is_end: bool,
 }
 
 impl SuffixTrie {
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             children: BTreeMap::new(),
             is_end: false,
         }
     }
 
-    pub fn from_paths<I: IntoIterator<Item = KtestPath>>(paths: I) -> Self {
+    pub(super) fn from_paths<I: IntoIterator<Item = KtestPath>>(paths: I) -> Self {
         let mut t = Self::new();
         for i in paths {
             t.insert(i.iter());
@@ -186,7 +189,7 @@ impl SuffixTrie {
         t
     }
 
-    pub fn insert<I, P>(&mut self, path: I)
+    pub(super) fn insert<I, P>(&mut self, path: I)
     where
         I: DoubleEndedIterator<Item = P>,
         P: Deref<Target = PathElement>,
@@ -199,7 +202,8 @@ impl SuffixTrie {
     }
 
     /// Find if there is a perfect match in this suffix trie.
-    pub fn matches<I, P>(&self, path: I) -> bool
+    #[cfg_attr(not(ktest), expect(dead_code))]
+    pub(super) fn matches<I, P>(&self, path: I) -> bool
     where
         I: DoubleEndedIterator<Item = P>,
         P: Deref<Target = PathElement>,
@@ -216,7 +220,7 @@ impl SuffixTrie {
     }
 
     /// Find if any suffix of the path exists in the suffix trie.
-    pub fn contains<I, P>(&self, path: I) -> bool
+    pub(super) fn contains<I, P>(&self, path: I) -> bool
     where
         I: DoubleEndedIterator<Item = P>,
         P: Deref<Target = PathElement>,
@@ -259,7 +263,7 @@ mod suffix_trie_test {
     ];
 
     #[ktest]
-    fn test_contains() {
+    fn contains() {
         let trie = SuffixTrie::from_paths(TEST_PATHS.iter().map(|&s| KtestPath::from(s)));
 
         assert!(trie.contains(KtestPath::from("e::f::g::a::b::c::d").iter()));
@@ -276,7 +280,7 @@ mod suffix_trie_test {
     }
 
     #[ktest]
-    fn test_matches() {
+    fn matches() {
         let trie = SuffixTrie::from_paths(TEST_PATHS.iter().map(|&s| KtestPath::from(s)));
 
         assert!(trie.matches(KtestPath::from("a::b::c::d").iter()));

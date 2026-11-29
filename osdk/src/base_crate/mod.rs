@@ -12,6 +12,13 @@ use std::{
 
 use crate::util::get_cargo_metadata;
 
+const LINKER_SCRIPTS: &[(&str, &str)] = &[
+    ("x86_64.ld", include_str!("x86_64.ld.template")),
+    ("riscv64.ld", include_str!("riscv64.ld.template")),
+    ("loongarch64.ld", include_str!("loongarch64.ld.template")),
+    ("aarch64.ld", include_str!("aarch64.ld.template")),
+];
+
 /// Compares two files byte-by-byte to check if they are identical.
 /// Returns `Ok(true)` if files are identical, `Ok(false)` if they are different, or `Err` if any I/O operation fails.
 fn are_files_identical(file1: &PathBuf, file2: &PathBuf) -> Result<bool> {
@@ -44,7 +51,23 @@ fn are_files_identical(file1: &PathBuf, file2: &PathBuf) -> Result<bool> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+fn are_base_crate_reuse_inputs_identical(
+    existing_base_crate_path: &Path,
+    candidate_base_crate_path: &Path,
+) -> bool {
+    ["Cargo.toml", "src/main.rs"]
+        .into_iter()
+        .chain(LINKER_SCRIPTS.iter().map(|(file_name, _)| *file_name))
+        .all(|file_name| {
+            are_files_identical(
+                &existing_base_crate_path.join(file_name),
+                &candidate_base_crate_path.join(file_name),
+            )
+            .is_ok_and(|is_identical| is_identical)
+        })
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BaseCrateType {
     /// The base crate is for running the target kernel crate.
     Run,
@@ -88,16 +111,10 @@ pub fn new_base_crate(
             &dep_crate_path,
             link_unit_test_kernel,
         );
-        let cargo_result = are_files_identical(
-            &base_crate_path.join("Cargo.toml"),
-            &base_crate_tmp_path.join("Cargo.toml"),
-        );
-        let main_rs_result = are_files_identical(
-            &base_crate_path.join("src").join("main.rs"),
-            &base_crate_tmp_path.join("src").join("main.rs"),
-        );
+        let is_reusable =
+            are_base_crate_reuse_inputs_identical(&base_crate_path, &base_crate_tmp_path);
         std::fs::remove_dir_all(&base_crate_tmp_path).unwrap();
-        if cargo_result.is_ok_and(|res| res) && main_rs_result.is_ok_and(|res| res) {
+        if is_reusable {
             info!("Reusing existing base crate");
             return base_crate_path;
         }
@@ -127,24 +144,25 @@ fn do_new_base_crate(
         std::fs::remove_dir_all(&base_crate_path).unwrap();
     }
 
+    let dep_meta = get_cargo_metadata(Some(dep_crate_path.as_ref()), None::<&[&str]>).unwrap();
     let (dep_crate_version, dep_crate_features) = {
-        let cargo_toml = dep_crate_path.as_ref().join("Cargo.toml");
-        let cargo_toml = fs::read_to_string(cargo_toml).unwrap();
-        let cargo_toml: toml::Value = toml::from_str(&cargo_toml).unwrap();
-        let dep_version = cargo_toml
-            .get("package")
-            .unwrap()
-            .as_table()
-            .unwrap()
-            .get("version")
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_string();
-        let dep_features = cargo_toml
-            .get("features")
-            .map(|f| f.as_table().unwrap().clone())
-            .unwrap_or_default();
+        let dep_meta = dep_meta.as_object().unwrap();
+
+        let dep_package = {
+            let packages = dep_meta.get("packages").unwrap().as_array().unwrap();
+            packages
+                .iter()
+                .find(|package| {
+                    let package = package.as_object().unwrap();
+                    let name = package.get("name").unwrap().as_str().unwrap();
+                    name == dep_crate_name
+                })
+                .unwrap()
+                .as_object()
+                .unwrap()
+        };
+        let dep_version = dep_package.get("version").unwrap().as_str().unwrap();
+        let dep_features = dep_package.get("features").unwrap().as_object().unwrap();
         (dep_version, dep_features)
     };
 
@@ -156,7 +174,7 @@ fn do_new_base_crate(
     // Write Cargo.toml
     let cargo_toml = include_str!("Cargo.toml.template");
     let cargo_toml = cargo_toml.replace("#NAME#", &(dep_crate_name.to_string() + "-osdk-bin"));
-    let cargo_toml = cargo_toml.replace("#VERSION#", &dep_crate_version);
+    let cargo_toml = cargo_toml.replace("#VERSION#", dep_crate_version);
     fs::write(base_crate_path.as_ref().join("Cargo.toml"), cargo_toml).unwrap();
 
     // Set the current directory to the target osdk directory
@@ -164,17 +182,9 @@ fn do_new_base_crate(
     std::env::set_current_dir(&base_crate_path).unwrap();
 
     // Add linker script files
-    macro_rules! include_linker_script {
-        ([$($linker_script:literal),+]) => {$(
-            fs::write(
-                base_crate_path.as_ref().join($linker_script),
-                include_str!(concat!($linker_script, ".template"))
-            ).unwrap();
-        )+};
+    for (file_name, contents) in LINKER_SCRIPTS {
+        fs::write(base_crate_path.as_ref().join(file_name), contents).unwrap();
     }
-    // TODO: currently just x86_64 works; add support for other architectures
-    // here when OSTD is ready
-    include_linker_script!(["x86_64.ld", "riscv64.ld", "loongarch64.ld"]);
 
     // Overwrite the main.rs file
     let main_rs = include_str!("main.rs.template");
@@ -189,7 +199,17 @@ fn do_new_base_crate(
     copy_profile_configurations(workspace_root);
 
     // Generate the features by copying the features from the target crate
-    add_feature_entries(dep_crate_name, &dep_crate_features);
+    let dep_crate_features = dep_crate_features.iter().map(|(feature, value)| {
+        let array = value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_string())
+            .map(toml::Value::String)
+            .collect();
+        (feature.clone(), toml::Value::Array(array))
+    });
+    add_feature_entries(dep_crate_name, dep_crate_features);
 
     // Get back to the original directory
     std::env::set_current_dir(original_dir).unwrap();
@@ -303,7 +323,10 @@ fn copy_profile_configurations(workspace_root: impl AsRef<Path>) {
     fs::write(manifest_path, content).unwrap();
 }
 
-fn add_feature_entries(dep_crate_name: &str, features: &toml::Table) {
+fn add_feature_entries(
+    dep_crate_name: &str,
+    features: impl Iterator<Item = (String, toml::Value)>,
+) {
     let manifest_path = "Cargo.toml";
     let mut manifest: toml::Table = {
         let content = fs::read_to_string(manifest_path).unwrap();
@@ -311,8 +334,8 @@ fn add_feature_entries(dep_crate_name: &str, features: &toml::Table) {
     };
 
     let mut table = toml::Table::new();
-    for (feature, value) in features.iter() {
-        let value = if feature != &"default".to_string() {
+    for (feature, value) in features {
+        let value = if feature != "default" {
             vec![toml::Value::String(format!(
                 "{}/{}",
                 dep_crate_name, feature
@@ -327,4 +350,39 @@ fn add_feature_entries(dep_crate_name: &str, features: &toml::Table) {
 
     let content = toml::to_string(&manifest).unwrap();
     fs::write(manifest_path, content).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changed_linker_script_prevents_base_crate_reuse() {
+        // Regression test for https://github.com/asterinas/asterinas/issues/3649.
+        let temp_dir = tempfile::tempdir().unwrap();
+        let base_crate_path_stem = temp_dir.path().join("generated");
+        let dep_crate_path = env!("CARGO_MANIFEST_DIR");
+        let base_crate_path = new_base_crate(
+            BaseCrateType::Run,
+            &base_crate_path_stem,
+            env!("CARGO_PKG_NAME"),
+            dep_crate_path,
+            false,
+        );
+
+        for (file_name, contents) in LINKER_SCRIPTS {
+            let linker_script_path = base_crate_path.join(file_name);
+            fs::write(&linker_script_path, "stale contents").unwrap();
+
+            new_base_crate(
+                BaseCrateType::Run,
+                &base_crate_path_stem,
+                env!("CARGO_PKG_NAME"),
+                dep_crate_path,
+                false,
+            );
+
+            assert_eq!(fs::read(linker_script_path).unwrap(), contents.as_bytes());
+        }
+    }
 }

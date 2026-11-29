@@ -4,7 +4,7 @@ use clap::ValueEnum;
 
 use std::path::PathBuf;
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct BootScheme {
     /// Command line arguments for the guest kernel
     #[serde(default)]
@@ -18,20 +18,20 @@ pub struct BootScheme {
     pub method: Option<BootMethod>,
 }
 
-#[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum BootMethod {
     /// Boot the kernel by making a rescue CD image.
     GrubRescueIso,
     /// Boot the kernel by making a Qcow2 image with Grub as the bootloader.
     GrubQcow2,
-    /// Use the [QEMU direct boot](https://qemu-project.gitlab.io/qemu/system/linuxboot.html)
-    /// to boot the kernel with QEMU's built-in Seabios and Coreboot utilities.
+    /// Boot the kernel by supplying the kernel image directly to the VMM,
+    /// without a GRUB boot device.
     #[default]
-    QemuDirect,
+    VmmDirect,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Boot {
     pub kcmdline: Vec<String>,
     pub initramfs: Option<PathBuf>,
@@ -65,7 +65,7 @@ impl BootScheme {
         Boot {
             kcmdline,
             initramfs: self.initramfs,
-            method: self.method.unwrap_or(BootMethod::QemuDirect),
+            method: self.method.unwrap_or(BootMethod::VmmDirect),
         }
     }
 }

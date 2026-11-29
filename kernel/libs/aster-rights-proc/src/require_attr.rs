@@ -5,13 +5,13 @@
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 use syn::{
-    fold::Fold, parse::Parse, parse_quote, punctuated::Punctuated, token::Comma, GenericParam,
-    Generics, Token, Type, WhereClause,
+    GenericParam, Generics, Token, Type, WhereClause, fold::Fold, parse::Parse, parse_quote,
+    punctuated::Punctuated, token::Comma,
 };
 
 use super::require_item::RequireItem;
 
-pub struct RequireAttr {
+pub(super) struct RequireAttr {
     type_set: Type,
     required_types: Punctuated<Ident, Token![|]>,
 }
@@ -20,7 +20,7 @@ impl Parse for RequireAttr {
     fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
         let type_set: Type = input.parse()?;
         let _: Token![>] = input.parse()?;
-        let required_types = input.parse_terminated(Ident::parse)?;
+        let required_types = Punctuated::parse_terminated_with(input, Ident::parse)?;
         Ok(RequireAttr {
             type_set,
             required_types,
@@ -65,7 +65,7 @@ impl Fold for RequireAttr {
     }
 }
 
-pub fn expand_require(item: RequireItem, mut require_attr: RequireAttr) -> TokenStream {
+pub(super) fn expand_require(item: RequireItem, mut require_attr: RequireAttr) -> TokenStream {
     match item {
         RequireItem::Impl(item_impl) => {
             let new_item_impl = require_attr.fold_item_impl(item_impl);

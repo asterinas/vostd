@@ -3,14 +3,13 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{
-    braced,
+    Attribute, Expr, Ident, Token, Type, Visibility, braced,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
-    Attribute, Expr, Ident, Token, Type, Visibility,
 };
 
 /// The content inside typeflag macro
-pub struct TypeFlagDef {
+pub(crate) struct TypeFlagDef {
     attributes: Vec<Attribute>,
     ident: Ident,
     vis: Visibility,
@@ -20,7 +19,7 @@ pub struct TypeFlagDef {
 
 /// struct item inside typeflag macro
 #[derive(Clone)]
-pub struct TypeFlagItem {
+pub(crate) struct TypeFlagItem {
     attributes: Vec<Attribute>,
     vis: Visibility,
     ident: Ident,
@@ -28,7 +27,7 @@ pub struct TypeFlagItem {
 }
 
 impl Parse for TypeFlagDef {
-    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
         let attributes = Attribute::parse_outer(input)?;
         let vis: Visibility = input.parse()?;
         let _: Token![trait] = input.parse()?;
@@ -38,7 +37,7 @@ impl Parse for TypeFlagDef {
         // read content inside brace
         let content;
         let _ = braced!(content in input);
-        let items = content.parse_terminated(TypeFlagItem::parse)?;
+        let items = Punctuated::parse_terminated_with(&content, TypeFlagItem::parse)?;
 
         let res = TypeFlagDef {
             attributes,
@@ -72,7 +71,7 @@ impl Parse for TypeFlagItem {
 
 impl TypeFlagDef {
     /// tokens to define the trait
-    pub fn trait_def_tokens(&self) -> TokenStream {
+    pub(crate) fn trait_def_tokens(&self) -> TokenStream {
         let attributes = self.attributes.clone();
         let vis = self.vis.clone();
         let ident = self.ident.clone();
@@ -89,7 +88,7 @@ impl TypeFlagDef {
     }
 
     /// tokens to define all structs
-    pub fn items_def_tokens(&self) -> Vec<TokenStream> {
+    pub(crate) fn items_def_tokens(&self) -> Vec<TokenStream> {
         self.items
             .iter()
             .map(|type_flag_item| type_flag_item.item_def_tokens())
@@ -97,27 +96,27 @@ impl TypeFlagDef {
     }
 
     /// return the items iter
-    pub fn items_iter(&self) -> syn::punctuated::Iter<TypeFlagItem> {
+    pub(crate) fn items_iter(&self) -> syn::punctuated::Iter<'_, TypeFlagItem> {
         self.items.iter()
     }
 
     /// the number of items
-    pub fn item_num(&self) -> usize {
+    pub(crate) fn item_num(&self) -> usize {
         self.items.len()
     }
 
     /// get item at specific position
-    pub fn get_item(&self, index: usize) -> Option<TypeFlagItem> {
+    pub(crate) fn get_item(&self, index: usize) -> Option<TypeFlagItem> {
         self.items.iter().nth(index).cloned()
     }
 
     /// the trait ident
-    pub fn trait_ident(&self) -> Ident {
+    pub(crate) fn trait_ident(&self) -> Ident {
         self.ident.clone()
     }
 
     /// the val type
-    pub fn val_type(&self) -> Type {
+    pub(crate) fn val_type(&self) -> Type {
         self.type_.clone()
     }
 }
@@ -130,18 +129,18 @@ impl TypeFlagItem {
         let ident = self.ident.clone();
         quote!(
             #(#attributes)*
-            #[derive(Copy, Clone, Debug)]
+            #[derive(Clone, Copy, Debug)]
             #vis struct #ident {}
         )
     }
 
     /// the item's ident
-    pub fn ident(&self) -> Ident {
+    pub(crate) fn ident(&self) -> Ident {
         self.ident.clone()
     }
 
     /// the expression of the items's value
-    pub fn val(&self) -> Expr {
+    pub(crate) fn val(&self) -> Expr {
         self.value.clone()
     }
 }

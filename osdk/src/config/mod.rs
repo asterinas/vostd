@@ -20,11 +20,12 @@ use std::{
 
 use linux_bzimage_builder::PayloadEncoding;
 use scheme::{
-    Action, ActionScheme, BootProtocol, BootScheme, Build, GrubScheme, QemuScheme, Scheme,
+    Action, ActionScheme, BootProtocol, BootScheme, Build, DaemonScheme, GrubScheme, QemuScheme,
+    Scheme,
 };
 
 use crate::{
-    arch::{get_default_arch, Arch},
+    arch::{Arch, get_default_arch},
     cli::CommonArgs,
     config::unix_args::apply_kv_array,
     error::Errno,
@@ -33,7 +34,7 @@ use crate::{
 };
 
 /// The global configuration for the OSDK actions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Config {
     pub work_dir: PathBuf,
     pub target_arch: Arch,
@@ -71,7 +72,9 @@ fn apply_args_before_finalize(
         }
         if let Some(initramfs) = &args.initramfs {
             let Ok(initramfs) = initramfs.canonicalize() else {
-                error_msg!("The initramfs path provided with argument `--initramfs` does not match any files.");
+                error_msg!(
+                    "The initramfs path provided with argument `--initramfs` does not match any files."
+                );
                 process::exit(Errno::GetMetadata as _);
             };
             boot.initramfs = Some(initramfs);
@@ -96,6 +99,28 @@ fn apply_args_before_finalize(
         }
         if let Some(bootdev_options) = &args.bootdev_append_options {
             qemu.bootdev_append_options = Some(bootdev_options.clone());
+        }
+        if !args.qemu_daemons.is_empty() {
+            qemu.with_daemons = Some(
+                args.qemu_daemons
+                    .iter()
+                    .map(|command| {
+                        let mut parts = shlex::split(command).unwrap_or_else(|| {
+                            error_msg!("failed to parse QEMU daemon command `{command}`");
+                            process::exit(Errno::ParseMetadata as _);
+                        });
+                        if parts.is_empty() {
+                            error_msg!("QEMU daemon command cannot be empty");
+                            process::exit(Errno::ParseMetadata as _);
+                        }
+                        let path = parts.remove(0);
+                        DaemonScheme {
+                            path: PathBuf::from(path),
+                            args: parts,
+                        }
+                    })
+                    .collect(),
+            );
         }
     }
 
@@ -124,15 +149,20 @@ fn canonicalize_and_eval(action_scheme: &mut ActionScheme, workdir: &PathBuf) {
             canonicalize(initramfs);
         }
 
-        if let Some(ref mut qemu) = action_scheme.qemu {
-            if let Some(ref mut qemu_path) = qemu.path {
-                canonicalize(qemu_path);
-            }
+        if let Some(ref mut grub) = action_scheme.grub
+            && let Some(ref mut grub_mkrescue_path) = grub.grub_mkrescue
+        {
+            canonicalize(grub_mkrescue_path);
         }
+    }
 
-        if let Some(ref mut grub) = action_scheme.grub {
-            if let Some(ref mut grub_mkrescue_path) = grub.grub_mkrescue {
-                canonicalize(grub_mkrescue_path);
+    if let Some(ref mut qemu) = action_scheme.qemu {
+        if let Some(ref mut qemu_path) = qemu.path {
+            canonicalize(qemu_path);
+        }
+        if let Some(daemons) = qemu.with_daemons.as_mut() {
+            for daemon in daemons {
+                canonicalize(&mut daemon.path);
             }
         }
     }
@@ -140,14 +170,14 @@ fn canonicalize_and_eval(action_scheme: &mut ActionScheme, workdir: &PathBuf) {
     // Do evaluations on the need to be evaluated string field, namely,
     // QEMU arguments.
 
-    if let Some(ref mut qemu) = action_scheme.qemu {
-        if let Some(ref mut args) = qemu.args {
-            *args = match eval(workdir, args) {
-                Ok(v) => v,
-                Err(e) => {
-                    error_msg!("Failed to evaluate qemu args: {:#?}", e);
-                    process::exit(Errno::ParseMetadata as _);
-                }
+    if let Some(ref mut qemu) = action_scheme.qemu
+        && let Some(ref mut args) = qemu.args
+    {
+        *args = match eval(workdir, args) {
+            Ok(v) => v,
+            Err(e) => {
+                error_msg!("Failed to evaluate qemu args: {:#?}", e);
+                process::exit(Errno::ParseMetadata as _);
             }
         }
     }
@@ -178,7 +208,7 @@ fn apply_args_after_finalize(action: &mut Action, args: &CommonArgs) {
     if args.display_grub_menu {
         action.grub.display_grub_menu = true;
     }
-    if args.coverage {
+    if args.coverage && action.qemu.log_file.is_some() {
         action.qemu.args += " --no-shutdown";
         action.qemu.with_monitor = true;
     }
@@ -188,7 +218,10 @@ impl Config {
     pub fn new(scheme: &Scheme, common_args: &CommonArgs) -> Self {
         let check_compatibility = |protocol: BootProtocol, encoding: PayloadEncoding| {
             if protocol != BootProtocol::Linux && encoding != PayloadEncoding::Raw {
-                panic!("The encoding format is not allowed to be specified if the boot protocol is not {:#?}", BootProtocol::Linux);
+                panic!(
+                    "The encoding format is not allowed to be specified if the boot protocol is not {:#?}",
+                    BootProtocol::Linux
+                );
             }
         };
         let target_arch = common_args.target_arch.unwrap_or(get_default_arch());

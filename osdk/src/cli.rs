@@ -2,19 +2,18 @@
 
 use std::path::PathBuf;
 
-use clap::{crate_version, Args, Parser, ValueEnum};
+use clap::{Args, Parser, ValueEnum, crate_version};
 
 use crate::{
     arch::Arch,
     commands::{
         execute_build_command, execute_debug_command, execute_forwarded_command,
-        execute_forwarded_command_on_each_crate, execute_new_command, execute_profile_command,
-        execute_run_command, execute_test_command,
+        execute_new_command, execute_profile_command, execute_run_command, execute_test_command,
     },
     config::{
+        Config,
         manifest::{ProjectType, TomlManifest},
         scheme::{BootMethod, BootProtocol},
-        Config,
     },
 };
 
@@ -60,13 +59,12 @@ pub fn main() {
         OsdkSubcommand::Test(test_args) => {
             execute_test_command(&load_config(&test_args.common_args), test_args);
         }
-        OsdkSubcommand::Check(args) => {
-            execute_forwarded_command_on_each_crate("check", &args.args, true)
-        }
+        OsdkSubcommand::Check(args) => execute_forwarded_command("check", &args.args, args.ktests),
         OsdkSubcommand::Clippy(args) => {
-            execute_forwarded_command_on_each_crate("clippy", &args.args, true)
+            execute_forwarded_command("clippy", &args.args, args.ktests)
         }
         OsdkSubcommand::Doc(args) => execute_forwarded_command("doc", &args.args, false),
+        OsdkSubcommand::Udeps(args) => execute_forwarded_command("udeps", &args.args, true),
     }
 }
 
@@ -99,11 +97,25 @@ pub enum OsdkSubcommand {
     #[command(about = "Execute kernel mode unit test by starting a VMM")]
     Test(TestArgs),
     #[command(about = "Check a local package and all of its dependencies for errors")]
-    Check(ForwardedArguments),
-    #[command(about = "Checks a package to catch common mistakes and improve your Rust code")]
-    Clippy(ForwardedArguments),
+    Check(KtestWithForwardedArguments),
+    #[command(about = "Check a package to catch common mistakes and improve your Rust code")]
+    Clippy(KtestWithForwardedArguments),
     #[command(about = "Build a package's documentation")]
     Doc(ForwardedArguments),
+    #[command(about = "Check unused dependencies")]
+    Udeps(ForwardedArguments),
+}
+
+#[derive(Debug, Parser)]
+pub struct KtestWithForwardedArguments {
+    #[arg(long, help = "Check all targets that have `ktest = true` set")]
+    pub ktests: bool,
+    #[arg(
+        help = "The full set of Cargo arguments",
+        trailing_var_arg = true,
+        allow_hyphen_values = true
+    )]
+    pub args: Vec<String>,
 }
 
 #[derive(Debug, Parser)]
@@ -282,8 +294,8 @@ impl DebugProfileOutArgs {
     /// the default format is flame graph.
     pub fn format(&self) -> ProfileFormat {
         self.format.unwrap_or_else(|| {
-            if self.output.is_some() {
-                match self.output.as_ref().unwrap().extension() {
+            if let Some(output) = &self.output {
+                match output.extension() {
                     Some(ext) if ext == "folded" => ProfileFormat::Folded,
                     Some(ext) if ext == "json" => ProfileFormat::Json,
                     Some(ext) if ext == "svg" => ProfileFormat::FlameGraph,
@@ -302,7 +314,7 @@ impl DebugProfileOutArgs {
     /// output path to the file to override the file name.
     pub fn output_path(&self, hint: Option<&PathBuf>) -> PathBuf {
         self.output.clone().unwrap_or_else(|| {
-            use chrono::{offset::Local, DateTime};
+            use chrono::{DateTime, offset::Local};
             let file_stem = if let Some(hint) = hint {
                 format!(
                     "{}",
@@ -334,7 +346,7 @@ pub struct TestArgs {
     pub common_args: CommonArgs,
 }
 
-#[derive(Debug, Args, Default, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Args, Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CargoArgs {
     #[arg(
         long,
@@ -380,7 +392,7 @@ impl CargoArgs {
     }
 }
 
-#[derive(Debug, Args)]
+#[derive(Args, Debug)]
 /// Common args used for build, run, test and debug subcommand
 pub struct CommonArgs {
     #[command(flatten)]
@@ -478,6 +490,14 @@ pub struct CommonArgs {
         global = true
     )]
     pub qemu_args: Vec<String>,
+    #[arg(
+        long = "qemu-with-daemon",
+        require_equals = true,
+        help = "Host daemon to run alongside QEMU",
+        value_name = "COMMAND",
+        global = true
+    )]
+    pub qemu_daemons: Vec<String>,
     #[arg(
         long = "encoding",
         help = "Denote the encoding format for kernel self-decompression",
