@@ -372,6 +372,9 @@ dependencies = [
 [[package]]
 name = "linux-boot-params"
 version = "0.19.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "linux-bzimage-builder"
