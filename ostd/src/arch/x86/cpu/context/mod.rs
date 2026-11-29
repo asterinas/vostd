@@ -5,11 +5,10 @@ use vstd::prelude::*;
 /*use alloc::boxed::Box;
 use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};
 
-use cfg_if::cfg_if;
-use log::debug;
-use ostd_pod::Pod;
+use bitflags::bitflags;
+use ostd_pod::{FromZeros, IntoBytes};
 use spin::Once;
-use x86::bits64::segmentation::wrfsbase;
+use x86::bits64::segmentation::{rdfsbase, rdgsbase, swapgs, wrfsbase, wrgsbase};
 use x86_64::registers::{
     control::{Cr0, Cr0Flags},
     rflags::RFlags,
@@ -18,38 +17,77 @@ use x86_64::registers::{
 
 use crate::{
     arch::{
-        CPU_FEATURES,
+        irq::HwIrqLine,
         trap::{RawUserContext, TrapFrame},
     },
+    cpu::PrivilegeLevel,
+    debug,
+    irq::{DisabledLocalIrqGuard, call_irq_callback_functions},
     mm::Vaddr,
-    task::scheduler,
-    trap::call_irq_callback_functions,
-    user::{ReturnReason, UserContextApi, UserContextApiInternal},
+    user::{ReturnReason, UserContextApi, UserContextApiInternal, UserModeHooks},
 };
 
-cfg_if! {
-    if #[cfg(feature = "cvm_guest")] {
+cfg_select! {
+    feature = "cvm_guest" => {
         mod tdx;
 
         use tdx::VirtualizationExceptionHandler;
     }
 }
 
-pub use x86::cpuid;
+/// RFLAGS bits that non-privileged code may modify.
+///
+/// This is the union of the flags that Linux allows `ptrace` and `rt_sigreturn`
+/// to modify. Because the set allowed by `rt_sigreturn` is a strict subset of
+/// the `ptrace` set (it excludes `NT`), this is effectively the set of flags
+/// that `ptrace` may modify.
+/// Reference: <https://elixir.bootlin.com/linux/v7.1/source/arch/x86/include/asm/sighandling.h#L11-L14>.
+/// Reference: <https://elixir.bootlin.com/linux/v7.1/source/arch/x86/kernel/ptrace.c#L158-L163>.
+pub const USER_MODIFIABLE_RFLAGS: usize = (RFlags::CARRY_FLAG.bits()
+    | RFlags::PARITY_FLAG.bits()
+    | RFlags::AUXILIARY_CARRY_FLAG.bits()
+    | RFlags::ZERO_FLAG.bits()
+    | RFlags::SIGN_FLAG.bits()
+    | RFlags::TRAP_FLAG.bits()
+    | RFlags::DIRECTION_FLAG.bits()
+    | RFlags::OVERFLOW_FLAG.bits()
+    | RFlags::RESUME_FLAG.bits()
+    | RFlags::ALIGNMENT_CHECK.bits()
+    | RFlags::NESTED_TASK.bits()) as usize;
 
 /// Userspace CPU context, including general-purpose registers and exception information.
-#[derive(Clone, Default, Debug)]
 #[repr(C)]
+#[derive(Clone, Debug)]
 pub struct UserContext {
     user_context: RawUserContext,
     exception: Option<CpuException>,
+}
+
+impl Default for UserContext {
+    fn default() -> Self {
+        // RFLAGS bit 1 is reserved, and Linux always sets it to 1 on x86.
+        // Set the interrupt flag to enable the reception of external interrupts in user mode.
+        // Set the ID flag to indicate that the CPU supports the CPUID instruction.
+        const USER_MODE_INITIAL_RFLAGS: usize =
+            (1 << 1) | (RFlags::INTERRUPT_FLAG.bits() | RFlags::ID.bits()) as usize;
+
+        Self {
+            user_context: RawUserContext {
+                general: GeneralRegs::default(),
+                rflags: USER_MODE_INITIAL_RFLAGS,
+                trap_num: 0,
+                error_code: 0,
+            },
+            exception: None,
+        }
+    }
 }*/
 
 /// General registers.
 #[verus_verify]
-#[derive(Debug, Default, Clone, Copy, Eq, PartialEq)]
-#[repr(C)]
 #[expect(missing_docs)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct GeneralRegs {
     pub rax: usize,
     pub rbx: usize,
@@ -68,17 +106,82 @@ pub struct GeneralRegs {
     pub r14: usize,
     pub r15: usize,
     pub rip: usize,
-    pub rflags: usize,
-    pub fsbase: usize,
-    pub gsbase: usize,
 }
 
 verus! {
 
-global layout GeneralRegs is size == 160, align == 8;
+global layout GeneralRegs is size == 136, align == 8;
 
 } // verus!
-/*/// Architectural CPU exceptions (x86-64 vectors 0-31).
+/*/// The user-mode FS base register.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FsBase(usize);
+
+impl FsBase {
+    /// Creates a new `FsBase` with the given address.
+    pub fn new(addr: usize) -> Self {
+        Self(addr)
+    }
+
+    /// Returns the stored address.
+    pub fn addr(&self) -> usize {
+        self.0
+    }
+
+    /// Saves the current CPU FS base into this struct.
+    pub fn save(&mut self) {
+        // SAFETY: Reading the user FS base does not affect kernel code.
+        self.0 = unsafe { rdfsbase() as usize };
+    }
+
+    /// Loads this struct's FS base onto the CPU.
+    pub fn load(&self) {
+        // SAFETY: Writing the user FS base does not affect kernel code.
+        unsafe { wrfsbase(self.0 as u64) }
+    }
+}
+
+/// The user-mode GS base register.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GsBase(usize);
+
+impl GsBase {
+    /// Creates a new `GsBase` with the given address.
+    pub fn new(addr: usize) -> Self {
+        Self(addr)
+    }
+
+    /// Returns the stored address.
+    pub fn addr(&self) -> usize {
+        self.0
+    }
+
+    /// Saves the current CPU GS base into this struct.
+    pub fn save(&mut self, _guard: &DisabledLocalIrqGuard) {
+        // SAFETY:
+        // 1. In these steps, we have disabled the IRQ and are not using the kernel GS base.
+        // 2. Reading the user GS base does not affect kernel code.
+        unsafe {
+            swapgs();
+            self.0 = rdgsbase() as usize;
+            swapgs();
+        }
+    }
+
+    /// Loads this struct's GS base onto the CPU.
+    pub fn load(&self, _guard: &DisabledLocalIrqGuard) {
+        // SAFETY:
+        // 1. In these steps, we have disabled the IRQ and are not using the kernel GS base.
+        // 2. Writing the user GS base does not affect kernel code.
+        unsafe {
+            swapgs();
+            wrgsbase(self.0 as u64);
+            swapgs();
+        }
+    }
+}
+
+/// Architectural CPU exceptions (x86-64 vectors 0-31).
 ///
 /// For the authoritative specification of each vector, see the
 /// Intel® 64 and IA-32 Architectures Software Developer’s Manual,
@@ -94,7 +197,7 @@ global layout GeneralRegs is size == 160, align == 8;
 // TODO: Some exceptions (like `AlignmentCheck`) also push an
 //       error code onto the stack, but that detail is not yet represented
 //       in this type definition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CpuException {
     ///  0 – #DE  Divide-by-zero error.
     DivisionError,
@@ -152,7 +255,7 @@ pub enum CpuException {
 }
 
 impl CpuException {
-    pub(crate) fn new(trap_num: usize, error_code: usize) -> Option<Self> {
+    pub(in crate::arch) fn new(trap_num: usize, error_code: usize) -> Option<Self> {
         let exception = match trap_num {
             0 => Self::DivisionError,
             1 => Self::Debug,
@@ -216,7 +319,7 @@ impl CpuException {
         }
     }
 
-    pub(crate) const fn is_cpu_exception(trap_num: usize) -> bool {
+    pub(in crate::arch) const fn is_cpu_exception(trap_num: usize) -> bool {
         trap_num <= 31
     }
 }
@@ -224,16 +327,18 @@ impl CpuException {
 /// Selector error code.
 ///
 /// Reference: <https://wiki.osdev.org/Exceptions#Selector_Error_Code>.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SelectorErrorCode(usize);
 
 impl UserContext {
+    // Methods shared across all architectures (i.e., general registers and exceptions).
+
     /// Returns a reference to the general registers.
     pub fn general_regs(&self) -> &GeneralRegs {
         &self.user_context.general
     }
 
-    /// Returns a mutable reference to the general registers
+    /// Returns a mutable reference to the general registers.
     pub fn general_regs_mut(&mut self) -> &mut GeneralRegs {
         &mut self.user_context.general
     }
@@ -243,43 +348,34 @@ impl UserContext {
         self.exception.take()
     }
 
-    /// Sets thread-local storage pointer.
-    pub fn set_tls_pointer(&mut self, tls: usize) {
-        self.set_fsbase(tls)
+    // Architecture-specific methods.
+
+    /// Gets the value of the RFLAGS register.
+    pub fn rflags(&self) -> usize {
+        self.user_context.rflags
     }
 
-    /// Gets thread-local storage pointer.
-    pub fn tls_pointer(&self) -> usize {
-        self.fsbase()
-    }
-
-    /// Activates thread-local storage pointer on the current CPU.
+    /// Sets the value of the RFLAGS register.
     ///
-    /// # Safety
-    ///
-    /// The method by itself is safe because the value of the TLS register won't affect kernel code.
-    /// But if the user relies on the TLS pointer, make sure that the pointer is correctly set when
-    /// entering the user space.
-    pub fn activate_tls_pointer(&self) {
-        unsafe { wrfsbase(self.fsbase() as u64) }
+    /// We only allow the setting or clearing of the bits in [`USER_MODIFIABLE_RFLAGS`].
+    /// Any other bits will be ignored and will remain unchanged.
+    pub fn set_rflags(&mut self, rflags: usize) {
+        self.user_context.rflags = (self.user_context.rflags & !USER_MODIFIABLE_RFLAGS)
+            | (rflags & USER_MODIFIABLE_RFLAGS);
     }
 }
 
 impl UserContextApiInternal for UserContext {
-    fn execute<F>(&mut self, mut has_kernel_event: F) -> ReturnReason
-    where
-        F: FnMut() -> bool,
-    {
-        // set interrupt flag so that in user mode it can receive external interrupts
-        // set ID flag which means cpu support CPUID instruction
-        self.user_context.general.rflags |= (RFlags::INTERRUPT_FLAG | RFlags::ID).bits() as usize;
-
+    fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
         const SYSCALL_TRAPNUM: usize = 0x100;
 
         // Return when it is syscall or cpu exception type is Fault or Trap.
         loop {
-            scheduler::might_preempt();
-            self.user_context.run();
+            crate::task::scheduler::might_preempt();
+
+            let irq_guard = crate::irq::disable_local();
+            hooks.pre_user_run(&irq_guard);
+            self.user_context.run(&irq_guard);
 
             let exception =
                 CpuException::new(self.user_context.trap_num, self.user_context.error_code);
@@ -289,35 +385,36 @@ impl UserContextApiInternal for UserContext {
                     let ve_handler = VirtualizationExceptionHandler::new();
                     // Check out the doc of `VirtualizationExceptionHandler::new` to
                     // see why IRQs must enabled _after_ instantiating a `VirtualizationExceptionHandler`.
-                    crate::arch::irq::enable_local();
+                    drop(irq_guard);
                     ve_handler.handle(self);
                 }
                 Some(exception) if exception.type_().is_fault_or_trap() => {
-                    crate::arch::irq::enable_local();
+                    drop(irq_guard);
                     self.exception = Some(exception);
                     return ReturnReason::UserException;
                 }
                 Some(exception) => {
                     panic!(
-                        "cannot handle user CPU exception: {:?}, trapframe: {:?}",
+                        "Cannot handle user CPU exception: {:?}; trapframe: {:?}",
                         exception,
                         self.as_trap_frame()
                     );
                 }
                 None if self.user_context.trap_num == SYSCALL_TRAPNUM => {
-                    crate::arch::irq::enable_local();
+                    drop(irq_guard);
                     return ReturnReason::UserSyscall;
                 }
                 None => {
                     call_irq_callback_functions(
                         &self.as_trap_frame(),
-                        self.as_trap_frame().trap_num,
+                        &HwIrqLine::new(self.as_trap_frame().trap_num as u8),
+                        PrivilegeLevel::User,
                     );
-                    crate::arch::irq::enable_local();
+                    drop(irq_guard);
                 }
             }
 
-            if has_kernel_event() {
+            if hooks.has_kernel_event() {
                 break ReturnReason::KernelEvent;
             }
         }
@@ -332,7 +429,6 @@ impl UserContextApiInternal for UserContext {
             rsi: self.user_context.general.rsi,
             rdi: self.user_context.general.rdi,
             rbp: self.user_context.general.rbp,
-            rsp: self.user_context.general.rsp,
             r8: self.user_context.general.r8,
             r9: self.user_context.general.r9,
             r10: self.user_context.general.r10,
@@ -341,46 +437,45 @@ impl UserContextApiInternal for UserContext {
             r13: self.user_context.general.r13,
             r14: self.user_context.general.r14,
             r15: self.user_context.general.r15,
-            _pad: 0,
             trap_num: self.user_context.trap_num,
             error_code: self.user_context.error_code,
             rip: self.user_context.general.rip,
             cs: 0,
-            rflags: self.user_context.general.rflags,
+            rflags: self.user_context.rflags,
+            rsp: self.user_context.general.rsp,
+            ss: 0,
         }
     }
 }
 
-/// As Osdev Wiki defines(<https://wiki.osdev.org/Exceptions>):
-/// CPU exceptions are classified as:
+/// Types of CPU exceptions.
 ///
-/// Faults: These can be corrected and the program may continue as if nothing happened.
+/// As defined by Intel, there are three types of x86-64 CPU exceptions:
+///  - **Faults** can be corrected and the program may continue as if nothing happened.
+///  - **Traps** are reported immediately after the execution of the trapping instruction.
+///  - **Aborts** represent some unrecoverable errors.
 ///
-/// Traps: Traps are reported immediately after the execution of the trapping instruction.
-///
-/// Aborts: Some severe unrecoverable error.
-///
-/// But there exists some vector which are special. Vector 1 can be both fault or trap and vector 2 is interrupt.
-/// So here we also define FaultOrTrap and Interrupt
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub enum CpuExceptionType {
-    /// CPU faults. Faults can be corrected, and the program may continue as if nothing happened.
+/// However, there are some special vectors. Vector 1 can be either a fault or a trap, and vector 2
+/// is an interrupt. Here, we also define `FaultOrTrap` and `Interrupt`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CpuExceptionType {
+    /// Faults. They can be corrected and the program may continue as if nothing happened.
     Fault,
-    /// CPU traps. Traps are reported immediately after the execution of the trapping instruction
+    /// Traps. They are reported immediately after the execution of the trapping instruction.
     Trap,
-    /// Faults or traps
+    /// Faults or traps.
     FaultOrTrap,
-    /// CPU interrupts
+    /// Interrupts.
     Interrupt,
-    /// Some severe unrecoverable error
+    /// Aborts. They represent some unrecoverable errors.
     Abort,
-    /// Reserved for future use
+    /// Reserved for future use.
     Reserved,
 }
 
 impl CpuExceptionType {
     /// Returns whether this exception type is a fault or a trap.
-    pub fn is_fault_or_trap(self) -> bool {
+    fn is_fault_or_trap(self) -> bool {
         match self {
             CpuExceptionType::Trap | CpuExceptionType::Fault | CpuExceptionType::FaultOrTrap => {
                 true
@@ -393,7 +488,7 @@ impl CpuExceptionType {
 }
 
 /// Architecture-specific data reported with a page-fault exception.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RawPageFaultInfo {
     /// The error code pushed by the CPU for this page fault.
     pub error_code: PageFaultErrorCode,
@@ -401,42 +496,35 @@ pub struct RawPageFaultInfo {
     pub addr: Vaddr,
 }
 
-bitflags::bitflags! {
+bitflags! {
     /// Page Fault error code. Following the Intel Architectures Software Developer's Manual Volume 3
-    pub struct PageFaultErrorCode : usize{
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct PageFaultErrorCode: usize {
         /// 0 if no translation for the linear address.
-        const PRESENT       = 1 << 0;
+        const PRESENT      = 1 << 0;
         /// 1 if the access was a write.
-        const WRITE         = 1 << 1;
+        const WRITE        = 1 << 1;
         /// 1 if the access was a user-mode access.
-        const USER          = 1 << 2;
+        const USER         = 1 << 2;
         /// 1 if there is no translation for the linear address
         /// because a reserved bit was set.
-        const RESERVED      = 1 << 3;
+        const RESERVED     = 1 << 3;
         /// 1 if the access was an instruction fetch.
-        const INSTRUCTION   = 1 << 4;
+        const INSTRUCTION  = 1 << 4;
         /// 1 if the access was a data access to a linear address with a protection key for which
         /// the protection-key rights registers disallow access.
-        const PROTECTION    = 1 << 5;
+        const PROTECTION   = 1 << 5;
         /// 1 if the access was a shadow-stack access.
-        const SHADOW_STACK  = 1 << 6;
+        const SHADOW_STACK = 1 << 6;
         /// 1 if there is no translation for the linear address using HLAT paging.
-        const HLAT          = 1 << 7;
+        const HLAT         = 1 << 7;
         /// 1 if the exception is unrelated to paging and resulted from violation of SGX-specific
         /// access-control requirements.
-        const SGX           = 1 << 15;
+        const SGX          = 1 << 15;
     }
 }
 
 impl UserContextApi for UserContext {
-    fn trap_number(&self) -> usize {
-        self.user_context.trap_num
-    }
-
-    fn trap_error_code(&self) -> usize {
-        self.user_context.error_code
-    }
-
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.set_rip(ip);
     }
@@ -491,13 +579,10 @@ cpu_context_impl_getter_setter!(
     [r13, set_r13],
     [r14, set_r14],
     [r15, set_r15],
-    [rip, set_rip],
-    [rflags, set_rflags],
-    [fsbase, set_fsbase],
-    [gsbase, set_gsbase]
+    [rip, set_rip]
 );
 
-/// The FPU context of user task.
+/// The FPU context of a user task.
 ///
 /// This could be used for saving both legacy and modern state format.
 #[derive(Debug)]
@@ -510,8 +595,8 @@ impl FpuContext {
     /// Creates a new FPU context.
     pub fn new() -> Self {
         let mut area_size = size_of::<FxSaveArea>();
-        if CPU_FEATURES.get().unwrap().has_xsave() {
-            area_size = area_size.max(*XSAVE_AREA_SIZE.get().unwrap());
+        if let Some(xsave_area_size) = XSAVE_AREA_SIZE.get() {
+            area_size = area_size.max(*xsave_area_size);
         }
 
         Self {
@@ -524,7 +609,7 @@ impl FpuContext {
     pub fn save(&mut self) {
         let mem_addr = self.as_bytes_mut().as_mut_ptr();
 
-        if CPU_FEATURES.get().unwrap().has_xsave() {
+        if XSTATE_MAX_FEATURES.is_completed() {
             unsafe { _xsave64(mem_addr, XFEATURE_MASK_USER_RESTORE) };
         } else {
             unsafe { _fxsave64(mem_addr) };
@@ -534,11 +619,11 @@ impl FpuContext {
     }
 
     /// Loads CPU's FPU context from this instance.
-    pub fn load(&mut self) {
+    pub fn load(&self) {
         let mem_addr = self.as_bytes().as_ptr();
 
-        if CPU_FEATURES.get().unwrap().has_xsave() {
-            let rs_mask = XFEATURE_MASK_USER_RESTORE & XSTATE_MAX_FEATURES.get().unwrap();
+        if let Some(xstate_max_features) = XSTATE_MAX_FEATURES.get() {
+            let rs_mask = XFEATURE_MASK_USER_RESTORE & *xstate_max_features;
 
             unsafe { _xrstor64(mem_addr, rs_mask) };
         } else {
@@ -555,7 +640,37 @@ impl FpuContext {
 
     /// Returns the FPU context as a mutable byte slice.
     pub fn as_bytes_mut(&mut self) -> &mut [u8] {
-        &mut self.xsave_area.as_bytes_mut()[..self.area_size]
+        &mut self.xsave_area.as_mut_bytes()[..self.area_size]
+    }
+
+    /// Returns the legacy x87/SSE state area.
+    pub fn fxsave_area(&self) -> &FxSaveArea {
+        &self.xsave_area.fxsave_area
+    }
+
+    /// Returns a mutable reference to the legacy x87/SSE state area.
+    pub fn fxsave_area_mut(&mut self) -> &mut FxSaveArea {
+        &mut self.xsave_area.fxsave_area
+    }
+
+    /// Returns the XSAVE state-component flags.
+    ///
+    /// Returns `None` for a legacy FXSAVE context.
+    pub fn features(&self) -> Option<XStateFeatures> {
+        if self.area_size == size_of::<FxSaveArea>() {
+            return None;
+        }
+        Some(self.xsave_area.features)
+    }
+
+    /// Returns a mutable reference to the XSAVE state-component flags.
+    ///
+    /// Returns `None` for a legacy FXSAVE context.
+    pub fn features_mut(&mut self) -> Option<&mut XStateFeatures> {
+        if self.area_size == size_of::<FxSaveArea>() {
+            return None;
+        }
+        Some(&mut self.xsave_area.features)
     }
 }
 
@@ -590,7 +705,7 @@ impl Clone for FpuContext {
 #[derive(Clone, Copy, Debug, Pod)]
 struct XSaveArea {
     fxsave_area: FxSaveArea,
-    features: u64,
+    features: XStateFeatures,
     compaction: u64,
     reserved: [u64; 6],
     extended_state_area: [u8; MAX_XSAVE_AREA_SIZE - size_of::<FxSaveArea>() - 64],
@@ -598,19 +713,23 @@ struct XSaveArea {
 
 impl XSaveArea {
     fn new() -> Self {
-        let features = if CPU_FEATURES.get().unwrap().has_xsave() {
-            XCr0::read().bits() & XSTATE_MAX_FEATURES.get().unwrap()
+        let features = if let Some(xstate_max_features) = XSTATE_MAX_FEATURES.get() {
+            XCr0::read().bits() & *xstate_max_features
         } else {
             0
         };
 
         let mut xsave_area = Self::new_zeroed();
-        // Set the initial values for the FPU context. Refer to Intel SDM, Table 11-1:
-        // "IA-32 and Intel® 64 Processor States Following Power-up, Reset, or INIT (Contd.)".
-        xsave_area.fxsave_area.control = 0x037F;
-        xsave_area.fxsave_area.tag = 0xFFFF;
+        xsave_area.fxsave_area.control = X87_INITIAL_CONTROL_WORD;
+        // Refer to Intel SDM, Volume 1, Section "x87 State". In the FXSAVE/XSAVE image the
+        // `tag` field contains an abridged x87 Tag Word (FTW) - a compact (8-bit) encoding
+        // used in saved/restore images. In this format, a bit value of 0 indicates the
+        // corresponding x87 register is empty (this is the inverse of the legacy 16-bit
+        // tag-word semantics). The `fninit` instruction clears all x87 registers, so the
+        // abridged tag must be initialized to 0 to represent an empty register set.
+        xsave_area.fxsave_area.tag = 0;
         xsave_area.fxsave_area.mxcsr = 0x1F80;
-        xsave_area.features = features;
+        xsave_area.features = XStateFeatures::from_bits_retain(features);
 
         xsave_area
     }
@@ -620,10 +739,11 @@ impl XSaveArea {
 #[repr(C)]
 #[repr(align(16))]
 #[derive(Clone, Copy, Debug, Pod)]
-struct FxSaveArea {
+pub struct FxSaveArea {
     control: u16,         // x87 FPU Control Word
     status: u16,          // x87 FPU Status Word
-    tag: u16,             // x87 FPU Tag Word
+    tag: u8,              // x87 FPU Tag Byte (abridged format)
+    reserved1: u8,        // Reserved
     op: u16,              // x87 FPU Last Instruction Opcode
     ip: u32,              // x87 FPU Instruction Pointer Offset
     cs: u32,              // x87 FPU Instruction Pointer Selector
@@ -633,9 +753,34 @@ struct FxSaveArea {
     mxcsr_mask: u32,      // MXCSR Mask
     st_space: [u32; 32], // x87 FPU or MMX technology registers (ST0-ST7 or MM0-MM7, 128 bits per field)
     xmm_space: [u32; 64], // XMM registers (XMM0-XMM15, 128 bits per field)
-    padding: [u32; 12],  // Padding
-    reserved: [u32; 12], // Software reserved
+    reserved2: [u32; 12], // Reserved
+    reserved3: [u32; 12], // Software reserved
 }
+
+/// XSAVE state-component flags (`XSTATE_BV`).
+///
+/// Reference: <https://elixir.bootlin.com/linux/v6.16.5/source/arch/x86/include/asm/fpu/types.h#L133-L134>.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Pod)]
+pub struct XStateFeatures(u64);
+
+bitflags! {
+    impl XStateFeatures: u64 {
+        /// x87 floating-point state.
+        const X87 = 1 << 0;
+        /// SSE state.
+        const SSE = 1 << 1;
+
+        // Preserve extended state-component bits when updating the legacy state.
+        const _   = !0;
+    }
+}
+
+/// The initial x87 FPU control word.
+///
+/// Refer to Intel SDM, Table 10-1:
+/// "IA-32 and Intel® 64 Processor States Following Power-up, Reset, or INIT (Contd.)".
+pub const X87_INITIAL_CONTROL_WORD: u16 = 0x037f;
 
 /// The XSTATE features (user & supervisor) supported by the processor.
 static XSTATE_MAX_FEATURES: Once<u64> = Once::new();
@@ -652,31 +797,20 @@ static XSAVE_AREA_SIZE: Once<usize> = Once::new();
 const MAX_XSAVE_AREA_SIZE: usize = 4096;
 
 pub(in crate::arch) fn enable_essential_features() {
-    XSTATE_MAX_FEATURES.call_once(|| {
-        const XSTATE_CPUID: u32 = 0x0000000d;
+    use super::extension::{IsaExtensions, has_extensions};
 
-        // Find user xstates supported by the processor.
-        let res0 = cpuid::cpuid!(XSTATE_CPUID, 0);
-        let mut features = res0.eax as u64 + ((res0.edx as u64) << 32);
+    if has_extensions(IsaExtensions::XSAVE) {
+        XSTATE_MAX_FEATURES.call_once(|| super::cpuid::query_xstate_max_features().unwrap());
+        XSAVE_AREA_SIZE.call_once(|| {
+            let xsave_area_size = super::cpuid::query_xsave_area_size().unwrap() as usize;
+            assert!(xsave_area_size <= MAX_XSAVE_AREA_SIZE);
+            xsave_area_size
+        });
+    }
 
-        // Find supervisor xstates supported by the processor.
-        let res1 = cpuid::cpuid!(XSTATE_CPUID, 1);
-        features |= res1.ecx as u64 + ((res1.edx as u64) << 32);
-
-        features
-    });
-
-    XSAVE_AREA_SIZE.call_once(|| {
-        let cpuid = cpuid::CpuId::new();
-        let size = cpuid
-            .get_extended_state_info()
-            .unwrap()
-            .xsave_area_size_enabled_features() as usize;
-        debug_assert!(size <= MAX_XSAVE_AREA_SIZE);
-        size
-    });
-
-    if CPU_FEATURES.get().unwrap().has_fpu() {
+    // We now assume that all x86-64 CPUs should have the FPU. Otherwise, we should check
+    // `has_extensions(IsaExtensions::FPU)` here.
+    {
         let mut cr0 = Cr0::read();
         cr0.remove(Cr0Flags::TASK_SWITCHED | Cr0Flags::EMULATE_COPROCESSOR);
 
