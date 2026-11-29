@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::{arithmetic::power2::*, prelude::*, std_specs::clone::*};
-use vstd_extra::{assert, prelude::*};
+use vstd_extra::prelude::*;
 
 use crate::specs::{
     arch::*,

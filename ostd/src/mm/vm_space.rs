@@ -6,8 +6,8 @@
 //! concurrently. The VM space cursor [`self::Cursor`] is just a wrapper over
 //! the page table cursor, providing efficient, powerful concurrent accesses
 //! to the page table.
-use vstd::{pervasive::arbitrary, prelude::*, vpanic};
-use vstd_extra::{assert, assert_eq, ghost_tree::*, prelude::*};
+use vstd::{pervasive::arbitrary, prelude::*};
+use vstd_extra::{ghost_tree::*, prelude::*};
 
 use crate::specs::{
     arch::*,
@@ -879,8 +879,7 @@ impl<'a> CursorMut<'a> {
                 assert(false) by {
                     assert(UserPtConfig::item_into_raw(item).1 == 1);
                 };
-                #[cfg(feature = "allow_panic")]
-                vpanic!("`UFrame` is base page sized but re-mapping out a child PT");
+                panic!("`UFrame` is base page sized but re-mapping out a child PT");
             },
         }
     }

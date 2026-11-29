@@ -390,7 +390,7 @@ pub(in crate::io) unsafe fn init() {
 // #[cfg(ktest)]
 mod test {
     use vstd::prelude::*;
-    use vstd_extra::{assert, external::group_io_port_models};
+    use vstd_extra::external::group_io_port_models;
 
     use super::io_port_allocator_initialized;
     use crate::arch::device::io_port::ReadWriteAccess;
