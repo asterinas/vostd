@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795854496460,
+  "lastUpdate": 1795916555659,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -15510,6 +15510,96 @@ window.BENCHMARK_DATA = {
             "value": 1158628,
             "unit": "rlimit",
             "extra": "smt-run=268ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "etyyuiope@qq.com",
+            "name": "Hiroki Chen",
+            "username": "hiroki-chen"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e4b56114c61827c14a2bf158c948b64eb128dd0a",
+          "message": "Drop unsound newest-write ensures from PAtomicWeakPtr RMWs (#1001)\n\ncompare_exchange and swap_release promised that the RMW reads the\nmaximal timestamp in the history. RC11 only requires an RMW to read the\nwrite immediately before it in modification order. A store by another\nthread that this thread has not synchronized with may be placed later in\nthat order, and AtomicPointsTo is Objective, so it can be transferred\nwithout synchronization. vstd's integer RMWs state only update_success,\nwhich already allows reading an older entry.\n\nRemove the stronger ensures so these external_body specs match vstd.\nClients that need the newest-write property must derive it from a\nprotocol invariant, such as a location written only by RMWs.",
+          "timestamp": "2026-11-28T20:36:00-05:00",
+          "tree_id": "cf7254adb782db0e1db8b3033fe18de608f67abc",
+          "url": "https://github.com/asterinas/vostd/commit/e4b56114c61827c14a2bf158c948b64eb128dd0a"
+        },
+        "date": 1795916555357,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1096702675,
+            "unit": "rlimit",
+            "extra": "verified=4877 errors=0 smt-run=293,733ms wall=219,699ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 379686916,
+            "unit": "rlimit",
+            "extra": "smt-run=108,055ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 140956250,
+            "unit": "rlimit",
+            "extra": "smt-run=39,237ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::mapping_set_lemmas",
+            "value": 61974048,
+            "unit": "rlimit",
+            "extra": "smt-run=17,699ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25123617,
+            "unit": "rlimit",
+            "extra": "smt-run=3,156ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8696581,
+            "unit": "rlimit",
+            "extra": "smt-run=1,861ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 7914703,
+            "unit": "rlimit",
+            "extra": "smt-run=1,373ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3166116,
+            "unit": "rlimit",
+            "extra": "smt-run=773ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=605ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1910601,
+            "unit": "rlimit",
+            "extra": "smt-run=652ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1158628,
+            "unit": "rlimit",
+            "extra": "smt-run=292ms"
           }
         ]
       }
