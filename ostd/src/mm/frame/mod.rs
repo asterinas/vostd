@@ -488,6 +488,8 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> Frame<M> {
         ensures
             r == self.start_paddr_spec(),
             raw_permission@.inv(),
+            raw_permission@.slot_perm == self.tracked_slot_perm@,
+            raw_permission@.metadata_perm == self.frac_metadata_perm(),
     )]
     pub(in crate::mm) fn into_raw(mut self) -> Paddr {
         broadcast use group_page_meta;
