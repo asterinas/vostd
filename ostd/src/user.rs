@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! User mode.
-use crate::{/*cpu::context::UserContext,*/ trap::TrapFrame};
+/* Follow upstream commit 801ab865b (`Make paths of TrapFrame unique`).
+ * Origin Rust: use crate::{cpu::context::UserContext, trap::TrapFrame};
+ */
+use crate::{arch::trap::TrapFrame /*, cpu::context::UserContext*/};
 
 /// Specific architectures need to implement this trait. This should only used in [`UserMode`]
 ///

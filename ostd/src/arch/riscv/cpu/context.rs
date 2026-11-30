@@ -4,6 +4,9 @@ use vstd::prelude::*;
 
 use core::fmt::Debug;
 
+/* Migrate to `riscv` 0.15.0 (bumped in #1000).
+ * Origin Rust: use riscv::register::scause::{Exception, Interrupt, Trap};
+ */
 use riscv::interrupt::{
     Trap,
     supervisor::{Exception, Interrupt},
@@ -23,6 +26,9 @@ use crate::{
 #[repr(C)]
 pub struct UserContext {
     user_context: RawUserContext,
+    /* Migrate to `riscv` 0.15.0 generic `Trap<I, E>`.
+     * Origin Rust: trap: Trap,
+     */
     trap: Trap<Interrupt, Exception>,
     cpu_exception_info: Option<CpuExceptionInfo>,
 }
@@ -207,6 +213,9 @@ impl Default for UserContext {
     fn default() -> Self {
         UserContext {
             user_context: RawUserContext::default(),
+            /* `riscv` 0.15.0 removed `Exception::Unknown`; use variant 0.
+             * Origin Rust: trap: Trap::Exception(Exception::Unknown),
+             */
             trap: Trap::Exception(Exception::InstructionMisaligned),
             cpu_exception_info: None,
         }
@@ -222,6 +231,9 @@ impl Default for CpuExceptionInfo {
     }))]
     fn default() -> Self {
         CpuExceptionInfo {
+            /* `riscv` 0.15.0 removed `Exception::Unknown`; use variant 0.
+             * Origin Rust: code: Exception::Unknown,
+             */
             code: Exception::InstructionMisaligned,
             page_fault_addr: 0,
             error_code: 0,
@@ -241,7 +253,7 @@ impl CpuExceptionInfo {
 #[verus_verify]
 impl UserContext {
     /// Returns a reference to the general registers.
-    #[verus_spec(r => ensures *r == self@.frame.general)]
+    #[verus_spec(returns self@.frame.general)]
     pub fn general_regs(&self) -> &GeneralRegs {
         &self.user_context.general
     }

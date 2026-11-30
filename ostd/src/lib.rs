@@ -51,8 +51,6 @@ pub mod mm;
 /*pub mod panic;*/
 pub mod prelude;
 /*pub mod smp;*/
-#[path = "../specs/mod.rs"]
-pub mod specs;
 pub mod sync;
 pub mod task;
 pub mod timer;
@@ -62,6 +60,8 @@ pub mod trap;
  */
 #[cfg(target_arch = "riscv64")]
 pub mod user;
+#[path = "../specs/mod.rs"]
+pub mod specs;
 pub mod util;
 
 /*use core::sync::atomic::{AtomicBool, Ordering};
