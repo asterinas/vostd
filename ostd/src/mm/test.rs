@@ -42,8 +42,8 @@ global layout TestPodStruct is size == 16, align == 8;
 /// Establishes the layout of the local test type.
 pub(crate) proof fn lemma_test_pod_struct_layout()
     ensures
-        core::mem::size_of::<TestPodStruct>() == 16,
-        core::mem::align_of::<TestPodStruct>() == 8,
+        size_of::<TestPodStruct>() == 16,
+        align_of::<TestPodStruct>() == 8,
 {
     broadcast use VERUS_layout_of_TestPodStruct;
 
@@ -56,7 +56,7 @@ pub(crate) proof fn lemma_test_pod_struct_layout()
     fn read_write_u32_infallible() {
         let mut buffer = [0u8; 8];
         proof! {
-            vstd_extra::layout::lemma_primitive_layout();
+            lemma_primitive_layout();
         }
         proof_decl! {
             let tracked mut scratch_owner: VmIoOwner;
@@ -259,7 +259,7 @@ pub(crate) proof fn lemma_test_pod_struct_layout()
     fn fill_infallible() {
         let mut buffer = vec![0u8; 8];
         proof! {
-            vstd_extra::layout::lemma_primitive_layout();
+            lemma_primitive_layout();
         }
         proof_decl! {
             let tracked mut scratch_owner: VmIoOwner;
@@ -512,7 +512,7 @@ pub(crate) proof fn lemma_test_pod_struct_layout()
     fn write_val_infallible() {
         let mut buffer = [0u8; 12];
         proof! {
-            vstd_extra::layout::lemma_primitive_layout();
+            lemma_primitive_layout();
         }
         proof_decl! {
             let tracked mut scratch_owner: VmIoOwner;
@@ -721,7 +721,7 @@ pub(crate) proof fn lemma_test_pod_struct_layout()
     fn invalid_args_read_write_fallible() {
         let mut buffer = [0u8; 3];
         proof! {
-            vstd_extra::layout::lemma_primitive_layout();
+            lemma_primitive_layout();
         }
         proof_decl! {
             let tracked mut writer_owner: VmIoOwner;
@@ -756,7 +756,7 @@ pub(crate) proof fn lemma_test_pod_struct_layout()
     fn invalid_read_write_infallible() {
         let mut buffer = [0u8; 3];
         proof! {
-            vstd_extra::layout::lemma_primitive_layout();
+            lemma_primitive_layout();
         }
         proof_decl! {
             let tracked mut scratch_owner: VmIoOwner;

@@ -9,6 +9,7 @@
 //! - [`lemma_single_byte_str`]
 //! - [`lemma_encode_utf8_contains_ascii`]
 //! - [`lemma_ascii_char_boundary_after`]
+use alloc::string::String;
 use vstd::{
     prelude::*,
     string::StringSliceAdditionalSpecFns,
@@ -46,6 +47,15 @@ pub assume_specification[ core::str::from_utf8 ](v: &[u8]) -> (res: Result<
         },
         res matches Err(_) ==> !valid_utf8(v@),
     no_unwind
+;
+
+/// Rust 1.100's `alloc/src/string.rs` constructs an empty byte vector and
+/// reserves the requested capacity. A byte count above `isize::MAX` panics.
+pub assume_specification[ String::with_capacity ](capacity: usize) -> (s: String)
+    requires
+        capacity <= isize::MAX,
+    ensures
+        s@ == Seq::<char>::empty(),
 ;
 
 /// Two string slices have equal UTF-8 bytes if and only if they have equal `char` views.

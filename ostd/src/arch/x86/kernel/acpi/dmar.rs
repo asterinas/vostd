@@ -80,7 +80,7 @@ impl Dmar {
 // the Intel manual.
 unsafe impl AcpiTable for DmarHeader {
     const SIGNATURE: Signature = Signature::DMAR;
-    fn header(&self) -> &acpi::sdt::SdtHeader {
+    fn header(&self) -> &SdtHeader {
         &self.header
     }
 }
@@ -109,7 +109,7 @@ impl Dmar {
             )
         };
 
-        let mut index = core::mem::size_of::<DmarHeader>();
+        let mut index = size_of::<DmarHeader>();
         let mut remapping_structures = Vec::new();
         while index != (header.header.length as usize) {
             // CommonHeader { type: u16, length: u16 }

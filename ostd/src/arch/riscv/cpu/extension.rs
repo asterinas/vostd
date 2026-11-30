@@ -716,8 +716,8 @@ macro_rules! define_isa_extensions {
         )*
     ) => {
         bitflags! {
+            #[derive(Clone, Copy, Debug)]
             /// RISC-V ISA extensions.
-            // `Clone`, `Copy`, and `Debug` are implemented directly by `verified_libs/bitflags`.
             pub struct IsaExtensions: u128 {
                 $(
                     #[doc = $doc]

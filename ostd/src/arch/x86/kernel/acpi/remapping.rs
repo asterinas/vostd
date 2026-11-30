@@ -16,7 +16,6 @@ use vstd::{
     utf8::{encode_utf8, valid_utf8},
 };
 
-use core::mem::size_of;
 use ostd_pod::{decode_pod, from_bytes_spec};
 
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
@@ -192,7 +191,7 @@ pub struct DeviceScope {
 
 impl DeviceScope {
     /// The parsed path of the Device Scope Entry, as a sequence of byte pairs.
-    pub closed spec fn path_spec(self) -> Seq<(u8, u8)> {
+    pub(crate) closed spec fn path_spec(self) -> Seq<(u8, u8)> {
         self.path@
     }
 }
@@ -366,7 +365,7 @@ impl DeviceScope {
         let header = DeviceScopeHeader::from_bytes(bytes);
         debug_assert!((header.length as usize) <= bytes.len());
 
-        let mut index = core::mem::size_of::<DeviceScopeHeader>();
+        let mut index = size_of::<DeviceScopeHeader>();
         debug_assert!((header.length as usize) >= index);
 
         let mut path = Vec::new();
@@ -452,7 +451,7 @@ impl Andd {
         let header = AnddHeader::from_bytes(bytes);
         debug_assert_eq!(header.length as usize, bytes.len());
 
-        let header_len = core::mem::size_of::<AnddHeader>();
+        let header_len = size_of::<AnddHeader>();
         let acpi_object_name = core::str::from_utf8(&bytes[header_len..])
             .unwrap()
             .to_owned();

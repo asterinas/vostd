@@ -167,7 +167,7 @@ pub fn global_heap_allocator_slot_map(_attr: TokenStream, item: TokenStream) -> 
     // Rewrite the input `const fn __any_name__(layout: Layout) -> Option<SlotInfo> { ... }` to
     // `const extern "Rust" fn __GLOBAL_HEAP_SLOT_INFO_FROM_LAYOUT(layout: Layout) -> Option<SlotInfo> { ... }`.
     // Reject if the input is not a `const fn`.
-    let item = parse_macro_input!(item as syn::ItemFn);
+    let item = parse_macro_input!(item as ItemFn);
     assert!(
         item.sig.constness.is_some(),
         "the annotated function must be `const`"
