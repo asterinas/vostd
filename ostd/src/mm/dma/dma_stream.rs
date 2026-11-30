@@ -1127,10 +1127,8 @@ impl<M: AnyUFrameMeta + ?Sized, Dma: AsRef<DmaStream<M>>> DmaStreamSlice<Dma, M>
     }
 
     /// Synchronizes the streaming DMA mapping with the device for the slice.
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
-            self.inv(),
-        ensures
             self.inv(),
     )]
     #[inline]
@@ -1146,7 +1144,6 @@ impl<M: AnyUFrameMeta + ?Sized, Dma: AsRef<DmaStream<M>>> DmaStreamSlice<Dma, M>
         requires
             self.inv(),
         ensures
-            self.inv(),
             r is Ok ==> {
                 &&& r.unwrap().inv()
                 &&& r.unwrap().remain() == self.len
@@ -1230,7 +1227,6 @@ impl<M: AnyUFrameMeta + ?Sized, Dma: AsRef<DmaStream<M>>> DmaStreamSlice<Dma, M>
         requires
             self.inv(),
         ensures
-            self.inv(),
             r is Ok ==> {
                 &&& r.unwrap().inv()
                 &&& r.unwrap().avail() == self.len
