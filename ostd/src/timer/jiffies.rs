@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::{prelude::*, std_specs::convert::FromSpecImpl};
 
-use crate::arch::timer::TIMER_FREQ;
 use core::{
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
-verus! {
 
-pub(crate) exec static ELAPSED: AtomicU64 = AtomicU64::new(0);
+use super::TIMER_FREQ;
 
-} // verus!
 /// Jiffies is a term used to denote the units of time measurement by the kernel.
 ///
 /// A jiffy represents one tick of the system timer interrupt,
@@ -19,6 +16,11 @@ pub(crate) exec static ELAPSED: AtomicU64 = AtomicU64::new(0);
 #[derive(Copy, Clone, Debug)]
 pub struct Jiffies(u64);
 
+verus! {
+
+pub(crate) exec static ELAPSED: AtomicU64 = AtomicU64::new(0);
+
+} // verus!
 verus! {
 
 impl View for Jiffies {
