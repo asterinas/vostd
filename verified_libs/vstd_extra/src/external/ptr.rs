@@ -129,6 +129,16 @@ pub open spec fn ptr_mut_add_spec<T: PointeeSized + Sized>(p: *mut T, count: usi
     )
 }
 
+/// [`<*mut T>::wrapping_add`](https://doc.rust-lang.org/std/primitive.pointer.html#method.wrapping_add-1)
+///
+/// TODO: Upstream this model; remove it when equivalent vstd support is available.
+pub assume_specification<T>[ <*mut T>::wrapping_add ](ptr: *mut T, count: usize) -> *mut T
+    returns
+        ptr_mut_add_spec(ptr, count),
+    opens_invariants none
+    no_unwind
+;
+
 } // verus!
 /// Volatile read with optional Rust allocation permission.
 ///
