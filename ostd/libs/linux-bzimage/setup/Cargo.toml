@@ -17,6 +17,8 @@ linux-boot-params.workspace = true
 log.workspace = true
 miniz_oxide.workspace = true
 uart_16550.workspace = true
+vstd.workspace = true
+vstd_extra.workspace = true
 xmas-elf.workspace = true
 
 [target.x86_64-unknown-none.dependencies]
@@ -31,6 +33,9 @@ uefi-raw.workspace = true
 default = ["cvm_guest"]
 debug_print = []
 cvm_guest = ["dep:tdx-guest"]
+
+[package.metadata.verus]
+verify = true
 
 [lints]
 workspace = true

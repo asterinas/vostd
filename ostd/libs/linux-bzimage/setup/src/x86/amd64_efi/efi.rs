@@ -1,4 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::{
+    prelude::*,
+    std_specs::iter::{IteratorSpec, skip_postcondition},
+};
+use vstd_extra::external::{
+    c_str::bytes_with_nul,
+    iter::axiom_step_by_byte_pairs,
+    uefi::{
+        UefiBootServicesAuth, axiom_loaded_image_obeys_uefi_protocol_model,
+        axiom_loaded_image_protocol_options, handle_loaded_image_options, loader_pages_available,
+    },
+};
 
 use core::{ffi::CStr, mem::MaybeUninit};
 
@@ -10,6 +22,7 @@ use uefi_raw::table::system::SystemTable;
 use super::decoder::decode_payload;
 use crate::x86::amd64_efi::alloc::alloc_pages;
 
+#[verus_verify]
 pub(super) const PAGE_SIZE: u64 = 4096;
 
 // SAFETY: The name does not collide with other symbols.
@@ -102,38 +115,166 @@ fn efi_phase_boot(boot_params: &mut BootParams) {
     crate::loader::load_elf(&kernel);
 }
 
+verus! {
+
+closed spec fn converted_cmdline(options: Seq<u8>) -> Seq<u8> {
+    let pairs = options.len() / 2;
+    Seq::new(
+        (pairs + 1) as nat,
+        |i: int|
+            if i == pairs {
+                0u8
+            } else {
+                options[2 * i]
+            },
+    )
+}
+
+closed spec fn has_nonzero_high_byte(options: Seq<u8>) -> bool {
+    exists|i: int| 0 <= i < options.len() / 2 && (#[trigger] options[2 * i + 1]) != 0u8
+}
+
+} // verus!
+#[verus_spec(ret =>
+    with Tracked(boot): Tracked<&mut UefiBootServicesAuth>,
+    requires
+        old(boot).boot_services_active(),
+        old(boot).image_handle_initialized(),
+        old(boot).can_open_protocol_exclusive::<uefi::proto::loaded_image::LoadedImage>(
+            old(boot).image_handle_spec(),
+        ),
+        handle_loaded_image_options(old(boot).image_handle_spec()) matches Some(options)
+            ==> (options.len() <= u32::MAX && options.len() % 2 == 0
+                && !has_nonzero_high_byte(options)
+                ==> loader_pages_available(
+                    old(boot)@.firmware_state + 1,
+                    AllocateType::MaxAddress(u32::MAX as u64),
+                    (((options.len() / 2 + 1) + PAGE_SIZE - 1) / (PAGE_SIZE as int)) as usize,
+                )),
+    ensures
+        match handle_loaded_image_options(old(boot).image_handle_spec()) {
+            None => {
+                &&& ret is None
+                &&& final(boot)@ == old(boot)@.advance_firmware_state(1)
+            },
+            Some(options) => {
+                &&& options.len() <= u32::MAX
+                &&& if options.len() % 2 != 0 || has_nonzero_high_byte(options) {
+                    &&& ret is None
+                    &&& final(boot)@ == old(boot)@.advance_firmware_state(1)
+                } else {
+                    &&& final(boot)@ == old(boot)@.advance_firmware_state(2)
+                    &&& ret matches Some(value) && {
+                        let bytes = bytes_with_nul(value);
+                        &&& 0 < bytes.len() <= converted_cmdline(options).len()
+                        &&& bytes == converted_cmdline(options)[..bytes.len()]
+                        &&& bytes.last() == 0u8
+                        &&& !bytes.drop_last().contains(0u8)
+                    }
+                }
+            },
+        },
+)]
 fn load_cmdline() -> Option<&'static CStr> {
+    proof! {
+        broadcast use
+            skip_postcondition,
+            axiom_step_by_byte_pairs,
+            axiom_loaded_image_obeys_uefi_protocol_model,
+            axiom_loaded_image_protocol_options,
+        ;
+    }
     uefi::println!("[EFI stub] Loading the cmdline");
 
+    /* Pass linear UEFI boot-services authority through the boundary wrappers.
+     * Origin Rust:
+     * let loaded_image =
+     *     open_protocol_exclusive::<uefi::proto::loaded_image::LoadedImage>(boot::image_handle())
+     *         .unwrap();
+     */
+    let handle = {
+        proof_with! { Tracked(&*boot) }
+        vstd_extra::external::uefi::image_handle()
+    };
     let loaded_image =
-        open_protocol_exclusive::<uefi::proto::loaded_image::LoadedImage>(boot::image_handle())
-            .unwrap();
+        {
+            proof_with! { Tracked(&mut *boot) }
+            vstd_extra::external::uefi::open_protocol_exclusive::<
+                uefi::proto::loaded_image::LoadedImage,
+            >(handle)
+        }
+        .unwrap();
 
     let Some(load_options) = loaded_image.load_options_as_bytes() else {
         uefi::println!("[EFI stub] Warning: No cmdline is available!");
         return None;
     };
 
-    if !load_options.len().is_multiple_of(2)
-        || load_options.iter().skip(1).step_by(2).any(|c| *c != 0)
-    {
+    /* Name the iterator so the proof can refer to its remaining elements before any.
+     * Origin Rust:
+     * if !load_options.len().is_multiple_of(2)
+     *     || load_options.iter().skip(1).step_by(2).any(|c| *c != 0)
+     * {
+     */
+    if !load_options.len().is_multiple_of(2) || {
+        let mut high_bytes = load_options.iter().skip(1).step_by(2);
+        proof_decl! { let ghost remaining = high_bytes.remaining(); }
+        let has_nonzero = high_bytes.any(verus_exec_expr!(
+            |c: &u8| -> (nonzero: bool)
+                ensures nonzero == (*c != 0u8),
+            { *c != 0 }
+        ));
+        proof! {
+            assert forall|i: int| 0 <= i < remaining.len()
+                implies (#[trigger] *remaining[i]) == load_options@[2 * i + 1] by {};
+            if !has_nonzero {
+                assert forall|i: int| 0 <= i < load_options@.len() / 2
+                    implies (#[trigger] load_options@[2 * i + 1]) == 0u8 by {
+                    assert(*remaining[i] == 0u8);
+                };
+            }
+        }
+        has_nonzero
+    } {
         uefi::println!("[EFI stub] Warning: The cmdline contains non-ASCII characters!");
         return None;
     }
 
     // The load options are a `Char16` sequence. We should convert it to a `Char8` sequence.
-    let cmdline_bytes = alloc_pages(
+    /* Use module-qualified path so `proof_with!` resolves `_VERUS_VERIFIED_alloc_pages`.
+     * Origin Rust:
+     * let cmdline_bytes = alloc_pages(
+     *     AllocateType::MaxAddress(u32::MAX as u64),
+     *     load_options.len() / 2 + 1,
+     * );
+     */
+    proof_with! { Tracked(&mut *boot) }
+    let cmdline_bytes = super::alloc::alloc_pages(
         AllocateType::MaxAddress(u32::MAX as u64),
         load_options.len() / 2 + 1,
     );
+    #[verus_spec(
+        invariant
+            cmdline_bytes@.len() == load_options@.len() / 2 + 1,
+            forall|k: int| 0 <= k < i
+                ==> (#[trigger] cmdline_bytes@[k]).as_option() == Some(load_options@[2 * k]),
+    )]
     for i in 0..load_options.len() / 2 {
         cmdline_bytes[i].write(load_options[i * 2]);
     }
     cmdline_bytes[load_options.len() / 2].write(0);
 
+    /* Name the initialized slice to prove it contains a terminator before unwrap.
+     * Origin Rust:
+     * let cmdline_str =
+     *     CStr::from_bytes_until_nul(unsafe { cmdline_bytes.assume_init_ref() }).unwrap();
+     */
     // SAFETY: We've initialized all the bytes above.
-    let cmdline_str =
-        CStr::from_bytes_until_nul(unsafe { cmdline_bytes.assume_init_ref() }).unwrap();
+    let initialized = unsafe { cmdline_bytes.assume_init_ref() };
+    proof! {
+        assert(initialized@[initialized@.len() - 1] == 0u8);
+    }
+    let cmdline_str = CStr::from_bytes_until_nul(initialized).unwrap();
 
     uefi::println!("[EFI stub] Loaded the cmdline: {:?}", cmdline_str);
 
