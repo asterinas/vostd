@@ -2,11 +2,12 @@
 use vstd::prelude::*;
 use vstd_extra::ownership::Inv;
 
-/// A type containing either a [`Left`] value `L` or a [`Right`] value `R`.
+/// An enum that holds either an `L` or an `R`, but never both.
 ///
-/// [`Left`]: Self::Left
-/// [`Right`]: Self::Right
-#[verifier::allow(autoderive_clone_without_spec)]
+/// The `Left` and `Right` names originate from Haskell's `Either` type
+/// (see <https://hackage.haskell.org/package/base/docs/Data-Either.html>);
+/// they carry no inherent meaning, and it is up to the user to decide
+/// what each variant means.
 #[verus_verify]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Either<L, R> {
@@ -29,8 +30,8 @@ impl<L: Inv, R: Inv> Inv for Either<L, R> {
 
 } // verus!
 impl<L, R> Either<L, R> {
-    #[verus_verify(dual_spec)]
     /// Converts to the left value, if any.
+    #[verus_verify(dual_spec)]
     pub fn left(self) -> Option<L> {
         match self {
             Self::Left(left) => Some(left),
@@ -38,8 +39,8 @@ impl<L, R> Either<L, R> {
         }
     }
 
-    #[verus_verify(dual_spec)]
     /// Converts to the right value, if any.
+    #[verus_verify(dual_spec)]
     pub fn right(self) -> Option<R> {
         match self {
             Self::Left(_) => None,
@@ -47,14 +48,14 @@ impl<L, R> Either<L, R> {
         }
     }
 
-    #[verus_verify(dual_spec)]
     /// Returns true if the left value is present.
+    #[verus_verify(dual_spec)]
     pub fn is_left(&self) -> bool {
         matches!(self, Self::Left(_))
     }
 
-    #[verus_verify(dual_spec)]
     /// Returns true if the right value is present.
+    #[verus_verify(dual_spec)]
     pub fn is_right(&self) -> bool {
         matches!(self, Self::Right(_))
     }
