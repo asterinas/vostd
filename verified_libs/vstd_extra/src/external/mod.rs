@@ -28,6 +28,7 @@ pub mod vec;
 #[cfg(target_arch = "x86_64")]
 pub mod x86;
 pub mod xmas_elf;
+mod zerocopy;
 
 pub use acpi::*;
 pub use bitvec::*;

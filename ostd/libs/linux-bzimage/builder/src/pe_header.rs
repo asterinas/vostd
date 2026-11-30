@@ -6,6 +6,7 @@
 //!
 //! The reference to the Linux PE header definition:
 //! <https://github.com/torvalds/linux/blob/master/include/linux/pe.h>
+#![cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
 use vstd::{
     arithmetic::{div_mod::lemma_mod_multiples_vanish, power2::is_pow2},
     bytes::{spec_u16_to_le_bytes, spec_u32_to_le_bytes},
@@ -13,22 +14,19 @@ use vstd::{
 };
 use vstd_extra::{
     arithmetic::{lemma_nat_align_up_sound, nat_align_up},
-    external::{
-        bytemuck::object_bytes,
-        xmas_elf::{
-            elf_parse_no_unwind, elf_parse_result, elf_program_headers,
-            elf_program_headers_readable,
-        },
+    external::xmas_elf::{
+        elf_parse_no_unwind, elf_parse_result, elf_program_headers, elf_program_headers_readable,
     },
 };
 
+use self::pe_bytes::object_bytes;
 use crate::mapping::SETUP32_LMA;
 
-use std::{mem::size_of, vec};
+use std::vec;
 
 use align_ext::AlignExt;
-use bytemuck::{Pod, Zeroable};
 use serde::Serialize;
+use zerocopy::IntoBytes;
 
 use crate::mapping::{LEGACY_SETUP_SEC_SIZE, SetupFileOffset, SetupVA};
 
@@ -42,40 +40,38 @@ const PE_MAGIC: u32 = 0x00004550;
 
 // The `machine` field choices in PE header. Not exhaustive.
 #[verus_verify(external_derive(Serialize))]
-#[derive(Serialize, Clone, Copy)]
 #[repr(u16)]
+#[derive(Clone, Copy, Serialize)]
 enum PeMachineType {
     Amd64 = 0x8664,
 }
 
 // The `flags` field choices in PE header.
-/* The verified macro requires public flag types for its public trait contracts.
- * The enclosing pe_header module is private.
- * Origin Rust: struct PeFlags: u16 {
- */
 bitflags::bitflags! {
-    pub struct PeFlags: u16 {
-        const RELOCS_STRIPPED           = 1;
-        const EXECUTABLE_IMAGE          = 1 << 1;
-        const LINE_NUMS_STRIPPED        = 1 << 2;
-        const LOCAL_SYMS_STRIPPED       = 1 << 3;
-        const AGGRESSIVE_WS_TRIM         = 1 << 4;
-        const LARGE_ADDRESS_AWARE       = 1 << 5;
-        const SIXTEEN_BIT_MACHINE       = 1 << 6;
-        const BYTES_REVERSED_LO         = 1 << 7;
-        const THIRTY_TWO_BIT_MACHINE    = 1 << 8;
-        const DEBUG_STRIPPED            = 1 << 9;
-        const REMOVABLE_RUN_FROM_SWAP   = 1 << 10;
-        const NET_RUN_FROM_SWAP         = 1 << 11;
-        const SYSTEM                    = 1 << 12;
-        const DLL                       = 1 << 13;
-        const UP_SYSTEM_ONLY            = 1 << 14;
+    // The verified bitflags macro implements these traits.
+    // Origin Rust: #[derive(Clone, Copy, Debug)]
+    struct PeFlags: u16 {
+        const RELOCS_STRIPPED         = 1 << 0;
+        const EXECUTABLE_IMAGE        = 1 << 1;
+        const LINE_NUMS_STRIPPED      = 1 << 2;
+        const LOCAL_SYMS_STRIPPED     = 1 << 3;
+        const AGGRESSIVE_WS_TRIM      = 1 << 4;
+        const LARGE_ADDRESS_AWARE     = 1 << 5;
+        const SIXTEEN_BIT_MACHINE     = 1 << 6;
+        const BYTES_REVERSED_LO       = 1 << 7;
+        const THIRTY_TWO_BIT_MACHINE  = 1 << 8;
+        const DEBUG_STRIPPED          = 1 << 9;
+        const REMOVABLE_RUN_FROM_SWAP = 1 << 10;
+        const NET_RUN_FROM_SWAP       = 1 << 11;
+        const SYSTEM                  = 1 << 12;
+        const DLL                     = 1 << 13;
+        const UP_SYSTEM_ONLY          = 1 << 14;
     }
 }
 
 #[verus_verify(external_derive(Serialize))]
-#[derive(Zeroable, Pod, Serialize, Clone, Copy)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Pod, Serialize)]
 struct PeHdr {
     magic: u32,        // PE magic
     machine: u16,      // machine type
@@ -93,15 +89,15 @@ const PE32PLUS_OPT_HDR_MAGIC: u16 = 0x020b;
 
 // The `subsys` field choices in the PE32+ optional header. Not exhaustive.
 #[verus_verify(external_derive(Serialize))]
-#[derive(Serialize, Clone, Copy)]
 #[repr(u16)]
+#[derive(Clone, Copy, Serialize)]
 enum PeImageSubsystem {
     EfiApplication = 10,
 }
 
 #[verus_verify(external_derive(Serialize))]
-#[derive(Zeroable, Pod, Serialize, Clone, Copy)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Pod, Serialize)]
 struct Pe32PlusOptHdr {
     magic: u16,          // file type
     ld_major: u8,        // linker major version
@@ -135,8 +131,8 @@ struct Pe32PlusOptHdr {
 }
 
 #[verus_verify(external_derive(Serialize))]
-#[derive(Zeroable, Pod, Serialize, Clone, Copy)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Pod, Serialize)]
 struct Pe32PlusOptDataDirEnt {
     /// The RVA is the address of the table relative to the base address of the image when the table is loaded.
     rva: u32,
@@ -158,8 +154,8 @@ impl Pe32PlusOptDataDirEnt {
 /// subset of the data directories. The actual number of data directories is fixed to 16 and you can only ignore
 /// data directories at the end of the list. We ignore data directories after the 8th as what Linux do.
 #[verus_verify(external_derive(Serialize))]
-#[derive(Zeroable, Pod, Serialize, Clone, Copy)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Pod, Serialize)]
 struct Pe32PlusOptDataDirs {
     export_table: Pe32PlusOptDataDirEnt,
     import_table: Pe32PlusOptDataDirEnt,
@@ -179,38 +175,32 @@ impl Pe32PlusOptDataDirs {
 
 // The `flags` field choices in the PE section header.
 // Excluding the alignment flags, which is not bitflags.
-/* The upstream bitflags operations have no Verus contracts; the verified macro
- * preserves their raw masks for section-header construction.
- * Origin Rust: bitflags::bitflags! {
- */
 bitflags::bitflags! {
-    /* The verified macro's public trait contracts require public flag helpers.
-     * The enclosing pe_header module is private.
-     * Origin Rust: struct PeSectionHdrFlags: u32 {
-     */
-    pub struct PeSectionHdrFlags: u32 {
-        const CNT_CODE                  = 1 << 5;
-        const CNT_INITIALIZED_DATA      = 1 << 6;
-        const CNT_UNINITIALIZED_DATA    = 1 << 7;
-        const LNK_INFO                  = 1 << 9;
-        const LNK_REMOVE                = 1 << 11;
-        const LNK_COMDAT                = 1 << 12;
-        const GPREL                     = 1 << 15;
-        const MEM_PURGEABLE             = 1 << 16;
-        const LNK_NRELOC_OVFL           = 1 << 24;
-        const MEM_DISCARDABLE           = 1 << 25;
-        const MEM_NOT_CACHED            = 1 << 26;
-        const MEM_NOT_PAGED             = 1 << 27;
-        const MEM_SHARED                = 1 << 28;
-        const MEM_EXECUTE               = 1 << 29;
-        const MEM_READ                  = 1 << 30;
-        const MEM_WRITE                 = 1 << 31;
+    // The verified bitflags macro implements these traits.
+    // Origin Rust: #[derive(Clone, Copy, Debug)]
+    struct PeSectionHdrFlags: u32 {
+        const CNT_CODE               = 1 << 5;
+        const CNT_INITIALIZED_DATA   = 1 << 6;
+        const CNT_UNINITIALIZED_DATA = 1 << 7;
+        const LNK_INFO               = 1 << 9;
+        const LNK_REMOVE             = 1 << 11;
+        const LNK_COMDAT             = 1 << 12;
+        const GPREL                  = 1 << 15;
+        const MEM_PURGEABLE          = 1 << 16;
+        const LNK_NRELOC_OVFL        = 1 << 24;
+        const MEM_DISCARDABLE        = 1 << 25;
+        const MEM_NOT_CACHED         = 1 << 26;
+        const MEM_NOT_PAGED          = 1 << 27;
+        const MEM_SHARED             = 1 << 28;
+        const MEM_EXECUTE            = 1 << 29;
+        const MEM_READ               = 1 << 30;
+        const MEM_WRITE              = 1 << 31;
     }
 }
 
 #[verus_verify(external_derive(Serialize))]
-#[derive(Zeroable, Pod, Serialize, Clone, Copy)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Pod, Serialize)]
 struct PeSectionHdr {
     name: [u8; 8],        // name or "/12\0" string tbl offset
     virtual_size: u32,    // size of loaded section in RAM
@@ -229,12 +219,6 @@ pub(super) const SECTION_ALIGNMENT: usize = 4096;
 #[verus_verify]
 const FILE_ALIGNMENT: usize = 512;
 
-/// Constructs the DOS prefix and PE/COFF headers for the setup ELF.
-///
-/// # Verified Properties
-/// For inputs satisfying `valid_setup_elf`, all computed header fields match
-/// their models and the returned 368 bytes concatenate the DOS prefix and
-/// packed headers in order.
 #[verus_verify]
 #[verus_spec(bin =>
     requires valid_setup_elf(setup_elf),
@@ -324,10 +308,10 @@ pub(crate) fn make_pe_coff_header(setup_elf: &[u8]) -> Vec<u8> {
     proof! {
         assert(((1u16 << 1) | (1u16 << 9) | (1u16 << 2)) == 0x206u16) by (bit_vector);
     }
-    bin.extend_from_slice(bytemuck::bytes_of(&pe_hdr));
+    bin.extend_from_slice(pe_hdr.as_bytes());
     // Write the PE32+ optional header
-    bin.extend_from_slice(bytemuck::bytes_of(&pe_opt_hdr));
-    bin.extend_from_slice(bytemuck::bytes_of(&pe_opt_hdr_data_dirs));
+    bin.extend_from_slice(pe_opt_hdr.as_bytes());
+    bin.extend_from_slice(pe_opt_hdr_data_dirs.as_bytes());
     // Write the PE section headers
     proof_decl! {
         let ghost prefix = bin@;
@@ -351,7 +335,7 @@ pub(crate) fn make_pe_coff_header(setup_elf: &[u8]) -> Vec<u8> {
             let next = sec_iter.seq()[..sec_iter.index() + 1];
             assert(next.drop_last() == sec_iter.seq()[..sec_iter.index()]);
         }
-        bin.extend_from_slice(bytemuck::bytes_of(&sec_hdr));
+        bin.extend_from_slice(sec_hdr.as_bytes());
     }
 
     bin
@@ -555,8 +539,7 @@ global layout Pe32PlusOptDataDirs is size == 48, align == 1;
 
 global layout PeSectionHdr is size == 40, align == 1;
 
-/// The four ELF segments and the address/size bounds required by the original
-/// assertions and per-segment constructor. These are caller obligations.
+/// The four setup ELF segments and the bounds required to construct their PE sections.
 pub(crate) open spec fn valid_pe_segments(
     segments: Seq<xmas_elf::program::ProgramHeader<'_>>,
 ) -> bool {
@@ -695,19 +678,18 @@ closed spec fn pe_data_dirs_spec() -> Pe32PlusOptDataDirs {
     }
 }
 
-/// Byte concatenation in section order, using bytemuck's object representation.
+/// Byte concatenation in section order, using the packed object representation.
 closed spec fn section_header_bytes(headers: Seq<PeSectionHdr>) -> Seq<u8>
     decreases headers.len(),
 {
     if headers.len() == 0 {
         Seq::empty()
     } else {
-        section_header_bytes(headers.drop_last()) + object_bytes(headers.last())
+        section_header_bytes(headers.drop_last()) + object_bytes(&headers.last())
     }
 }
 
 /// The complete DOS prefix, PE/COFF header, optional header, and three sections.
-/// Packed object representations remain the audited bytemuck boundary.
 pub(crate) open spec fn pe_coff_bytes_spec(elf: &xmas_elf::ElfFile<'_>) -> Seq<u8> {
     spec_u16_to_le_bytes(0x5a4d) + Seq::new(58, |i: int| 0u8) + spec_u32_to_le_bytes(64)
         + pe_headers_bytes_spec(elf)
@@ -716,8 +698,8 @@ pub(crate) open spec fn pe_coff_bytes_spec(elf: &xmas_elf::ElfFile<'_>) -> Seq<u
 /// Packed header representations are kept behind the module's field models.
 pub(crate) closed spec fn pe_headers_bytes_spec(elf: &xmas_elf::ElfFile<'_>) -> Seq<u8> {
     let headers = all_pe_section_headers_spec(elf_program_headers(elf));
-    object_bytes(pe_header_spec()) + object_bytes(pe_optional_header_spec(elf, headers))
-        + object_bytes(pe_data_dirs_spec()) + section_header_bytes(
+    object_bytes(&pe_header_spec()) + object_bytes(&pe_optional_header_spec(elf, headers))
+        + object_bytes(&pe_data_dirs_spec()) + section_header_bytes(
         seq![headers.text, headers.rodata, headers.data],
     )
 }
@@ -751,7 +733,7 @@ pub(crate) open spec fn pe_section_layout_spec(
     )
 }
 
-/// The four arguments passed by the original helper to its constructor callback.
+/// The arguments passed to each PE section header constructor.
 closed spec fn pe_section_constructor_args(virtual_addr: usize, mem_size: usize, base: usize) -> (
     u32,
     u32,
@@ -798,3 +780,11 @@ impl_pe_section_constructor_specs! {
     (new_data_spec, [b'.', b'd', b'a', b't', b'a', 0, 0, 0], 0xc000_0040u32),
     (new_rodata_spec, [b'.', b'r', b'o', b'd', b'a', b't', b'a', 0], 0x4000_0040u32),
 }
+
+vstd_extra::trusted_zerocopy_as_bytes!(
+    pe_bytes,
+    PeHdr,
+    Pe32PlusOptHdr,
+    Pe32PlusOptDataDirs,
+    PeSectionHdr
+);
