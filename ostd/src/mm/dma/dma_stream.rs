@@ -1129,7 +1129,7 @@ impl<M: AnyUFrameMeta + ?Sized, Dma: AsRef<DmaStream<M>>> DmaStreamSlice<Dma, M>
     /// Synchronizes the streaming DMA mapping with the device for the slice.
     #[verus_spec(
         requires
-            self.inv(),
+            self.offset + self.len <= usize::MAX,
     )]
     #[inline]
     pub fn sync(&self) -> Result<(), Error> where M: OwnerOf {
@@ -1574,7 +1574,7 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf, Dma: AsRef<DmaStream<M>>> HasDaddr for
     M,
 > {
     open spec fn daddr_requires(&self) -> bool {
-        self.inv()
+        self.offset <= usize::MAX - crate::mm::MAX_PADDR
     }
 
     #[inline]
