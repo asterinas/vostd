@@ -105,12 +105,6 @@ pub trait HasDaddr {
     ;
 }
 
-/// Whether `d` is a device address.
-#[verifier::inline]
-pub open spec fn is_valid_daddr(d: Daddr) -> bool {
-    true
-}
-
 /// Checks whether the physical addresses has dma mapping.
 /// Fail if they have been mapped, otherwise insert them.
 #[verus_spec(
