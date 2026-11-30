@@ -7,7 +7,7 @@ verus! {
 #[verifier::external_trait_specification]
 #[verifier::external_trait_extension(AsRefSpec via AsRefSpecImpl)]
 pub trait ExAsRef<T: PointeeSized>: PointeeSized {
-    type ExternalTraitSpecificationFor: core::convert::AsRef<T>;
+    type ExternalTraitSpecificationFor: AsRef<T>;
 
     spec fn as_ref_spec(&self) -> &T;
 

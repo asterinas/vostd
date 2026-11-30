@@ -1,6 +1,4 @@
 //! Specifications for x86 I/O-port access types and traits.
-use core::mem::size_of;
-
 use vstd::prelude::*;
 use x86_64::{
     instructions::port::{

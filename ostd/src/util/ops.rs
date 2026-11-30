@@ -47,7 +47,7 @@ pub open spec fn range_difference_spec<T: Ord>(a: Range<T>, b: Range<T>) -> Seq<
     }
 }
 
-pub proof fn lemma_range_difference_set<T: FiniteRange + Ord>(a: Range<T>, b: Range<T>)
+pub(crate) proof fn lemma_range_difference_set<T: FiniteRange + Ord>(a: Range<T>, b: Range<T>)
     requires
         obeys_cmp::<T>(),
         finite_range_matches_ord::<T>(),

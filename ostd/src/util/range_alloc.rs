@@ -34,7 +34,7 @@ pub struct RangeAllocError;
 verus! {
 
 /// The permission to free a previously allocated range, consumed by [`RangeAllocator::free`].
-pub type FreePermit = GhostSubRange<usize>;
+pub(crate) type FreePermit = GhostSubRange<usize>;
 
 impl View for RangeAllocator {
     type V = Range<usize>;

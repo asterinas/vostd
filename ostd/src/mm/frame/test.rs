@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
-use vstd_extra::ownership::Inv;
 
 use crate::mm::UniqueFrame;
 use crate::specs::mm::{

@@ -59,7 +59,6 @@ use crate::specs::{
 };
 
 use crate::mm::{
-    MAX_PADDR,
     frame::meta::{
         META_SLOT_SIZE, REF_COUNT_MAX, REF_COUNT_UNIQUE,
         mapping::{frame_to_meta, meta_to_frame},

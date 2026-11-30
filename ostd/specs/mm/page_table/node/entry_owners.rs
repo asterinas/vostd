@@ -14,7 +14,7 @@ use crate::specs::{
 };
 
 use crate::mm::{
-    Paddr, PagingConstsTrait, PagingLevel, Vaddr,
+    Vaddr,
     frame::meta::{
         MetaSlot, REF_COUNT_MAX, REF_COUNT_UNIQUE, REF_COUNT_UNUSED, mapping::meta_to_frame,
     },
@@ -324,7 +324,7 @@ impl<C: PageTableConfig> EntryOwner<C> {
             res.parent_level == parent_level,
             res.path.inv(),
             res.inv(),
-            crate::mm::page_table::Child::<C>::Frame(paddr, parent_level, prop).wf(res),
+            Child::<C>::Frame(paddr, parent_level, prop).wf(res),
     {
         C::lemma_paging_consts_properties();
         C::lemma_page_table_config_constant_properties();

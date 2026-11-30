@@ -18,7 +18,7 @@ use crate::mm::{
     frame::meta::{META_SLOT_SIZE, MetaSlot, REF_COUNT_MAX, mapping::meta_to_frame},
     kspace::{FRAME_METADATA_RANGE, LINEAR_MAPPING_BASE_VADDR, VMALLOC_BASE_VADDR},
     paddr_to_vaddr,
-    page_table::{PageTableGuard, *},
+    page_table::*,
 };
 
 verus! {
