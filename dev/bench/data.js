@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795957476331,
+  "lastUpdate": 1796006818545,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -15960,6 +15960,96 @@ window.BENCHMARK_DATA = {
             "value": 1158628,
             "unit": "rlimit",
             "extra": "smt-run=277ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "22045841+Marsman1996@users.noreply.github.com",
+            "name": "Yuwei LIU",
+            "username": "Marsman1996"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "51d21bb0144b302b9cfc9bf2041849365a6ca9bf",
+          "message": "chore: clean up warnings (#1006)",
+          "timestamp": "2026-11-30T10:39:02+08:00",
+          "tree_id": "f71379f13b766ec20759cbd0db5970f434ed4fbc",
+          "url": "https://github.com/asterinas/vostd/commit/51d21bb0144b302b9cfc9bf2041849365a6ca9bf"
+        },
+        "date": 1796006817530,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1089403002,
+            "unit": "rlimit",
+            "extra": "verified=4876 errors=0 smt-run=327,673ms wall=245,680ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 379986515,
+            "unit": "rlimit",
+            "extra": "smt-run=124,257ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 140956232,
+            "unit": "rlimit",
+            "extra": "smt-run=39,946ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 102560514,
+            "unit": "rlimit",
+            "extra": "smt-run=19,470ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25123617,
+            "unit": "rlimit",
+            "extra": "smt-run=3,839ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8696581,
+            "unit": "rlimit",
+            "extra": "smt-run=2,167ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 7914703,
+            "unit": "rlimit",
+            "extra": "smt-run=1,667ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3166116,
+            "unit": "rlimit",
+            "extra": "smt-run=946ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=662ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1910601,
+            "unit": "rlimit",
+            "extra": "smt-run=784ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1158628,
+            "unit": "rlimit",
+            "extra": "smt-run=373ms"
           }
         ]
       }
