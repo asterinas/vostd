@@ -58,6 +58,7 @@ impl Debug for ExtendedCapability {
 }
 
 bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug)]
     /// Extended Capability flags in IOMMU.
     ///
     /// TODO: Add adetailed description of each flag.
