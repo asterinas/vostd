@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A serial console.
+use vstd::prelude::*;
+
 use core::fmt::{self, Write};
 
 use uart_16550::SerialPort;
@@ -30,6 +32,10 @@ impl Write for Stdout {
 static STDOUT: Mutex<Option<Stdout>> = Mutex::new(None);
 
 /// Prints a format string and its arguments to the standard output.
+// Trusted (external_body): serial I/O boundary; `ExArguments` is opaque so
+// non-reentrancy of `STDOUT.lock()` and infallible `write_fmt` cannot be
+// stated in `requires` (`no_unwind` is intentionally omitted).
+#[verus_verify(external_body)]
 pub(crate) fn print_fmt(args: fmt::Arguments) {
     let mut stdout = STDOUT.lock();
 

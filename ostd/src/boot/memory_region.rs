@@ -21,7 +21,7 @@ use align_ext::AlignExt;
 
 // use crate::mm::kspace::kernel_loaded_offset;
 use crate::mm::{
-    PAGE_SIZE, Paddr, Vaddr,
+    /* PAGE_SIZE, */ Paddr, Vaddr,
     kspace::{LINEAR_MAPPING_BASE_VADDR, VMALLOC_BASE_VADDR},
 };
 
@@ -271,7 +271,7 @@ impl MemoryRegion {
         assert!(crate::mm::kspace::LINEAR_MAPPING_VADDR_RANGE.contains(&vaddr));
 
         Self {
-            base: vaddr - crate::mm::kspace::LINEAR_MAPPING_BASE_VADDR,
+            base: vaddr - LINEAR_MAPPING_BASE_VADDR,
             len: bytes.len(),
             typ: MemoryRegionType::Reclaimable,
         }
@@ -379,7 +379,7 @@ impl<const LEN: usize> MemoryRegionArray<LEN> {
     }
 
     /// The active regions after page alignment and removal of empty regions.
-    pub open spec fn aligned_regions(self) -> Seq<MemoryRegion> {
+    pub(crate) open spec fn aligned_regions(self) -> Seq<MemoryRegion> {
         self@.map_values(|r: MemoryRegion| r.aligned_region()).filter(|r: MemoryRegion| r.len() > 0)
     }
 }
