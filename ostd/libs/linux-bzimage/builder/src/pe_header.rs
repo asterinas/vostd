@@ -48,8 +48,9 @@ enum PeMachineType {
 
 // The `flags` field choices in PE header.
 bitflags::bitflags! {
-    // The verified bitflags macro implements these traits.
-    // Origin Rust: #[derive(Clone, Copy, Debug)]
+    /* The verified `bitflags!` macro already implements `Clone`, `Copy`, and `Debug`.
+     * Origin Rust: #[derive(Clone, Copy, Debug)]
+     */
     struct PeFlags: u16 {
         const RELOCS_STRIPPED         = 1 << 0;
         const EXECUTABLE_IMAGE        = 1 << 1;
@@ -176,8 +177,9 @@ impl Pe32PlusOptDataDirs {
 // The `flags` field choices in the PE section header.
 // Excluding the alignment flags, which is not bitflags.
 bitflags::bitflags! {
-    // The verified bitflags macro implements these traits.
-    // Origin Rust: #[derive(Clone, Copy, Debug)]
+    /* The verified `bitflags!` macro already implements `Clone`, `Copy`, and `Debug`.
+     * Origin Rust: #[derive(Clone, Copy, Debug)]
+     */
     struct PeSectionHdrFlags: u32 {
         const CNT_CODE               = 1 << 5;
         const CNT_INITIALIZED_DATA   = 1 << 6;
