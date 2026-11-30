@@ -16,5 +16,8 @@ proc-macro2 = "1.0"
 quote = "1.0"
 syn = { version = "1.0.90", features = ["extra-traits"] }
 
+[dev-dependencies]
+trybuild = "1.0"
+
 [lints]
 workspace = true

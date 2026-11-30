@@ -20,6 +20,10 @@ verus! {
 ///
 /// # Safety
 ///
+/// Every bit pattern must be valid, and every byte must belong to the value:
+/// there must be no implicit padding, including inside fields. For unions,
+/// every field must fill the entire union and itself satisfy these requirements.
+///
 /// Marking a non-POD type as POD may cause undefined behaviors.
 pub unsafe trait Pod: Copy + Sized {
     /// Creates a new instance of Pod type that is filled with zeroes.
@@ -90,7 +94,8 @@ pub open spec fn from_bytes_spec<T>(bytes: Seq<u8>) -> T {
 /// Spec function: the byte representation of a [`Pod`] value.
 ///
 /// This is uninterpreted — the actual byte mapping depends on `T`'s layout
-/// (endianness, padding, etc.) which we don't model. Callers use this to
+/// (endianness, field order, etc.) which we don't model. POD types have no
+/// implicit padding. Callers use this to
 /// relate writes and reads of the same value through memory.
 pub uninterp spec fn pod_bytes<T>(val: T) -> Seq<u8>;
 

@@ -2,7 +2,7 @@
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 use syn::{
-    parse_macro_input, Attribute, Data, DataStruct, DataUnion, DeriveInput, Fields, Generics,
+    Attribute, Data, DataStruct, DataUnion, DeriveInput, Fields, Generics, parse_macro_input,
 };
 
 /// Deriving [`Pod`] trait for a struct or union.
@@ -12,6 +12,9 @@ use syn::{
 /// For structs and unions,
 /// the macro checks that the struct has a valid repr attribute (e.g., `repr(C)`, `repr(u8)`),
 /// and each field is of `Pod` type.
+/// Structs must not contain padding, and every union field must fill the entire union.
+/// Generic structs are supported only when they have one field and no explicit
+/// alignment; generic unions are not supported.
 /// Enums cannot implement the `Pod` trait.
 ///
 /// If you want to implement `Pod`
@@ -44,11 +47,11 @@ fn expand_derive_pod(input: DeriveInput) -> TokenStream {
 
 fn impl_pod_for_struct(
     data_struct: DataStruct,
-    generics: Generics,
+    mut generics: Generics,
     ident: Ident,
     attrs: Vec<Attribute>,
 ) -> TokenStream {
-    if !has_valid_repr(attrs) {
+    if !has_valid_repr(&attrs) {
         panic!("{} has invalid repr to implement Pod", ident.to_string());
     }
     let DataStruct { fields, .. } = data_struct;
@@ -58,74 +61,89 @@ fn impl_pod_for_struct(
         Fields::Unit => panic!("derive pod does not work for struct with unit field"),
     };
 
-    // deal with generics
-    let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
-
     let trait_tokens = pod_trait_tokens();
 
-    let pod_where_predicates = fields
-        .into_iter()
-        .map(|field| {
-            let field_ty = field.ty;
-            quote! {
-                #field_ty: #trait_tokens
-            }
-        })
-        .collect::<Vec<_>>();
-
-    // if where_clause is none, we should add a `where` word manually.
-    if where_clause.is_none() {
+    // A single-field C-layout struct has its field's size, unless repr(align)
+    // adds tail padding. Other generic layouts cannot be checked here without
+    // knowing their type and const arguments.
+    let padding_check = if generics.params.is_empty() {
+        let field_tys = fields.iter().map(|field| &field.ty);
         quote! {
-            #[automatically_derived]
-            unsafe impl #impl_generics #trait_tokens for #ident #type_generics where #(#pod_where_predicates),* {}
+            const _: () = ::core::assert!(
+                ::core::mem::size_of::<#ident>() == 0usize #(+ ::core::mem::size_of::<#field_tys>())*,
+                "deriving `Pod` for a struct with padding bytes",
+            );
         }
+    } else if fields.len() == 1 && !has_repr_align(&attrs) {
+        quote! {}
     } else {
-        quote! {
-            #[automatically_derived]
-            unsafe impl #impl_generics #trait_tokens for #ident #type_generics #where_clause, #(#pod_where_predicates),* {}
-        }
+        return syn::Error::new_spanned(
+            &ident,
+            "deriving `Pod` for a generic struct requires exactly one field and no repr(align)",
+        )
+        .to_compile_error();
+    };
+
+    for field in fields {
+        let field_ty = field.ty;
+        generics
+            .make_where_clause()
+            .predicates
+            .push(syn::parse_quote!(#field_ty: #trait_tokens));
+    }
+    let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
+    quote! {
+        #padding_check
+        #[automatically_derived]
+        unsafe impl #impl_generics #trait_tokens for #ident #type_generics #where_clause {}
     }
 }
 
 fn impl_pod_for_union(
     data_union: DataUnion,
-    generics: Generics,
+    mut generics: Generics,
     ident: Ident,
     attrs: Vec<Attribute>,
 ) -> TokenStream {
-    if !has_valid_repr(attrs) {
+    if !has_valid_repr(&attrs) {
         panic!("{} has invalid repr to implement Pod", ident.to_string());
     }
+    if !generics.params.is_empty() {
+        return syn::Error::new_spanned(
+            &ident,
+            "deriving `Pod` for a generic union is not supported",
+        )
+        .to_compile_error();
+    }
     let fields = data_union.fields.named;
-    // deal with generics
-    let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
-
     let trait_tokens = pod_trait_tokens();
-    let pod_where_predicates = fields
-        .into_iter()
-        .map(|field| {
-            let field_ty = field.ty;
-            quote! {
-                #field_ty: #trait_tokens
-            }
-        })
-        .collect::<Vec<_>>();
 
-    // if where_clause is none, we should add a `where` word manually.
-    if where_clause.is_none() {
-        quote! {
-            #[automatically_derived]
-            unsafe impl #impl_generics #trait_tokens for #ident #type_generics where #(#pod_where_predicates),* {}
-        }
-    } else {
-        quote! {
-            #[automatically_derived]
-            unsafe impl #impl_generics #trait_tokens for #ident #type_generics #where_clause, #(#pod_where_predicates),* {}
-        }
+    // Initializing any field must initialize every byte of the union.
+    let field_tys = fields.iter().map(|field| &field.ty);
+    let padding_check = quote! {
+        const _: () = {
+            #(::core::assert!(
+                ::core::mem::size_of::<#ident>() == ::core::mem::size_of::<#field_tys>(),
+                "deriving `Pod` for a union with padding bytes",
+            );)*
+        };
+    };
+    for field in fields {
+        let field_ty = field.ty;
+        generics
+            .make_where_clause()
+            .predicates
+            .push(syn::parse_quote!(#field_ty: #trait_tokens));
+    }
+    let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
+    quote! {
+        #padding_check
+        #[automatically_derived]
+        unsafe impl #impl_generics #trait_tokens for #ident #type_generics #where_clause {}
     }
 }
 
-fn has_valid_repr(attrs: Vec<Attribute>) -> bool {
+fn has_valid_repr(attrs: &[Attribute]) -> bool {
     for attr in attrs {
         if let Some(ident) = attr.path.get_ident() {
             if "repr" == ident.to_string().as_str() {
@@ -147,6 +165,21 @@ fn has_valid_repr(attrs: Vec<Attribute>) -> bool {
         }
     }
     false
+}
+
+fn has_repr_align(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        if !attr.path.is_ident("repr") {
+            return false;
+        }
+        match attr.parse_meta() {
+            Ok(syn::Meta::List(list)) => list.nested.iter().any(|meta| {
+                matches!(meta, syn::NestedMeta::Meta(syn::Meta::List(list)) if list.path.is_ident("align"))
+            }),
+            // Let rustc diagnose malformed reprs, but do not skip the layout check.
+            _ => true,
+        }
+    })
 }
 
 fn pod_trait_tokens() -> TokenStream {

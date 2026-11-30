@@ -34,6 +34,7 @@ mod io {
 #[derive(Clone, Copy, PartialEq, Debug, Pod)]
 pub struct TestPodStruct {
     pub a: u32,
+    pub __pad1: [u8; 4],
     pub b: u64,
 }
 
@@ -175,6 +176,7 @@ pub(crate) proof fn lemma_test_pod_struct_layout()
 
         let test_struct = TestPodStruct {
             a: 0x12345678,
+            __pad1: [0; 4],
             b: 0xABCDEF0123456789,
         };
         (#[verus_spec(with Tracked(&mut writer_owner))]

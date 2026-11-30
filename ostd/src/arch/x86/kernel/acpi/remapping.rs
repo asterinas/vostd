@@ -113,6 +113,7 @@ pub struct Rhsa {
     flags: u32,
     register_base_addr: u64,
     proximity_domain: u32,
+    __pad1: [u8; 4],
 }
 
 /// ACPI Name-space Device Declaration (ANDD).

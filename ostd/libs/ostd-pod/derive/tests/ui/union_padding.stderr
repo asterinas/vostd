@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: deriving `Pod` for a union with padding bytes
+ --> tests/ui/union_padding.rs:6:23
+  |
+6 | #[derive(Clone, Copy, Pod)]
+  |                       ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: deriving `Pod` for a union with padding bytes
+  --> tests/ui/union_padding.rs:13:23
+   |
+13 | #[derive(Clone, Copy, Pod)]
+   |                       ^^^ evaluation of `_` failed here
