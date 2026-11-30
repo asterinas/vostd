@@ -80,7 +80,7 @@ pub(super) unsafe fn init() {
 
     // Load the new GDT.
     let gdtr = DescriptorTablePointer {
-        limit: (core::mem::size_of_val(gdt) - 1) as u16,
+        limit: (size_of_val(gdt) - 1) as u16,
         base: VirtAddr::new(gdt.as_ptr().addr() as u64),
     };
     // SAFETY: The GDT is valid to load because:
@@ -117,7 +117,7 @@ pub(super) unsafe fn init() {
 // the TSS when we start the userspace program. See `syscall.S` for details.
 #[verus_verify]
 #[verifier::assume_unsupported_attributes]
-#[link_section = ".cpu_local_tss"]
+#[unsafe(link_section = ".cpu_local_tss")]
 static LOCAL_TSS: StaticCpuLocal<TaskStateSegment> = {
     let tss = TaskStateSegment::new();
     // SAFETY: The `.cpu_local_tss` section is part of the CPU-local area.

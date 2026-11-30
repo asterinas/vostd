@@ -3,7 +3,7 @@ use vstd::{
     layout::size_of,
     prelude::*,
 };
-use vstd_extra::{external::is_canonical_vaddr, prelude::*};
+use vstd_extra::prelude::*;
 
 use x86_64::{
     registers::segmentation::{CS, Segment},
@@ -44,30 +44,29 @@ verus! {
 pub ghost struct X86Arch;
 
 impl ArchAddressSpaceModel for X86Arch {
-    type C = crate::arch::mm::PagingConsts;
+    type C = PagingConsts;
 
-    open spec fn max_paddr_spec() -> Paddr {
-        MAX_PADDR
-    }
+    #[verus::internal(open)]
+    const ARCH_MAX_PADDR: Paddr = 0x0010_0000_0000_0000;
 
-    open spec fn linear_mapping_base_vaddr_spec() -> Vaddr {
-        LINEAR_MAPPING_BASE_VADDR
-    }
+    #[verus::internal(open)]
+    const MAX_PADDR: Paddr = MAX_PADDR;
 
-    open spec fn vmalloc_base_vaddr_spec() -> Vaddr {
-        VMALLOC_BASE_VADDR
-    }
+    #[verus::internal(open)]
+    const LINEAR_MAPPING_BASE_VADDR: Vaddr = LINEAR_MAPPING_BASE_VADDR;
+
+    #[verus::internal(open)]
+    const VMALLOC_BASE_VADDR: Vaddr = VMALLOC_BASE_VADDR;
 
     proof fn lemma_model_requirements() {
         Self::C::lemma_paging_consts_requirements();
-        assert(Self::linear_mapping_base_vaddr_spec() % Self::C::BASE_PAGE_SIZE == 0)
-            by (compute_only);
+        assert(Self::LINEAR_MAPPING_BASE_VADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
 
-        assert(0 < Self::max_paddr_spec()) by (compute_only);
-        assert(Self::C::BASE_PAGE_SIZE <= Self::max_paddr_spec()) by (compute_only);
-        assert(Self::max_paddr_spec() % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
-        assert(Self::max_paddr_spec() + Self::linear_mapping_base_vaddr_spec()
-            < Self::vmalloc_base_vaddr_spec()) by (compute_only);
+        assert(0 < Self::MAX_PADDR) by (compute_only);
+        assert(Self::C::BASE_PAGE_SIZE <= Self::MAX_PADDR) by (compute_only);
+        assert(Self::MAX_PADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
+        assert(Self::MAX_PADDR + Self::LINEAR_MAPPING_BASE_VADDR < Self::VMALLOC_BASE_VADDR)
+            by (compute_only);
     }
 }
 
@@ -122,8 +121,8 @@ pub(crate) proof fn lemma_vaddr_range_spec_user()
 {
     reveal(leading_bits_spec);
     lemma_arch_specific_consts_properties::<PagingConsts>();
-    vstd::arithmetic::power2::lemma2_to64();
-    vstd::arithmetic::power2::lemma2_to64_rest();
+    lemma2_to64();
+    lemma2_to64_rest();
 }
 
 /// Checks the kernel address range for x86-64 four-level paging.
@@ -137,8 +136,8 @@ pub(crate) proof fn lemma_vaddr_range_spec_kernel()
 {
     reveal(leading_bits_spec);
     lemma_arch_specific_consts_properties::<PagingConsts>();
-    vstd::arithmetic::power2::lemma2_to64();
-    vstd::arithmetic::power2::lemma2_to64_rest();
+    lemma2_to64();
+    lemma2_to64_rest();
     vstd::layout::unsigned_int_max_values();
     assert(nr_page_table_coverage_bits_spec::<PagingConsts>() == 48);
     vaddr_range_proofs::lemma_leading_bits_properties::<KernelPtConfig>();

@@ -44,7 +44,7 @@ verus! {
 
 /// The architecture selected by the current verification target.
 #[cfg(target_arch = "x86_64")]
-pub type CurrentArch = x86::X86Arch;
+pub type CurrentArch = X86Arch;
 
 /// The architecture selected by the current verification target.
 #[cfg(target_arch = "riscv64")]
@@ -52,6 +52,11 @@ pub type CurrentArch = riscv::RiscvArch;
 
 #[cfg(target_arch = "loongarch64")]
 pub type CurrentArch = loongarch::LoongArch;
+
+/// A base-page-aligned physical address below the modeled architecture bound.
+pub open spec fn valid_arch_paddr(pa: Paddr) -> bool {
+    pa % PAGE_SIZE == 0 && pa < CurrentArch::ARCH_MAX_PADDR
+}
 
 /// A physical address that can identify a base-page frame on the selected architecture.
 pub open spec fn valid_frame_paddr(paddr: Paddr) -> bool {
@@ -72,7 +77,7 @@ pub open spec fn vaddr_to_paddr(va: Vaddr) -> usize
     recommends
         LINEAR_MAPPING_BASE_VADDR <= va < VMALLOC_BASE_VADDR,
 {
-    model::vaddr_to_paddr_for::<CurrentArch>(va)
+    vaddr_to_paddr_for::<CurrentArch>(va)
 }
 
 /// Relates the current linear mapping to its architecture model and inverse.
@@ -80,7 +85,7 @@ pub broadcast proof fn lemma_paddr_to_vaddr_properties(pa: Paddr)
     requires
         pa < VMALLOC_BASE_VADDR - LINEAR_MAPPING_BASE_VADDR,
     ensures
-        #[trigger] paddr_to_vaddr(pa) == model::paddr_to_vaddr_for::<CurrentArch>(pa),
+        #[trigger] paddr_to_vaddr(pa) == paddr_to_vaddr_for::<CurrentArch>(pa),
         LINEAR_MAPPING_BASE_VADDR <= #[trigger] paddr_to_vaddr(pa) < VMALLOC_BASE_VADDR,
         #[trigger] vaddr_to_paddr(paddr_to_vaddr(pa)) == pa,
 {

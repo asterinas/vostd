@@ -7,7 +7,7 @@ use vstd::{
     bits::lemma_usize_pow2_no_overflow,
     prelude::*,
 };
-use vstd_extra::{external::ilog2::lemma_usize_is_pow2_is_ilog2_pow2, prelude::*};
+use vstd_extra::prelude::*;
 
 use crate::specs::arch::*;
 use crate::specs::mm::page_table::{nr_pte_index_bits_spec, pte_index_bit_offset_spec};
@@ -110,7 +110,7 @@ pub proof fn lemma_page_size_divides<C: PagingConstsTrait>(small: PagingLevel, l
     let a = page_size::<C>(small) as int;
     let ratio = pow2(delta) as int;
     vstd::arithmetic::div_mod::lemma_mod_multiples_basic(ratio, a);
-    vstd::arithmetic::mul::lemma_mul_is_commutative(a, ratio);
+    lemma_mul_is_commutative(a, ratio);
     vstd::arithmetic::mul::lemma_mul_left_inequality(a, 1, ratio);
     vstd::arithmetic::mul::lemma_mul_basics(a);
 }
@@ -200,10 +200,10 @@ pub proof fn lemma_page_size_spec_values<C: PagingConstsTrait>()
 {
     C::lemma_paging_consts_properties();
     lemma_page_size_base::<C>();
-    vstd_extra::external::ilog2::lemma_usize_ilog2_to32();
+    lemma_usize_ilog2_to32();
     vstd::arithmetic::power2::lemma2_to64();
     vstd::arithmetic::power2::lemma2_to64_rest();
-    vstd::bits::lemma_usize_pow2_no_overflow(48);
+    lemma_usize_pow2_no_overflow(48);
 }
 
 /// For any VA within the kernel virtual address range and any page level,
