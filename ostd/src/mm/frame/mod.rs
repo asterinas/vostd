@@ -157,10 +157,9 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> PartialEqSpecImpl for Fra
 #[verus_verify]
 impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> PartialEq for Frame<M> {
     fn eq(&self, other: &Self) -> bool {
-        proof!{
-            //FIXME: Add `ptr_inv` as type invariant when we fix visibility.
-            assume(self.ptr_inv());
-            assume(other.ptr_inv());
+        proof! {
+            use_type_invariant(self);
+            use_type_invariant(other);
         }
         self.start_paddr() == other.start_paddr()
     }
