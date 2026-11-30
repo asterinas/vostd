@@ -65,6 +65,10 @@ tracked struct RwPerms<T> {
     read_guard_token: CountResource<ReadPerm<T>, MAX_READER>,
 }
 
+// TRUSTED (irc11): this resource holds non-atomic memory permissions, which
+// iRC11 treats as subjective (not `Objective`). The claim relies on the lock's
+// SC atomic ordering to synchronize them, but SC atomics model no views.
+// TODO: port the lock to `atomic_weak` with view-carrying hand-offs.
 #[cfg(feature = "irc11")]
 unsafe impl<T> Objective for RwPerms<T> {
 
@@ -83,7 +87,7 @@ ghost struct RwId {
 /// - More than `2^61` `try_read` operations are required to trigger the overflow concurrently, which is absurd in real world scenarios.
 /// - If one tries to create a huge number (more than `2*MAX_READER`) of `RwLockReadGuard`s in a loop with `mem::forget`, it will take years and
 /// will be prevented by the `MAX_READER` check.
-pub closed spec fn no_max_reader_overflow(v: usize) -> bool {
+pub(crate) closed spec fn no_max_reader_overflow(v: usize) -> bool {
     v & MAX_READER_MASK < MAX_READER_MASK
 }
 
@@ -303,7 +307,7 @@ const MAX_READER_MASK: usize = usize::MAX >> 3;
 
 impl<T, G> RwLock<T, G> {
     /// Returns the unique [`CellId`](https://verus-lang.github.io/verus/verusdoc/vstd/cell/struct.CellId.html) of the internal `PCell<T>`.
-    pub closed spec fn cell_id(self) -> cell::CellId {
+    pub closed spec fn cell_id(self) -> CellId {
         self.val.id()
     }
 
@@ -985,7 +989,6 @@ impl<'a, T  /*: ?Sized*/ , G: SpinGuardian> RwLockUpgradeableGuard<'a, T, G> {
         }
     }
 
-    // [FIXED] BUG FOUND BY FV: deadlock. https://github.com/asterinas/asterinas/pull/3007
     /// Attempts to upgrade this upread guard to a write guard atomically.
     ///
     /// This function will never spin-wait and will return immediately.

@@ -144,7 +144,7 @@ pub trait PagingConstsTrait: Clone + Debug + Send + Sync + 'static {
             0 < Self::ADDRESS_WIDTH < usize::BITS,
             Self::BASE_PAGE_SIZE.ilog2() + (Self::BASE_PAGE_SIZE / Self::PTE_SIZE).ilog2()
                 * Self::NR_LEVELS <= Self::ADDRESS_WIDTH,
-            Self::PTE_SIZE == core::mem::size_of::<usize>(),
+            Self::PTE_SIZE == size_of::<usize>(),
     ;
 
     /// The derived properties of the paging constants.
@@ -172,7 +172,7 @@ pub trait PagingConstsTrait: Clone + Debug + Send + Sync + 'static {
             0 < Self::ADDRESS_WIDTH < usize::BITS,
             Self::BASE_PAGE_SIZE.ilog2() + (Self::BASE_PAGE_SIZE / Self::PTE_SIZE).ilog2()
                 * Self::NR_LEVELS <= Self::ADDRESS_WIDTH,
-            Self::PTE_SIZE == core::mem::size_of::<usize>(),
+            Self::PTE_SIZE == size_of::<usize>(),
     {
         Self::lemma_paging_consts_requirements();
         broadcast use group_div_basics;

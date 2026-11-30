@@ -33,9 +33,7 @@
 //! If the address width is (according to [`crate::arch::mm::PagingConsts`])
 //! 39 bits or 57 bits, the memory space just adjust proportionally.
 use vstd::{atomic::PermissionU64, prelude::*};
-use vstd_extra::{
-    once::OnceImpl, ownership::*, prelude::*, resource_invariant::TrivialResourceInvariant,
-};
+use vstd_extra::{once::OnceImpl, ownership::*, prelude::*};
 
 use crate::specs::{
     arch::*,
@@ -44,7 +42,10 @@ use crate::specs::{
             frame_specs::FrameRawPerms, mapping::group_page_meta, meta_owners::MetaSlotStorage,
             meta_region_owners::MetaRegionOwners,
         },
-        page_table::{nr_pte_index_bits_spec, pte_index_bit_offset_spec},
+        page_table::{
+            cursor::page_size_lemmas::lemma_page_size_base, lemma_split_leaf_range,
+            nr_pte_index_bits_spec, pte_index_bit_offset_spec, valid_page_range,
+        },
     },
 };
 
@@ -203,7 +204,7 @@ unsafe impl PageTableConfig for KernelPtConfig {
     ) {
         match item {
             MappedItem::Tracked(frame, prop) => (
-                crate::mm::frame::meta::mapping::meta_to_frame(frame.slot_vaddr()),
+                mapping::meta_to_frame(frame.slot_vaddr()),
                 1,
                 Self::encode_tracked_prop(prop),
                 Tracked(
@@ -224,28 +225,50 @@ unsafe impl PageTableConfig for KernelPtConfig {
         }
     }
 
-    #[verifier::external_body]
     fn item_into_raw(item: Self::Item) -> (res: (
         Paddr,
         PagingLevel,
         PageProperty,
         Tracked<Option<Self::Perm>>,
     )) {
+        broadcast use group_page_meta;
+
+        proof {
+            assert(Self::item_well_formed(item));
+        }
         match item {
             MappedItem::Tracked(frame, mut prop) => {
                 proof_decl! {
                     let tracked raw_perm: FrameRawPerms;
                 }
+                proof {
+                    prop.lemma_avail1_tag_encoding();
+                }
                 debug_assert!(!prop.flags.contains(PageFlags::AVAIL1));
-                prop.flags = prop.flags | PageFlags::AVAIL1;
+                /* The `BitOrSpec` postcondition fails for `PageFlags` in `mm::page_prop`.
+                 * Origin Rust: prop.flags = prop.flags | PageFlags::AVAIL1;
+                 */
+                prop.flags = prop.flags.union(PageFlags::AVAIL1);
                 let level = frame.map_level();
+                #[verus_spec(with => Tracked(raw_perm))]
                 let paddr = frame.into_raw();
-                proof_with!(=> Tracked(raw_perm));
+                proof {
+                    lemma_page_size_base::<PagingConsts>();
+                    assert(Self::raw_item_well_formed(
+                        (paddr, level, prop, Tracked(Some(raw_perm))),
+                    ));
+                }
                 (paddr, level, prop, Tracked(Some(raw_perm)))
             },
             MappedItem::Untracked(pa, level, mut prop) => {
+                proof {
+                    prop.lemma_avail1_tag_encoding();
+                }
                 debug_assert!(!prop.flags.contains(PageFlags::AVAIL1));
-                prop.flags = prop.flags - PageFlags::AVAIL1;
+                /* The `SubSpec` postcondition fails for `PageFlags` in `mm::page_prop`.
+                 * Origin Rust: prop.flags = prop.flags - PageFlags::AVAIL1;
+                 */
+                prop.flags = prop.flags.difference(PageFlags::AVAIL1);
                 (pa, level, prop, Tracked(None))
             },
         }
@@ -283,7 +306,6 @@ unsafe impl PageTableConfig for KernelPtConfig {
     ) -> Self::Item {
         if prop.flags.contains(PageFlags::AVAIL1) {
             debug_assert_eq!(level, 1);
-            // [KNOWN] BUG FOUND BY FV: forgotting to clean `AVAIL1`. https://github.com/asterinas/vostd/issues/625
             let mut item_prop = prop;
             item_prop.flags = item_prop.flags - PageFlags::AVAIL1;
             let tracked raw_perm = perm.tracked_unwrap();
@@ -342,7 +364,10 @@ unsafe impl PageTableConfig for KernelPtConfig {
                 &&& !prop.flags.contains(PageFlags::AVAIL1)
                 &&& frame.inv()
             },
-            MappedItem::Untracked(_, _, prop) => !prop.flags.contains(PageFlags::AVAIL1),
+            MappedItem::Untracked(pa, level, prop) => {
+                &&& !prop.flags.contains(PageFlags::AVAIL1)
+                &&& valid_page_range::<PagingConsts>(pa, level)
+            },
         }
     }
 
@@ -350,6 +375,7 @@ unsafe impl PageTableConfig for KernelPtConfig {
         item: (Paddr, PagingLevel, PageProperty, Tracked<Option<Self::Perm>>),
     ) -> bool {
         let (pa, level, prop, perm) = item;
+        &&& valid_page_range::<PagingConsts>(pa, level)
         &&& (prop.flags.contains(PageFlags::AVAIL1) <==> perm@ is Some)
         &&& prop.flags.contains(PageFlags::AVAIL1) ==> {
             &&& level == 1
@@ -385,6 +411,7 @@ unsafe impl PageTableConfig for KernelPtConfig {
         child_idx: usize,
         perm: Tracked<Option<Self::Perm>>,
     ) {
+        lemma_split_leaf_range::<PagingConsts>(pa, level, child_idx);
         assert(<PageTableEntry as crate::mm::page_table::PageTableEntryTrait>::new_page_req(
             pa,
             level,

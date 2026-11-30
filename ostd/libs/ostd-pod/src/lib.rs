@@ -52,7 +52,7 @@ pub unsafe trait Pod: Copy + Sized {
     /// Creates a new instance from the given bytes.
     #[verus_spec(
         requires
-            bytes@.len() >= core::mem::size_of::<Self>(),
+            bytes@.len() >= size_of::<Self>(),
         returns
             from_bytes_spec::<Self>(bytes@),
     )]
@@ -61,7 +61,7 @@ pub unsafe trait Pod: Copy + Sized {
         let copy_len = new_self.as_bytes().len();
         new_self.as_bytes_mut().copy_from_slice(&bytes[..copy_len]);
         proof {
-            assert(new_self == decode_pod::<Self>(bytes@[0..core::mem::size_of::<Self>()]));
+            assert(new_self == decode_pod::<Self>(bytes@[0..size_of::<Self>()]));
         }
         new_self
     }
@@ -70,12 +70,12 @@ pub unsafe trait Pod: Copy + Sized {
     #[verifier::external_body]
     #[verus_spec(r =>
         ensures
-            r.len() == core::mem::size_of::<Self>(),
+            r.len() == size_of::<Self>(),
             r@ == pod_bytes(*self),
     )]
     fn as_bytes(&self) -> &[u8] {
         let ptr = self as *const Self as *const u8;
-        let len = core::mem::size_of::<Self>();
+        let len = size_of::<Self>();
         unsafe { core::slice::from_raw_parts(ptr, len) }
     }
 
@@ -83,21 +83,21 @@ pub unsafe trait Pod: Copy + Sized {
     #[verifier::external_body]
     #[verus_spec(r =>
         ensures
-            r.len() == core::mem::size_of::<Self>(),
+            r.len() == size_of::<Self>(),
             r@ == pod_bytes(*old(self)),
             final(r)@ == pod_bytes(*final(self)),
             *final(self) == decode_pod::<Self>(final(r)@),
     )]
     fn as_bytes_mut(&mut self) -> &mut [u8] {
         let ptr = self as *mut Self as *mut u8;
-        let len = core::mem::size_of::<Self>();
+        let len = size_of::<Self>();
         unsafe { core::slice::from_raw_parts_mut(ptr, len) }
     }
 }
 
 /// The value decoded from the first `size_of::<T>()` input bytes.
 pub open spec fn from_bytes_spec<T>(bytes: Seq<u8>) -> T {
-    decode_pod::<T>(bytes[0..core::mem::size_of::<T>()])
+    decode_pod::<T>(bytes[0..size_of::<T>()])
 }
 
 /// Spec function: the byte representation of a [`Pod`] value.

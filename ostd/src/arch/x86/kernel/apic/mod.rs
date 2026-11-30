@@ -375,7 +375,7 @@ pub enum ApicId {
 
 impl ApicId {
     /// The raw 32-bit local APIC ID value, regardless of the variant.
-    pub closed spec fn raw_id_spec(self) -> u32 {
+    pub(crate) closed spec fn raw_id_spec(self) -> u32 {
         match self {
             ApicId::XApic(id) => id as u32,
             ApicId::X2Apic(id) => id,

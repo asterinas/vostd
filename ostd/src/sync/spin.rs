@@ -28,21 +28,25 @@ tracked struct SpinLockResource<T, I: ResourceInvariant<T>> {
     resource: I::Resource,
 }
 
+// TRUSTED (irc11): this resource holds non-atomic memory permissions, which
+// iRC11 treats as subjective (not `Objective`). The claim relies on the lock's
+// SC atomic ordering to synchronize them, but SC atomics model no views.
+// TODO: port the lock to `atomic_weak` with view-carrying hand-offs.
 #[cfg(feature = "irc11")]
 unsafe impl<T, I: ResourceInvariant<T>> Objective for SpinLockResource<T, I> {
 
 }
 
 impl<T, I: ResourceInvariant<T>> SpinLockResource<T, I> {
-    pub closed spec fn cell_id(self) -> cell::CellId {
+    pub(crate) closed spec fn cell_id(self) -> cell::CellId {
         self.perm.id()
     }
 
-    pub closed spec fn value(self) -> T {
+    pub(crate) closed spec fn value(self) -> T {
         *self.perm.value()
     }
 
-    pub closed spec fn resource(self) -> I::Resource {
+    pub(crate) closed spec fn resource(self) -> I::Resource {
         self.resource
     }
 }

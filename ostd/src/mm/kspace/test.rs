@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
-use vstd_extra::assert_eq;
 
 use crate::specs::arch::lemma_paddr_to_vaddr_properties;
 

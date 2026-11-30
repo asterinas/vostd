@@ -5,30 +5,25 @@ use vstd_extra::{ghost_tree::*, ownership::*};
 
 use crate::specs::{
     arch::*,
-    mm::{
-        frame::{
-            mapping::{frame_to_index, meta_to_index},
-            meta_owners::{MetadataPerm, typed_meta_value},
-            meta_region_owners::MetaRegionOwners,
-        },
-        page_table::PageTableOwner,
+    mm::frame::{
+        mapping::meta_to_index,
+        meta_owners::{MetadataPerm, typed_meta_value},
     },
 };
 
 use crate::mm::{
-    Paddr, PagingConstsTrait, PagingLevel,
-    frame::{Frame, FrameRef, meta::REF_COUNT_UNUSED, meta::mapping::meta_to_frame},
+    frame::{Frame, FrameRef, meta::mapping::meta_to_frame},
     page_table::*,
 };
 
-use super::{Child, ChildRef, PageTableEntryTrait, PageTableGuard, PageTableNode};
+// use super::{Child, ChildRef, PageTableEntryTrait, PageTableGuard, PageTableNode};
 use crate::{
-    mm::{
+    /* mm::{
         nr_subpage_per_huge,
         page_prop::PageProperty,
         page_size,
         page_table::{PageTableConfig, PageTableNodeRef},
-    },
+    }, */
     // sync::RcuDrop,
     task::atomic_mode::InAtomicMode,
 };
@@ -208,9 +203,9 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
             // present-status) and never touches `nr_children`, so the present
             // count and the counter are both unchanged — keeping the parent's
             // `count_consistent` invariant intact for the caller.
-            crate::specs::mm::page_table::node::owners::count_present(
+            count_present(
                 final(parent_owner).children_perm.value(),
-            ) == crate::specs::mm::page_table::node::owners::count_present(
+            ) == count_present(
                 old(parent_owner).children_perm.value(),
             ),
             final(parent_owner).meta_own.nr_children.value() == old(
@@ -226,6 +221,11 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
     /// Replaces the entry with a new child.
     ///
     /// The old child is returned.
+    ///
+    /// # Panics
+    ///
+    /// The method panics if the level of the new child does not match the
+    /// current node.
     ///
     /// # Verified Properties
     /// ## Preconditions
@@ -321,29 +321,35 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
         let ghost initial_regions = *regions;
         let ghost initial_owner = *owner;
 
-        #[cfg(feature = "allow_panic")]
-        {
-            let guard_level = self.node.level();
-            match &new_child {
-                Child::PageTable(node) => {
-                    assert!(node.level() == guard_level - 1);
-                },
-                Child::Frame(_, level, _) => {
-                    assert!(*level == guard_level);
-                },
-                Child::None => {},
-            }
+        match &new_child {
+            Child::PageTable(node) => {
+                assert_eq!(
+                    #[verus_spec(with Tracked(None))]
+                    node.level(),
+                    (#[verus_spec(with Tracked(Some(regions.tracked_borrow_slot_owner(self.node.inner.start_paddr_spec()).metadata_perm.tracked_borrow())))]
+                    self.node.level()) - 1
+                );
+            },
+            Child::Frame(_, level, _) => {
+                assert_eq!(
+                    *level,
+                    #[verus_spec(with Tracked(Some(regions.tracked_borrow_slot_owner(self.node.inner.start_paddr_spec()).metadata_perm.tracked_borrow())))]
+                    self.node.level()
+                );
+            },
+            Child::None => {},
         }
 
         // SAFETY:
         //  - The PTE is not referenced by other `ChildRef`s (since we have `&mut self`).
         //  - The level matches the current node.
-        #[verus_spec(with Tracked(Some(regions.tracked_borrow_slot_owner(self.node.inner.start_paddr_spec()).metadata_perm.tracked_borrow())))]
-        let level = self.node.level();
-
         let old_child = unsafe {
             #[verus_spec(with Tracked(regions), Tracked(owner))]
-            Child::from_pte(self.pte, level)
+            Child::from_pte(
+                self.pte,
+                #[verus_spec(with Tracked(Some(regions.tracked_borrow_slot_owner(self.node.inner.start_paddr_spec()).metadata_perm.tracked_borrow())))]
+                self.node.level(),
+            )
         };
 
         if old_child.is_none() && !new_child.is_none() {
@@ -436,12 +442,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
                     }
                 };
             };
-            crate::specs::mm::page_table::node::owners::lemma_count_present_upto_update(
-                cp0,
-                NR_ENTRIES as int,
-                self.idx as int,
-                new_pte,
-            );
+            lemma_count_present_upto_update(cp0, NR_ENTRIES as int, self.idx as int, new_pte);
         }
 
         old_child
@@ -515,7 +516,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
                 &&& forall|i: int| 0 <= i < NR_ENTRIES ==>
                     (#[trigger] final(owner).children()[i])->0.value().path
                         == final(owner).value().path.push_tail(i)
-                &&& crate::specs::mm::page_table::allocated_empty_node_grandchildren_none(*final(owner))
+                &&& allocated_empty_node_grandchildren_none(*final(owner))
                 &&& forall|i: int| 0 <= i < NR_ENTRIES ==>
                     (#[trigger] final(owner).child(i)).value().parent_level
                         == final(owner).value().node().level()
@@ -616,20 +617,12 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
                 new_node_value.parent_level = level as PagingLevel;
                 new_node_value.path = old_path;
                 *owner = new_node_owner;
-                crate::specs::mm::page_table::tracked_rebase_freshly_allocated_children(
-                    owner,
-                    old_path,
-                );
+                tracked_rebase_freshly_allocated_children(owner, old_path);
                 let new_paddr = owner.value().meta_slot_paddr().unwrap();
                 let tracked new_meta_slot = regions.tracked_borrow_mut_slot_owner(new_paddr);
                 new_meta_slot.paths_in_pt = set![owner.value().path];
 
-                crate::specs::mm::page_table::node::owners::lemma_count_present_upto_update(
-                    cp0,
-                    NR_ENTRIES as int,
-                    self.idx as int,
-                    self.pte,
-                );
+                lemma_count_present_upto_update(cp0, NR_ENTRIES as int, self.idx as int, self.pte);
 
                 let f_nu = CursorOwner::<'rcu, C>::node_unlocked_except(
                     *guards,
@@ -644,21 +637,9 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
                     *regions,
                 );
 
-                crate::specs::mm::page_table::lemma_fresh_node_subtree_satisfies(
-                    *owner,
-                    owner.value().path,
-                    f_nu,
-                );
-                crate::specs::mm::page_table::lemma_fresh_node_subtree_satisfies(
-                    *owner,
-                    owner.value().path,
-                    f_ms,
-                );
-                crate::specs::mm::page_table::lemma_fresh_node_subtree_satisfies(
-                    *owner,
-                    owner.value().path,
-                    f_pt,
-                );
+                lemma_fresh_node_subtree_satisfies(*owner, owner.value().path, f_nu);
+                lemma_fresh_node_subtree_satisfies(*owner, owner.value().path, f_ms);
+                lemma_fresh_node_subtree_satisfies(*owner, owner.value().path, f_pt);
                 let pt = PageTableOwner(*owner);
                 pt.lemma_view_rec_contains(old_path);
             }
@@ -825,10 +806,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
         proof {
             let tracked new_value = new_owner.tracked_borrow_mut_value();
             new_value.path = owner.value().path;
-            crate::specs::mm::page_table::tracked_rebase_freshly_allocated_children(
-                &mut new_owner,
-                owner.value().path,
-            );
+            tracked_rebase_freshly_allocated_children(&mut new_owner, owner.value().path);
         }
         let paddr = new_page.start_paddr();
 
@@ -894,7 +872,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
                 pa == old(owner).value().frame().mapped_pa,
                 level == old(parent_owner).level(),
                 pa % page_size::<C>(level) == 0,
-                pa + page_size::<C>(level) <= MAX_PADDR,
+                pa + page_size::<C>(level) <= CurrentArch::ARCH_MAX_PADDR,
                 regions.inv(),
                 MetaSlot::claim_unused_slot_region_spec(
                     meta_to_frame(new_owner_meta_addr),
@@ -902,7 +880,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
                     *old(regions),
                     *regions,
                 ),
-                crate::specs::mm::page_table::allocated_empty_node_grandchildren_none(new_owner),
+                allocated_empty_node_grandchildren_none(new_owner),
                 forall|j: int|
                     0 <= j < i ==> #[trigger] new_owner.child(j).value().metaregion_sound(*regions),
                 parent_owner.inv(),
@@ -955,7 +933,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
                 C::lemma_page_table_config_constant_properties();
 
                 assert(new_owner.child(i as int).inv());
-                EntryOwner::huge_frame_split_child_at(owner.value(), *regions, i as usize);
+                lemma_split_leaf_range::<C>(pa, level, i as usize);
             }
 
             let small_pa = pa + i * page_size::<C>(level - 1);
@@ -1050,9 +1028,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
 
         let ghost initialized_owner = new_owner;
         proof {
-            assert(crate::specs::mm::page_table::allocated_empty_node_grandchildren_none(
-                initialized_owner,
-            ));
+            assert(allocated_empty_node_grandchildren_none(initialized_owner));
             assert forall|j: int| 0 <= j < NR_ENTRIES implies {
                 &&& #[trigger] initialized_owner.child(j).value().metaregion_sound(*regions)
                 &&& initialized_owner.child(j).value().is_frame()
@@ -1087,7 +1063,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
 
         let ghost regions_before_registration = *regions;
         proof {
-            crate::specs::mm::page_table::node::owners::lemma_count_present_upto_update(
+            lemma_count_present_upto_update(
                 old(parent_owner).children_perm.value(),
                 NR_ENTRIES as int,
                 self.idx as int,
@@ -1123,7 +1099,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
                 *old(regions),
                 *regions,
             );
-            crate::specs::mm::page_table::lemma_fresh_node_subtree_satisfies(
+            lemma_fresh_node_subtree_satisfies(
                 *owner,
                 owner.value().path,
                 CursorOwner::<'rcu, C>::node_unlocked_except(
@@ -1131,7 +1107,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
                     owner.value().node().slot_vaddr(),
                 ),
             );
-            crate::specs::mm::page_table::lemma_fresh_node_subtree_satisfies(
+            lemma_fresh_node_subtree_satisfies(
                 *owner,
                 owner.value().path,
                 PageTableOwner::<C>::metaregion_sound_pred(*regions),
@@ -1260,9 +1236,9 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
             forall|j: int| 0 <= j < NR_ENTRIES && j != idx ==>
                 #[trigger] final(parent_owner).children_perm.value()[j]
                     == old(parent_owner).children_perm.value()[j],
-            crate::specs::mm::page_table::node::owners::count_present(
+            count_present(
                 final(parent_owner).children_perm.value(),
-            ) == crate::specs::mm::page_table::node::owners::count_present(
+            ) == count_present(
                 old(parent_owner).children_perm.value(),
             ),
             op.ensures((old(owner).frame().prop,), final(owner).frame().prop),
@@ -1304,12 +1280,7 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
 
         proof {
             owner.tracked_set_frame_prop(new_prop);
-            crate::specs::mm::page_table::node::owners::lemma_count_present_upto_update(
-                cp_old,
-                NR_ENTRIES as int,
-                idx as int,
-                pte,
-            );
+            lemma_count_present_upto_update(cp_old, NR_ENTRIES as int, idx as int, pte);
         }
 
         pte
@@ -1418,18 +1389,17 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
     pub(in crate::mm) fn replace_child(&mut self, idx: usize, new_child: Child<C>) -> Child<C> {
         let ghost initial_regions = *regions;
         let ghost initial_owner = *owner;
-        #[cfg(feature = "allow_panic")]
-        {
-            let guard_level = self.level();
-            match &new_child {
-                Child::PageTable(node) => {
-                    assert!(node.level() == guard_level - 1);
-                },
-                Child::Frame(_, level, _) => {
-                    assert!(*level == guard_level);
-                },
-                Child::None => {},
-            }
+
+        #[verus_spec(with Tracked(Some(regions.tracked_borrow_slot_owner(self.inner.start_paddr_spec()).metadata_perm.tracked_borrow())))]
+        let guard_level = self.level();
+        match &new_child {
+            Child::PageTable(node) => {
+                assert!((#[verus_spec(with Tracked(None))] node.level()) == guard_level - 1);
+            },
+            Child::Frame(_, level, _) => {
+                assert!(*level == guard_level);
+            },
+            Child::None => {},
         }
 
         let pte = unsafe {
@@ -1479,12 +1449,7 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
         };
 
         proof {
-            crate::specs::mm::page_table::node::owners::lemma_count_present_upto_update(
-                cp0,
-                NR_ENTRIES as int,
-                idx as int,
-                new_pte,
-            );
+            lemma_count_present_upto_update(cp0, NR_ENTRIES as int, idx as int, new_pte);
             if new_owner.is_node() {
                 let paddr = new_owner.meta_slot_paddr().unwrap();
                 let tracked mut new_meta_slot = regions.tracked_borrow_mut_slot_owner(paddr);
@@ -1593,7 +1558,7 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
             forall|i: int| 0 <= i < NR_ENTRIES ==>
                 (#[trigger] final(owner).children()[i])->0.value().path
                     == final(owner).value().path.push_tail(i),
-            crate::specs::mm::page_table::allocated_empty_node_grandchildren_none(*final(owner)),
+            allocated_empty_node_grandchildren_none(*final(owner)),
             forall|i: int| 0 <= i < NR_ENTRIES ==>
                 (#[trigger] final(owner).children()[i])->0.value().parent_level
                     == final(owner).value().node().level(),
@@ -1697,22 +1662,14 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
         nr_children.write(Tracked(&mut parent_owner.meta_own.nr_children), old_nr_children + 1);
 
         proof {
-            crate::specs::mm::page_table::node::owners::lemma_count_present_upto_update(
-                cp0,
-                NR_ENTRIES as int,
-                idx as int,
-                new_pte,
-            );
+            lemma_count_present_upto_update(cp0, NR_ENTRIES as int, idx as int, new_pte);
             {
                 let tracked new_node_value = new_node_owner.tracked_borrow_mut_value();
                 new_node_value.parent_level = level as PagingLevel;
                 new_node_value.path = old_path;
             }
             *owner = new_node_owner;
-            crate::specs::mm::page_table::tracked_rebase_freshly_allocated_children(
-                owner,
-                old_path,
-            );
+            tracked_rebase_freshly_allocated_children(owner, old_path);
 
             let new_paddr = owner.value().meta_slot_paddr().unwrap();
             let tracked new_meta_slot = regions.tracked_borrow_mut_slot_owner(new_paddr);
@@ -1729,24 +1686,11 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
                 *regions,
             );
 
-            crate::specs::mm::page_table::lemma_fresh_node_subtree_satisfies(
-                *owner,
-                owner.value().path,
-                f_nu,
-            );
-            crate::specs::mm::page_table::lemma_fresh_node_subtree_satisfies(
-                *owner,
-                owner.value().path,
-                f_ms,
-            );
-            crate::specs::mm::page_table::lemma_fresh_node_subtree_satisfies(
-                *owner,
-                owner.value().path,
-                f_pt,
-            );
+            lemma_fresh_node_subtree_satisfies(*owner, owner.value().path, f_nu);
+            lemma_fresh_node_subtree_satisfies(*owner, owner.value().path, f_ms);
+            lemma_fresh_node_subtree_satisfies(*owner, owner.value().path, f_pt);
             let pt = PageTableOwner(*owner);
-            assert forall|m: crate::specs::mm::page_table::Mapping|
-                pt.view_rec(old_path).contains(m) implies false by {
+            assert forall|m: Mapping| pt.view_rec(old_path).contains(m) implies false by {
                 let i = pt.view_rec_contains_choose(old_path, m);
             };
         }
@@ -1828,12 +1772,7 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
         };
 
         proof {
-            crate::specs::mm::page_table::node::owners::lemma_count_present_upto_update(
-                cp0,
-                NR_ENTRIES as int,
-                idx as int,
-                new_pte,
-            );
+            lemma_count_present_upto_update(cp0, NR_ENTRIES as int, idx as int, new_pte);
         }
     }
 }

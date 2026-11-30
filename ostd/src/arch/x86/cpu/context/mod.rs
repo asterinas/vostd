@@ -22,7 +22,6 @@ use crate::{
 use alloc::boxed::Box;
 use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};
 
-/*use bitflags_upstream::bitflags;*/
 /*use cfg_if::cfg_if;*/
 use log::debug;
 use ostd_pod::Pod;
@@ -414,7 +413,8 @@ pub struct RawPageFaultInfo {
     pub addr: Vaddr,
 }
 
-bitflags! {
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     /// Page Fault error code. Following the Intel Architectures Software Developer's Manual Volume 3
     pub struct PageFaultErrorCode : usize{
         /// 0 if no translation for the linear address.
@@ -782,7 +782,7 @@ impl FpuContext {
         Self {
             xsave_area: Box::new(
                 #[verus_spec(with Tracked(cpu), Tracked(init))]
-                self::XSaveArea::new(),
+                XSaveArea::new(),
             ),
             area_size,
         }
@@ -862,7 +862,7 @@ impl FpuContext {
     )]
     pub fn default() -> Self {
         #[verus_spec(with Tracked(cpu), Tracked(init))]
-        self::FpuContext::new()
+        FpuContext::new()
     }
 }
 
@@ -901,7 +901,7 @@ impl FpuContext {
         }
         let mut xsave_area = Box::new(
             #[verus_spec(with Tracked(cpu), Tracked(init))]
-            self::XSaveArea::new(),
+            XSaveArea::new(),
         );
         xsave_area.fxsave_area = self.xsave_area.fxsave_area;
         xsave_area.features = self.xsave_area.features;
