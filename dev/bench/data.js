@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796022481654,
+  "lastUpdate": 1796027902417,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -16320,6 +16320,96 @@ window.BENCHMARK_DATA = {
             "value": 1158628,
             "unit": "rlimit",
             "extra": "smt-run=401ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "liudugang@szu.edu.cn",
+            "name": "DID-Lab-SZU",
+            "username": "DID-Lab-SZU"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2fcc60c49df6a03542d746669d41bd7867157c71",
+          "message": "Sync linux-bzimage builder with Asterinas main and migrate its proofs (#1013)\n\n* Sync the linux-bzimage builder with Asterinas main\n\n* Clarify Origin Rust comments for PE flags\n\n* Remove unused bytemuck dependency and specification\n\n---------\n\nCo-authored-by: uuu <3100141307@qq.com>",
+          "timestamp": "2026-11-30T16:29:10+08:00",
+          "tree_id": "51a1cd44d5d6ecf1db8dd45f471fcb9a7cd3e853",
+          "url": "https://github.com/asterinas/vostd/commit/2fcc60c49df6a03542d746669d41bd7867157c71"
+        },
+        "date": 1796027901903,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1087894902,
+            "unit": "rlimit",
+            "extra": "verified=4892 errors=0 smt-run=293,456ms wall=216,949ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 379923467,
+            "unit": "rlimit",
+            "extra": "smt-run=114,429ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 140956232,
+            "unit": "rlimit",
+            "extra": "smt-run=36,546ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 102560514,
+            "unit": "rlimit",
+            "extra": "smt-run=16,981ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25123617,
+            "unit": "rlimit",
+            "extra": "smt-run=2,902ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8696581,
+            "unit": "rlimit",
+            "extra": "smt-run=1,864ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 7914703,
+            "unit": "rlimit",
+            "extra": "smt-run=1,257ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3166116,
+            "unit": "rlimit",
+            "extra": "smt-run=753ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=633ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1910601,
+            "unit": "rlimit",
+            "extra": "smt-run=616ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1158628,
+            "unit": "rlimit",
+            "extra": "smt-run=294ms"
           }
         ]
       }
