@@ -38,8 +38,8 @@
 //! Note that data races on untyped memory are explicitly allowed (since pages can be mapped to
 //! user space, making it impossible to avoid data races). However, they may produce erroneous
 //! results, such as unexpected bytes being copied, but do not cause soundness problems.
-use vstd::{arithmetic::power2::is_pow2, prelude::*};
-use vstd_extra::{assert, ownership::Inv, panic::allowed_to_panic_if};
+use vstd::{arithmetic::power2::is_pow2, math::min, prelude::*};
+use vstd_extra::ownership::Inv;
 
 pub use crate::specs::mm::io::{
     VmIoMemView, VmIoOwner, axiom_kernel_mem_view, axiom_slice_in_kernel,
@@ -322,13 +322,13 @@ impl<'a> VmWriter<'a, Infallible> {
             final(owner).inv(),
             final(self).wf(*final(owner)),
             final(owner).has_write_view(),
-            old(self).avail() >= core::mem::size_of::<T>() ==> r is Ok,
-            old(self).avail() < core::mem::size_of::<T>()
+            old(self).avail() >= size_of::<T>() ==> r is Ok,
+            old(self).avail() < size_of::<T>()
                 ==> r == Err(Error::InvalidArgs),
             match r {
                 Ok(_) => {
-                    &&& final(self).avail() == old(self).avail() - core::mem::size_of::<T>()
-                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + core::mem::size_of::<T>()
+                    &&& final(self).avail() == old(self).avail() - size_of::<T>()
+                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + size_of::<T>()
                 },
                 Err(_) => {
                     &&& *old(self) == *final(self)
@@ -337,7 +337,7 @@ impl<'a> VmWriter<'a, Infallible> {
             }
     )]
     pub fn write_val<T: Pod>(&mut self, new_val: &T) -> Result<()> {
-        let len = core::mem::size_of::<T>();
+        let len = size_of::<T>();
         if self.avail() < len {
             return Err(Error::InvalidArgs);
         }
@@ -354,8 +354,8 @@ impl<'a> VmWriter<'a, Infallible> {
     /// Panic condition for [`Self::fill`]: either the cursor isn't aligned
     /// for `T`, or the available space isn't a multiple of `size_of::<T>()`.
     pub open spec fn fill_panic_condition<T>(self) -> bool {
-        ||| self.cursor.vaddr as int % core::mem::align_of::<T>() as int != 0
-        ||| (self.end.vaddr - self.cursor.vaddr) % core::mem::size_of::<T>() as int != 0
+        ||| self.cursor.vaddr as int % align_of::<T>() as int != 0
+        ||| (self.end.vaddr - self.cursor.vaddr) % size_of::<T>() as int != 0
     }
 
     /// Fills the available space by repeatedly writing the same `Pod` value.
@@ -373,14 +373,13 @@ impl<'a> VmWriter<'a, Infallible> {
             old(self).inv(),
             old(self).wf(*old(writer_owner)),
             old(writer_owner).has_write_view(),
-            core::mem::size_of::<T>() > 0,
-            core::mem::align_of::<T>() > 0,
-            core::mem::size_of::<T>() % core::mem::align_of::<T>() == 0,
-            allowed_to_panic_if(old(self).fill_panic_condition::<T>()),
+            size_of::<T>() > 0,
+            align_of::<T>() > 0,
+            size_of::<T>() % align_of::<T>() == 0,
+            !old(self).fill_panic_condition::<T>(),
         ensures
             final(self).inv(),
             final(self).wf(*final(writer_owner)),
-            !old(self).fill_panic_condition::<T>(),
             final(self).cursor == old(self).end,
             final(self).end == old(self).end,
             // writer_owner: fully advanced past the filled region.
@@ -393,15 +392,15 @@ impl<'a> VmWriter<'a, Infallible> {
             reader_owner@.has_read_view(),
             reader_owner@.is_kernel == old(writer_owner).is_kernel,
             // Return value: exactly `avail / size_of::<T>()` elements written.
-            r * core::mem::size_of::<T>() == old(self).avail(),
+            r * size_of::<T>() == old(self).avail(),
     )]
     pub fn fill<T: Pod>(&mut self, value: T) -> usize {
         let cursor = self.cursor.cast::<T>();
         assert!(cursor.is_aligned());
 
         let avail = self.avail();
-        assert!(avail % core::mem::size_of::<T>() == 0);
-        let len = core::mem::size_of::<T>();
+        assert!(avail % size_of::<T>() == 0);
+        let len = size_of::<T>();
         let written_num = avail / len;
         proof {
             // (avail / len) * len == avail when avail % len == 0 and len > 0.
@@ -436,15 +435,15 @@ impl<'a> VmWriter<'a, Infallible> {
                 self.cursor.range@ == cursor_range,
                 end - start == avail,
                 avail == written_num * len,
-                len == core::mem::size_of::<T>(),
+                len == size_of::<T>(),
                 len > 0,
-                core::mem::align_of::<T>() > 0,
-                len % core::mem::align_of::<T>() == 0,
-                start % core::mem::align_of::<T>() == 0,
+                align_of::<T>() > 0,
+                len % align_of::<T>() == 0,
+                start % align_of::<T>() == 0,
                 cursor_i.range@ == cursor_range,
                 cursor_i.vaddr == start + i * len,
                 cursor_i.vaddr <= end,
-                cursor_i.vaddr % core::mem::align_of::<T>() == 0,
+                cursor_i.vaddr % align_of::<T>() == 0,
                 i <= written_num,
                 mv.mappings == mv_pre.mappings,
                 forall|va: usize|
@@ -473,8 +472,8 @@ impl<'a> VmWriter<'a, Infallible> {
             cursor_i = cursor_i.wrapping_add(len);
             i = i + 1;
             proof {
-                assert((start + i * len) % core::mem::align_of::<T>() as int == 0) by {
-                    let a = core::mem::align_of::<T>() as int;
+                assert((start + i * len) % align_of::<T>() as int == 0) by {
+                    let a = align_of::<T>() as int;
                     assert(a > 0);
                     let q_start = start as int / a;
                     let q_len = len as int / a;
@@ -550,11 +549,11 @@ impl<'a> VmWriter<'a, Infallible> {
             final(owner_r).inv(),
             final(self).wf(*final(owner_w)),
             final(reader).wf(*final(owner_r)),
-            r == vstd::math::min(old(self).avail() as int, old(reader).remain() as int),
-            final(self).avail() == old(self).avail() - r as usize,
-            final(self).cursor.vaddr == old(self).cursor.vaddr + r as usize,
-            final(reader).remain() == old(reader).remain() - r as usize,
-            final(reader).cursor.vaddr == old(reader).cursor.vaddr + r as usize,
+            r == min(old(self).avail() as int, old(reader).remain() as int),
+            final(self).avail() == old(self).avail() - r,
+            final(self).cursor.vaddr == old(self).cursor.vaddr + r,
+            final(reader).remain() == old(reader).remain() - r,
+            final(reader).cursor.vaddr == old(reader).cursor.vaddr + r,
             final(owner_w).has_write_view(),
             final(owner_r).read_view_initialized(),
     )]
@@ -594,24 +593,30 @@ impl<'a> VmWriter<'a, Infallible> {
             old(owner).has_write_view(),
             // The runtime `assert!(cursor.is_aligned())` diverges unless the
             // cursor is aligned for `T`.
-            allowed_to_panic_if(old(self).cursor.vaddr % core::mem::align_of::<T>() != 0),
+            old(self).cursor.vaddr % align_of::<T>() == 0,
         ensures
             final(self).inv(),
             final(owner).inv(),
             final(self).wf(*final(owner)),
             match r {
                 Ok(_) => {
-                    &&& old(self).cursor.vaddr % core::mem::align_of::<T>() == 0
-                    &&& final(self).avail() == old(self).avail() - core::mem::size_of::<T>()
-                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + core::mem::size_of::<T>()
+                    &&& old(self).cursor.vaddr % align_of::<T>() == 0
+                    &&& final(self).avail() == old(self).avail() - size_of::<T>()
+                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + size_of::<T>()
                 },
                 Err(_) => {
                     *old(self) == *final(self)
                 },
-            }
+            },
+        returns
+            if old(self).avail() < size_of::<T>() {
+                Err(Error::InvalidArgs)
+            } else {
+                Ok(())
+            },
     )]
     pub fn write_once<T: PodOnce>(&mut self, new_val: &T) -> Result<()> {
-        if self.avail() < core::mem::size_of::<T>() {
+        if self.avail() < size_of::<T>() {
             return Err(Error::InvalidArgs);
         }
         let cursor = self.cursor.cast::<T>();
@@ -625,7 +630,7 @@ impl<'a> VmWriter<'a, Infallible> {
         // and that the cursor is properly aligned with respect to the type `T`. All other safety
         // requirements are the same as for `Self::write`.
 
-        let len = core::mem::size_of::<T>();
+        let len = size_of::<T>();
         let tracked mut mem_dst = match owner.mem_view.tracked_take() {
             VmIoMemView::WriteView(mv) => mv,
             _ => { proof_from_false() },
@@ -634,7 +639,7 @@ impl<'a> VmWriter<'a, Infallible> {
         proof {
             assert forall|i: usize|
                 #![trigger mem_dst.addr_transl(i)]
-                self.cursor.vaddr <= i < self.cursor.vaddr + core::mem::size_of::<T>() implies {
+                self.cursor.vaddr <= i < self.cursor.vaddr + size_of::<T>() implies {
                 mem_dst.addr_transl(i) is Some
             } by {}
         }
@@ -797,14 +802,14 @@ impl<'a> VmReader<'a, Infallible> {
             final(writer).inv(),
             final(self).wf(*final(owner_r)),
             final(writer).wf(*final(owner_w)),
-            r == vstd::math::min(old(self).remain() as int, old(writer).avail() as int),
-            final(self).remain() == old(self).remain() - r as usize,
-            final(self).cursor.vaddr == old(self).cursor.vaddr + r as usize,
-            final(writer).avail() == old(writer).avail() - r as usize,
-            final(writer).cursor.vaddr == old(writer).cursor.vaddr + r as usize,
+            r == min(old(self).remain() as int, old(writer).avail() as int),
+            final(self).remain() == old(self).remain() - r,
+            final(self).cursor.vaddr == old(self).cursor.vaddr + r,
+            final(writer).avail() == old(writer).avail() - r,
+            final(writer).cursor.vaddr == old(writer).cursor.vaddr + r,
             consumed_w@.inv(),
             consumed_w@.range.start == old(owner_w).range.start,
-            consumed_w@.range.end == old(owner_w).range.start + r as usize,
+            consumed_w@.range.end == old(owner_w).range.start + r,
             consumed_w@.has_write_view(),
             final(owner_w).has_write_view(),
             final(owner_r).read_view_initialized(),
@@ -897,13 +902,13 @@ impl<'a> VmReader<'a, Infallible> {
             final(owner).inv(),
             final(self).wf(*final(owner)),
             final(owner).read_view_initialized(),
-            old(self).remain() >= core::mem::size_of::<T>() ==> r is Ok,
-            old(self).remain() < core::mem::size_of::<T>()
+            old(self).remain() >= size_of::<T>() ==> r is Ok,
+            old(self).remain() < size_of::<T>()
                 ==> r == Err(Error::InvalidArgs),
             match r {
                 Ok(_) => {
-                    &&& final(self).remain() == old(self).remain() - core::mem::size_of::<T>()
-                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + core::mem::size_of::<T>()
+                    &&& final(self).remain() == old(self).remain() - size_of::<T>()
+                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + size_of::<T>()
                 },
                 Err(_) => {
                     &&& *old(self) == *final(self)
@@ -912,7 +917,7 @@ impl<'a> VmReader<'a, Infallible> {
             }
     )]
     pub fn read_val<T: Pod>(&mut self) -> Result<T> {
-        let len = core::mem::size_of::<T>();
+        let len = size_of::<T>();
         if self.remain() < len {
             Err(Error::InvalidArgs)
         } else {
@@ -957,36 +962,36 @@ impl<'a> VmReader<'a, Infallible> {
             old(self).inv(),
             old(self).wf(*old(owner)),
             old(owner).read_view_initialized(),
-            allowed_to_panic_if(old(self).cursor.vaddr % core::mem::align_of::<T>() != 0),
+            old(self).cursor.vaddr % align_of::<T>() == 0,
         ensures
             final(self).inv(),
             final(owner).inv(),
             final(self).wf(*final(owner)),
             final(owner).read_view_initialized(),
-            old(self).remain() >= core::mem::size_of::<T>() ==> r is Ok,
-            old(self).remain() < core::mem::size_of::<T>()
+            old(self).remain() >= size_of::<T>() ==> r is Ok,
+            old(self).remain() < size_of::<T>()
                 ==> r == Err(Error::InvalidArgs),
             final(self).end == old(self).end,
             final(self).ghost_id == old(self).ghost_id,
             match r {
                 Ok(v) => {
-                    &&& old(self).cursor.vaddr % core::mem::align_of::<T>() == 0
-                    &&& final(self).remain() == old(self).remain() - core::mem::size_of::<T>()
-                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + core::mem::size_of::<T>()
+                    &&& old(self).cursor.vaddr % align_of::<T>() == 0
+                    &&& final(self).remain() == old(self).remain() - size_of::<T>()
+                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + size_of::<T>()
                     &&& ostd_pod::pod_bytes::<T>(v)
-                        == crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner))
-                            .read_bytes(old(self).cursor.vaddr, core::mem::size_of::<T>())
+                        == VmIoOwner::read_view_of(*old(owner))
+                            .read_bytes(old(self).cursor.vaddr, size_of::<T>())
                     &&& forall|va: usize|
-                        #![trigger crate::specs::mm::io::VmIoOwner::read_view_of(*final(owner)).read(va)]
+                        #![trigger VmIoOwner::read_view_of(*final(owner)).read(va)]
                         final(self).cursor.vaddr <= va < old(self).end.vaddr
-                        && crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner)).addr_transl(va) is Some
-                        && crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner)).memory.contains_key(
-                            (crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner)).addr_transl(va)->0).0
+                        && VmIoOwner::read_view_of(*old(owner)).addr_transl(va) is Some
+                        && VmIoOwner::read_view_of(*old(owner)).memory.contains_key(
+                            (VmIoOwner::read_view_of(*old(owner)).addr_transl(va)->0).0
                         ) ==> {
-                            &&& crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner)).addr_transl(va)
-                                == crate::specs::mm::io::VmIoOwner::read_view_of(*final(owner)).addr_transl(va)
-                            &&& crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner)).read(va)
-                                == crate::specs::mm::io::VmIoOwner::read_view_of(*final(owner)).read(va)
+                            &&& VmIoOwner::read_view_of(*old(owner)).addr_transl(va)
+                                == VmIoOwner::read_view_of(*final(owner)).addr_transl(va)
+                            &&& VmIoOwner::read_view_of(*old(owner)).read(va)
+                                == VmIoOwner::read_view_of(*final(owner)).read(va)
                         }
                 },
                 Err(_) => {
@@ -996,7 +1001,7 @@ impl<'a> VmReader<'a, Infallible> {
             }
     )]
     pub fn read_once<T: PodOnce>(&mut self) -> Result<T> {
-        if self.remain() < core::mem::size_of::<T>() {
+        if self.remain() < size_of::<T>() {
             return Err(Error::InvalidArgs);
         }
         let cursor = self.cursor.cast::<T>();
@@ -1014,7 +1019,7 @@ impl<'a> VmReader<'a, Infallible> {
         proof {
             assert forall|i: usize|
                 #![trigger mem_src.addr_transl(i)]
-                self.cursor.vaddr <= i < self.cursor.vaddr + core::mem::size_of::<T>() implies {
+                self.cursor.vaddr <= i < self.cursor.vaddr + size_of::<T>() implies {
                 &&& mem_src.addr_transl(i) is Some
                 &&& mem_src.memory.contains_key(mem_src.addr_transl(i).unwrap().0)
                 &&& mem_src.memory[mem_src.addr_transl(i).unwrap().0].contents[mem_src.addr_transl(
@@ -1024,10 +1029,10 @@ impl<'a> VmReader<'a, Infallible> {
         }
         #[allow(unused_unsafe)]
         let val = unsafe { self.cursor.read_volatile::<T>(Tracked(mem_src)) };
-        self.cursor = self.cursor.wrapping_add(core::mem::size_of::<T>());
+        self.cursor = self.cursor.wrapping_add(size_of::<T>());
 
         proof {
-            owner.advance(core::mem::size_of::<T>());
+            owner.advance(size_of::<T>());
         }
 
         Ok(val)
@@ -1036,8 +1041,12 @@ impl<'a> VmReader<'a, Infallible> {
 
 #[verus_verify]
 impl<'a> VmReader<'a, Fallible> {
-    /// Constructs a [`VmReader`] from a pointer and a length, which represents
-    /// a memory range in USER space.
+    /// Constructs a `VmReader` from a pointer and a length, which represents
+    /// a memory range in user space.
+    ///
+    /// # Safety
+    ///
+    /// The virtual address range `ptr..ptr + len` must be in user space.
     ///
     /// # Verified Properties
     /// ## Preconditions
@@ -1093,18 +1102,18 @@ impl<'a> VmReader<'a, Fallible> {
             final(self).end == old(self).end,
             final(self).ghost_id == old(self).ghost_id,
             final(self).cursor.range == old(self).cursor.range,
-            old(self).remain() < core::mem::size_of::<T>()
+            old(self).remain() < size_of::<T>()
                 ==> r == Err(Error::InvalidArgs),
             match r {
                 Ok(_) => {
-                    &&& final(self).remain() == old(self).remain() - core::mem::size_of::<T>()
-                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + core::mem::size_of::<T>()
+                    &&& final(self).remain() == old(self).remain() - size_of::<T>()
+                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + size_of::<T>()
                 },
                 Err(_) => *final(self) == *old(self),
             },
     )]
     pub fn read_val<T: Pod>(&mut self) -> Result<T> {
-        let len = core::mem::size_of::<T>();
+        let len = size_of::<T>();
         if self.remain() < len {
             Err(Error::InvalidArgs)
         } else {
@@ -1143,8 +1152,16 @@ impl<'a> VmReader<'a, Fallible> {
             final(self).end == old(self).end,
             final(self).ghost_id == old(self).ghost_id,
             final(self).cursor.range == old(self).cursor.range,
-            r matches Ok(collected) ==> collected.len() == old(self).remain(),
-            r is Err ==> *final(self) == *old(self),
+            match r {
+                Ok(collected) => {
+                    &&& collected.len() == old(self).remain()
+                    &&& final(self).cursor == old(self).end
+                },
+                Err(err) => {
+                    &&& err == Error::PageFault
+                    &&& *final(self) == *old(self)
+                },
+            },
     )]
     pub fn collect(&mut self) -> Result<alloc::vec::Vec<u8>> {
         let len = self.remain();
@@ -1289,6 +1306,63 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
             ),
     ;
 
+    /// Reads a specified number of bytes at a specified offset into a given buffer.
+    ///
+    /// # No short reads
+    ///
+    /// Similar to [`read`].
+    ///
+    /// [`read`]: VmIo::read
+    fn read_bytes(&self, offset: usize, buf: &mut [u8], Tracked(owner): Tracked<&mut P>) -> (r:
+        Result<()>)
+        requires
+            !Self::obeys_vmio_read_requires(),
+    {
+        proof_decl! {
+            let tracked mut writer_own_inner: VmIoOwner;
+        }
+        #[verus_spec(with => Tracked(writer_own_inner))]
+        let infallible_writer = VmWriter::from(buf);
+        let mut writer = infallible_writer.to_fallible();
+        self.read(offset, &mut writer, Tracked(&mut writer_own_inner), Tracked(owner))
+    }
+
+    /// Reads a value of a specified type at a specified offset.
+    fn read_val<T: Pod>(&self, offset: usize, Tracked(owner): Tracked<&mut P>) -> (r: Result<T>)
+        requires
+            !Self::obeys_vmio_read_requires(),
+    {
+        let mut val = T::new_uninit();
+        match self.read_bytes(offset, val.as_bytes_mut(), Tracked(owner)) {
+            Ok(_) => Ok(val),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Reads a slice of a specified type at a specified offset.
+    ///
+    /// # No short reads
+    ///
+    /// Similar to [`read`].
+    ///
+    /// [`read`]: VmIo::read
+    fn read_slice<T: Pod>(
+        &self,
+        offset: usize,
+        slice: &mut [T],
+        Tracked(owner): Tracked<&mut P>,
+    ) -> (r: Result<()>)
+        requires
+            !Self::obeys_vmio_read_requires(),
+    {
+        let len_in_bytes = size_of_val(slice);
+        let ptr = slice.as_mut_ptr() as *mut u8;
+        // SAFETY: the slice can be transmuted to a writable byte slice since
+        // the elements are all Plain-Old-Data (Pod) types.
+        let buf = unsafe { core::slice::from_raw_parts_mut(ptr, len_in_bytes) };
+        self.read_bytes(offset, buf, Tracked(owner))
+    }
+
     /// Writes all data from a given `VmReader` at a specified offset.
     ///
     /// # No short writes
@@ -1325,62 +1399,13 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
             ),
     ;
 
-    /// Reads a specified number of bytes at a specified offset into a given buffer.
-    ///
-    /// Wraps `buf` in a [`VmWriter`] (whose tracked owner is minted internally
-    /// from the slice via [`VmWriter::from`]) and delegates to [`Self::read`].
-    /// The shallow contract here only forwards the result; impls with non-trivial
-    /// `read_requires` must override.
-    fn read_bytes(&self, offset: usize, buf: &mut [u8], Tracked(owner): Tracked<&mut P>) -> (r:
-        Result<()>)
-        requires
-            !Self::obeys_vmio_read_requires(),
-    {
-        proof_decl! {
-            let tracked mut writer_own_inner: VmIoOwner;
-        }
-        #[verus_spec(with => Tracked(writer_own_inner))]
-        let infallible_writer = VmWriter::from(buf);
-        let mut writer = infallible_writer.to_fallible();
-        self.read(offset, &mut writer, Tracked(&mut writer_own_inner), Tracked(owner))
-    }
-
-    /// Reads a value of a specified type at a specified offset.
-    fn read_val<T: Pod>(&self, offset: usize, Tracked(owner): Tracked<&mut P>) -> (r: Result<T>)
-        requires
-            !Self::obeys_vmio_read_requires(),
-    {
-        let mut val = T::new_uninit();
-        match self.read_bytes(offset, val.as_bytes_mut(), Tracked(owner)) {
-            Ok(_) => Ok(val),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Reads a slice of a specified type at a specified offset.
-    fn read_slice<T: Pod>(
-        &self,
-        offset: usize,
-        slice: &mut [T],
-        Tracked(owner): Tracked<&mut P>,
-    ) -> (r: Result<()>)
-        requires
-            !Self::obeys_vmio_read_requires(),
-    {
-        let len_in_bytes = core::mem::size_of_val(slice);
-        let ptr = slice.as_mut_ptr() as *mut u8;
-        // SAFETY: the slice can be transmuted to a writable byte slice since
-        // the elements are all Plain-Old-Data (Pod) types.
-        let buf = unsafe { core::slice::from_raw_parts_mut(ptr, len_in_bytes) };
-        self.read_bytes(offset, buf, Tracked(owner))
-    }
-
     /// Writes a specified number of bytes from a given buffer at a specified offset.
     ///
-    /// Wraps `buf` in a [`VmReader`] (whose tracked owner is minted internally
-    /// from the slice via [`VmReader::from`]) and delegates to [`Self::write`].
-    /// The shallow contract here only forwards the result; impls with non-trivial
-    /// `write_requires` must override.
+    /// # No short writes
+    ///
+    /// Similar to [`write`].
+    ///
+    /// [`write`]: VmIo::write
     fn write_bytes(&self, offset: usize, buf: &[u8], Tracked(owner): Tracked<&mut P>) -> (r: Result<
         (),
     >)
@@ -1406,6 +1431,12 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
     }
 
     /// Writes a slice of a specified type at a specified offset.
+    ///
+    /// # No short write
+    ///
+    /// Similar to [`write`].
+    ///
+    /// [`write`]: VmIo::write
     fn write_slice<T: Pod>(
         &self,
         offset: usize,
@@ -1415,7 +1446,7 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
         requires
             !Self::obeys_vmio_write_requires(),
     {
-        let len_in_bytes = core::mem::size_of_val(slice);
+        let len_in_bytes = size_of_val(slice);
         let ptr = slice.as_ptr() as *const u8;
         // SAFETY: the slice can be transmuted to a readable byte slice since
         // the elements are all Plain-Old-Data (Pod) types.
@@ -1423,26 +1454,37 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
         self.write_bytes(offset, buf, Tracked(owner))
     }
 
-    /// Writes a sequence of values given by an iterator (`iter`) from the
-    /// specified offset (`offset`).
+    /// Writes a sequence of values given by an iterator (`iter`) from the specified offset (`offset`).
     ///
-    /// Stops on iterator exhaustion or write error. Returns `Ok(nr_written)`
-    /// if at least one value was written; only the first-call error path
-    /// surfaces as `Err`.
+    /// The write process stops until the VM object does not have enough remaining space
+    /// or the iterator returns `None`. If any value is written, the function returns `Ok(nr_written)`,
+    /// where `nr_written` is the number of the written values.
     ///
-    /// `align` rounds the offset and item size up: `0`/`1` means no padding,
-    /// otherwise must be a power of two. Bad `align` panics at runtime — this
-    /// is captured as a *post-condition*, not a pre-condition, since the panic
-    /// is what enforces it.
+    /// The offset of every value written by this method is aligned to the `align`-byte boundary.
+    /// Naturally, when `align` equals to `0` or `1`, then the argument takes no effect:
+    /// the values will be written in the most compact way.
     ///
-    /// Preconditions left for the caller:
-    /// - `offset + (align - 1)` and `size_of::<T>() + (align - 1)` don't overflow
-    ///   (so the post-panic call to `align_up` is safe).
+    /// # Example
+    ///
+    /// Initializes an VM object with the same value can be done easily with `write_values`.
+    ///
+    /// ```
+    /// use core::iter::self;
+    ///
+    /// let _nr_values = vm_obj.write_vals(0, iter::repeat(0_u32), 0).unwrap();
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// This method panics if `align` is greater than two,
+    /// but not a power of two, in release mode.
+    ///
+    /// # Verified Properties
+    /// ## Preconditions
+    /// - If `align > 1`, it must be a power of two, and both
+    ///   `offset + (align - 1)` and `size_of::<T>() + (align - 1)` must fit in `usize`.
     /// - The supplied iterator obeys Verus' prophetic iterator laws and provides
-    ///   a `decrease` measure (true for slice iterators, `repeat_n`, and the
-    ///   stdlib iterator combinators ostd uses).
-    /// - `self`'s impl has no custom `write_requires` (use the override route
-    ///   for impls that do).
+    ///   a `decrease` measure.
     fn write_vals<
         'a,
         T: Pod + 'a,
@@ -1452,24 +1494,20 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
     >)
         requires
             !Self::obeys_vmio_write_requires(),
-            offset + align <= usize::MAX,
-            core::mem::size_of::<T>() + align <= usize::MAX,
+            align > 1 ==> {
+                &&& is_pow2(align as int)
+                &&& offset + (align - 1) <= usize::MAX
+                &&& size_of::<T>() + (align - 1) <= usize::MAX
+            },
             iter.obeys_prophetic_iter_laws(),
             iter.decrease() is Some,
-            // `align_up` (called for `align > 1`) diverges unless `align`
-            // is a power of two.
-            allowed_to_panic_if(!(align <= 1 || is_pow2(align as int))),
-        ensures
-            align <= 1 || is_pow2(align as int),
     {
         use ::align_ext::AlignExt;
         let mut nr_written: usize = 0;
-        // `align_up` itself panics on invalid `align`, so reaching the post-`else`
-        // statements gives us the post-condition for free.
         let (mut offset, item_size) = if align <= 1 {
-            (offset, core::mem::size_of::<T>())
+            (offset, size_of::<T>())
         } else {
-            (offset.align_up(align), core::mem::size_of::<T>().align_up(align))
+            (offset.align_up(align), size_of::<T>().align_up(align))
         };
         let mut iter = iter;
         loop
@@ -1674,7 +1712,7 @@ impl<Fallibility> VmReader<'_, Fallibility> {
     /// reborrow tracking.
     #[verus_spec(
         with
-            Tracked(owner): Tracked<&mut crate::specs::mm::io::VmIoOwner>,
+            Tracked(owner): Tracked<&mut VmIoOwner>,
         requires
             old(self).inv(),
             old(self).wf(*old(owner)),
@@ -1690,18 +1728,18 @@ impl<Fallibility> VmReader<'_, Fallibility> {
             final(self).end == old(self).end,
             final(self).ghost_id == old(self).ghost_id,
 
-            old(owner).mem_view matches Some(crate::specs::mm::io::VmIoMemView::ReadView(_)) ==>
+            old(owner).mem_view matches Some(VmIoMemView::ReadView(_)) ==>
                 forall|va: usize|
-                    #![trigger crate::specs::mm::io::VmIoOwner::read_view_of(*final(owner)).read(va)]
+                    #![trigger VmIoOwner::read_view_of(*final(owner)).read(va)]
                     final(self).cursor.vaddr <= va < old(self).end.vaddr
-                    && crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner)).addr_transl(va) is Some
-                    && crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner)).memory.contains_key(
-                            (crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner)).addr_transl(va)->0).0
+                    && VmIoOwner::read_view_of(*old(owner)).addr_transl(va) is Some
+                    && VmIoOwner::read_view_of(*old(owner)).memory.contains_key(
+                            (VmIoOwner::read_view_of(*old(owner)).addr_transl(va)->0).0
                     ) ==> {
-                        &&& crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner)).addr_transl(va)
-                            == crate::specs::mm::io::VmIoOwner::read_view_of(*final(owner)).addr_transl(va)
-                        &&& crate::specs::mm::io::VmIoOwner::read_view_of(*old(owner)).read(va)
-                            == crate::specs::mm::io::VmIoOwner::read_view_of(*final(owner)).read(va)
+                        &&& VmIoOwner::read_view_of(*old(owner)).addr_transl(va)
+                            == VmIoOwner::read_view_of(*final(owner)).addr_transl(va)
+                        &&& VmIoOwner::read_view_of(*old(owner)).read(va)
+                            == VmIoOwner::read_view_of(*final(owner)).read(va)
                     },
     )]
     pub fn skip_in_place(&mut self, nbytes: usize) {
@@ -1808,8 +1846,15 @@ impl<'a, Fallibility> VmWriter<'a, Fallibility> {
 
 #[verus_verify]
 impl<'a> VmWriter<'a, Fallible> {
-    /// Constructs a [`VmWriter`] from a pointer and a length, which represents
-    /// a memory range in USER space.
+    /// Constructs a `VmWriter` from a pointer and a length, which represents
+    /// a memory range in user space.
+    ///
+    /// The current context should be consistently associated with valid user space during the
+    /// entire lifetime `'a`. This is for correct semantics and is not a safety requirement.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must be in user space for `len` bytes.
     ///
     /// # Verified Properties
     /// ## Preconditions
@@ -1868,18 +1913,18 @@ impl<'a> VmWriter<'a, Fallible> {
             final(self).end == old(self).end,
             final(self).ghost_id == old(self).ghost_id,
             final(self).cursor.range == old(self).cursor.range,
-            old(self).avail() < core::mem::size_of::<T>()
+            old(self).avail() < size_of::<T>()
                 ==> r == Err(Error::InvalidArgs),
             match r {
                 Ok(_) => {
-                    &&& final(self).avail() == old(self).avail() - core::mem::size_of::<T>()
-                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + core::mem::size_of::<T>()
+                    &&& final(self).avail() == old(self).avail() - size_of::<T>()
+                    &&& final(self).cursor.vaddr == old(self).cursor.vaddr + size_of::<T>()
                 },
                 Err(_) => *final(self) == *old(self),
             },
     )]
     pub fn write_val<T: Pod>(&mut self, new_val: &T) -> Result<()> {
-        let len = core::mem::size_of::<T>();
+        let len = size_of::<T>();
         if self.avail() < len {
             return Err(Error::InvalidArgs);
         }
@@ -1920,6 +1965,11 @@ impl<'a> VmWriter<'a, Fallible> {
                 &&& n <= len
                 &&& n <= old(self).avail()
                 &&& final(self).cursor.vaddr == old(self).cursor.vaddr + n
+            },
+            r matches Ok(n) ==> n == min(len as int, old(self).avail() as int),
+            r matches Err((err, n)) ==> {
+                &&& err == Error::PageFault
+                &&& n < min(len as int, old(self).avail() as int)
             },
     )]
     pub fn fill_zeros(&mut self, len: usize) -> core::result::Result<usize, (Error, usize)> {
@@ -2126,7 +2176,11 @@ macro_rules! impl_read_fallible {
                         &&& final(writer).cursor.vaddr == old(writer).cursor.vaddr + n
                         &&& n <= old(self).remain()
                         &&& n <= old(writer).avail()
-                        &&& r is Ok ==> n == vstd::math::min(old(self).remain() as int, old(writer).avail() as int)
+                        &&& r is Ok ==> n == min(old(self).remain() as int, old(writer).avail() as int)
+                    },
+                    r matches Err((err, n)) ==> {
+                        &&& err == Error::PageFault
+                        &&& n < min(old(self).remain() as int, old(writer).avail() as int)
                     },
             )]
             fn read_fallible(
@@ -2181,7 +2235,11 @@ macro_rules! impl_write_fallible {
                         &&& final(reader).cursor.vaddr == old(reader).cursor.vaddr + n
                         &&& n <= old(self).avail()
                         &&& n <= old(reader).remain()
-                        &&& r is Ok ==> n == vstd::math::min(old(self).avail() as int, old(reader).remain() as int)
+                        &&& r is Ok ==> n == min(old(self).avail() as int, old(reader).remain() as int)
+                    },
+                    r matches Err((err, n)) ==> {
+                        &&& err == Error::PageFault
+                        &&& n < min(old(self).avail() as int, old(reader).remain() as int)
                     },
             )]
             fn write_fallible(
@@ -2268,7 +2326,7 @@ mod pod_once_impls {
     /// LangRef is ambiguous. But this is unlikely to break in practice because the Linux kernel
     /// also uses "volatile" semantics to implement `READ_ONCE`/`WRITE_ONCE`.
     pub(super) const fn is_non_tearing<T>() -> bool {
-        let size = core::mem::size_of::<T>();
+        let size = size_of::<T>();
 
         size == 1 || size == 2 || size == 4 || size == 8
     }

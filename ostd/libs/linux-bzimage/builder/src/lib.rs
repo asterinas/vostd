@@ -13,6 +13,9 @@
 //! in the builder.
 #![feature(proc_macro_hygiene)]
 
+#[macro_use]
+extern crate ostd_pod;
+
 pub mod encoder;
 mod mapping;
 mod pe_header;

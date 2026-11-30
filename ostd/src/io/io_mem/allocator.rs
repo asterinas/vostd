@@ -7,8 +7,7 @@
 //! However, one can verify that if `acquire` succeeds, then acquiring a second overlapping range will fail.
 use vstd::{arithmetic::power2::is_pow2, modes::tracked_swap, prelude::*, resource::Loc};
 use vstd_extra::{
-    once::OnceImpl, panic::allowed_to_panic_if, range::ranges_disjoint,
-    resource_invariant::TrivialResourceInvariant,
+    once::OnceImpl, range::ranges_disjoint, resource_invariant::TrivialResourceInvariant,
 };
 
 use crate::specs::arch::PAGE_SIZE;
@@ -223,7 +222,7 @@ closed spec fn windows_match_registered(allocators: Seq<RangeAllocator>) -> bool
 }
 
 /// The ranges passed across the unsafe builder boundary represent the abstract windows.
-pub open spec fn usize_ranges_match_registered(ranges: Seq<Range<usize>>) -> bool {
+pub(crate) open spec fn usize_ranges_match_registered(ranges: Seq<Range<usize>>) -> bool {
     &&& ranges.len() == registered_io_mem_windows().len()
     &&& forall|i: int|
         #![trigger ranges[i]]
@@ -243,13 +242,13 @@ impl View for IoMemAllocatorBuilder {
 
 impl IoMemAllocatorBuilder {
     /// Whether these local windows match the boot-time MMIO registry.
-    pub closed spec fn has_registered_windows(self) -> bool {
+    pub(crate) closed spec fn has_registered_windows(self) -> bool {
         windows_match_registered(self.allocators@)
     }
 
     /// The builder always holds the disjoint windows handed to [`IoMemAllocatorBuilder::new`].
     #[verifier::type_invariant]
-    pub closed spec fn type_inv(self) -> bool {
+    pub(crate) closed spec fn type_inv(self) -> bool {
         windows_disjoint(self.allocators@)
     }
 }
@@ -282,7 +281,7 @@ impl IoMemAllocator {
 
     /// The allocator inherits the disjoint windows of the builder it was built from.
     #[verifier::type_invariant]
-    pub closed spec fn type_inv(self) -> bool {
+    pub(crate) closed spec fn type_inv(self) -> bool {
         windows_disjoint(self.allocators@)
     }
 }
