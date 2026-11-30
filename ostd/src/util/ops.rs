@@ -47,7 +47,7 @@ use core::ops::Range;
             &&& seq_range_union(ret.remaining()) == a.view_set().difference(b.view_set())
         },
 )]
-pub(crate) fn range_difference<T: Ord + Copy + FiniteRange> (
+pub(crate) fn range_difference<T: Ord + Copy + FiniteRange>(
     a: &Range<T>,
     b: &Range<T>,
 ) -> impl Iterator<Item = Range<T>> + use<T> {
