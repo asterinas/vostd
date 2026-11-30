@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796009913360,
+  "lastUpdate": 1796022481654,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -16230,6 +16230,96 @@ window.BENCHMARK_DATA = {
             "value": 1158628,
             "unit": "rlimit",
             "extra": "smt-run=353ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "157275997+YuQuuu@users.noreply.github.com",
+            "name": "YuQuuu",
+            "username": "YuQuuu"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e43d68bdbe69a41be2c3e4b3129e5fedc77fdfcf",
+          "message": "prove: specify x86 bzImage EFI-to-E820 memory type mapping (#997)\n\n* sync: update linux-bzimage-setup with latest Asterinas\n\n* prove: specify x86 bzImage EFI-to-E820 memory type mapping\n\n* minor\n\n---------\n\nCo-authored-by: rikosellic <64517311+rikosellic@users.noreply.github.com>",
+          "timestamp": "2026-11-30T15:00:28+08:00",
+          "tree_id": "a079604a0660058b53d60783808a56d60f4b5b27",
+          "url": "https://github.com/asterinas/vostd/commit/e43d68bdbe69a41be2c3e4b3129e5fedc77fdfcf"
+        },
+        "date": 1796022481213,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1087894902,
+            "unit": "rlimit",
+            "extra": "verified=4892 errors=0 smt-run=359,583ms wall=256,230ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 379923467,
+            "unit": "rlimit",
+            "extra": "smt-run=136,469ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 140956232,
+            "unit": "rlimit",
+            "extra": "smt-run=42,700ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::mapping_set_lemmas",
+            "value": 61974034,
+            "unit": "rlimit",
+            "extra": "smt-run=21,829ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25123617,
+            "unit": "rlimit",
+            "extra": "smt-run=4,021ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8696581,
+            "unit": "rlimit",
+            "extra": "smt-run=2,467ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 7914703,
+            "unit": "rlimit",
+            "extra": "smt-run=1,703ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3166116,
+            "unit": "rlimit",
+            "extra": "smt-run=1,008ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=798ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1910601,
+            "unit": "rlimit",
+            "extra": "smt-run=864ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1158628,
+            "unit": "rlimit",
+            "extra": "smt-run=401ms"
           }
         ]
       }
