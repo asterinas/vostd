@@ -831,10 +831,6 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             C::lemma_paging_consts_properties();
             C::lemma_page_table_config_constant_properties();
         }
-        proof {
-            C::lemma_paging_consts_properties();
-            C::lemma_page_table_config_constant_properties();
-        }
         assert_eq!(len % C::BASE_PAGE_SIZE, 0);
         proof {
             // Connects the configured page size to the global `PAGE_SIZE` used below.
@@ -842,7 +838,6 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             assert(len % PAGE_SIZE == 0);
         }
 
-        // [FIXED] BUG FOUND BY FV: `self.va + len` could overflow. https://github.com/asterinas/asterinas/issues/3159
         assert!(
             len <= self.barrier_va.end - self.va,
             "len exceeds remaining cursor range"
