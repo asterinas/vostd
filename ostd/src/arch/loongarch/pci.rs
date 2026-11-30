@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! PCI bus access
-/*use core::alloc::Layout;
+use vstd::prelude::*;
+use vstd_extra::{ownership::Inv, prelude::nat_align_up};
+
+use core::alloc::Layout;
 
 use align_ext::AlignExt;
-use fdt::node::FdtNode;*/
+/*use fdt::node::FdtNode;*/
 use spin::Once;
 
 /*use super::boot::DEVICE_TREE;*/
@@ -14,10 +17,24 @@ use crate::{
 
 static PCI_IO_MEM: Once<IoMem> = Once::new();
 
+verus! {
+
+/// Whether the PCI MMIO region (`PCI_IO_MEM`) has been initialized.
+///
+/// Initialization is necessary for successful access; MMIO bounds checks can still fail afterward.
+pub(crate) uninterp spec fn pci_io_mem_initialized() -> bool;
+
+} // verus!
 pub(crate) fn has_pci_bus() -> bool {
     PCI_IO_MEM.is_completed()
 }
 
+#[verus_verify(external_body)]
+#[verus_spec(res =>
+    ensures
+        res is Ok ==> pci_io_mem_initialized(),
+        !pci_io_mem_initialized() ==> res == Err(Error::IoError),
+)]
 pub(crate) fn write32(location: &PciDeviceLocation, offset: u32, value: u32) -> Result<()> {
     PCI_IO_MEM.get().ok_or(Error::IoError)?.write_once(
         (encode_as_address_offset(location) | (offset & 0xfc)) as usize,
@@ -25,6 +42,12 @@ pub(crate) fn write32(location: &PciDeviceLocation, offset: u32, value: u32) -> 
     )
 }
 
+#[verus_verify(external_body)]
+#[verus_spec(res =>
+    ensures
+        res is Ok ==> pci_io_mem_initialized(),
+        !pci_io_mem_initialized() ==> res == Err(Error::IoError),
+)]
 pub(crate) fn read32(location: &PciDeviceLocation, offset: u32) -> Result<u32> {
     PCI_IO_MEM
         .get()
@@ -33,6 +56,8 @@ pub(crate) fn read32(location: &PciDeviceLocation, offset: u32) -> Result<u32> {
 }
 
 /// Encodes the bus, device, and function into an address offset in the PCI MMIO region.
+#[verus_verify(dual_spec)]
+#[verus_spec(returns encode_as_address_offset(location))]
 fn encode_as_address_offset(location: &PciDeviceLocation) -> u32 {
     ((location.bus as u32) << 16)
         | ((location.device as u32) << 11)
@@ -88,20 +113,38 @@ pub(crate) const MSIX_DEFAULT_MSG_ADDR: u32 = 0x2ff0_0000;
 
 pub(crate) fn construct_remappable_msix_address(remapping_index: u32) -> u32 {
     unimplemented!()
-}
+}*/
 
 /// A simple MMIO allocator managing a linear region.
 ///
 /// In loongarch, the starting address of the memory bar of the PCI device
 /// needs to be allocated within the specified range
+#[expect(dead_code)]
+#[verus_verify]
 struct MmioAllocator {
     base: Paddr,
     size: Paddr,
     offset: Paddr,
 }
 
+verus! {
+
+impl Inv for MmioAllocator {
+    closed spec fn inv(self) -> bool {
+        self.offset <= self.size && self.base + self.size <= usize::MAX
+    }
+}
+
+} // verus!
+#[expect(dead_code)]
+#[verus_verify]
 impl MmioAllocator {
     /// Creates a new MMIO allocator with a given base and size.
+    #[verus_spec(ret =>
+        requires base + size <= usize::MAX,
+        ensures ret.inv(),
+        returns (Self { base, size, offset: 0 }),
+    )]
     const fn new(base: Paddr, size: Paddr) -> Self {
         MmioAllocator {
             base,
@@ -111,6 +154,32 @@ impl MmioAllocator {
     }
 
     /// Allocates a physical address range with the specified alignment and size.
+    #[verus_spec(ret =>
+        requires
+            old(self).inv(),
+            layout.align() >= 2,
+            old(self).base + old(self).offset + (layout.align() - 1) <= usize::MAX,
+            nat_align_up((old(self).base + old(self).offset) as nat, layout.align() as nat)
+                - old(self).base + layout.size() <= usize::MAX,
+        ensures
+            final(self).inv(),
+            match ret {
+                Some(addr) => {
+                    &&& *final(self) == MmioAllocator { offset: final(self).offset, ..*old(self) }
+                    &&& addr % layout.align() == 0
+                    &&& old(self).base + old(self).offset <= addr
+                    &&& addr == nat_align_up(
+                        (old(self).base + old(self).offset) as nat, layout.align() as nat,
+                    )
+                    &&& final(self).offset == addr - final(self).base + layout.size()
+                },
+                None => {
+                    &&& *final(self) == *old(self)
+                    &&& nat_align_up((old(self).base + old(self).offset) as nat,
+                        layout.align() as nat) - old(self).base + layout.size() > old(self).size
+                },
+            },
+    )]
     fn allocate(&mut self, layout: Layout) -> Option<Paddr> {
         let align = layout.align();
         let size = layout.size();
@@ -127,7 +196,7 @@ impl MmioAllocator {
     }
 }
 
-static MMIO_ALLOCATOR: Once<SpinLock<MmioAllocator>> = Once::new();
+/*static MMIO_ALLOCATOR: Once<SpinLock<MmioAllocator>> = Once::new();
 
 /// Initializes the MMIO allocator from the PCIe node's "ranges" property.
 fn init_mmio_allocator_from_fdt(node: &FdtNode) {
@@ -159,5 +228,4 @@ fn init_mmio_allocator_from_fdt(node: &FdtNode) {
 /// Allocates an MMIO address range using the global allocator.
 pub(crate) fn alloc_mmio(layout: Layout) -> Option<Paddr> {
     MMIO_ALLOCATOR.get().unwrap().lock().allocate(layout)
-}
-*/
+}*/
