@@ -5,13 +5,13 @@ use core::{
     time::Duration,
 };
 
-use crate::arch::timer::TIMER_FREQ;
+use super::TIMER_FREQ;
 
 /// Jiffies is a term used to denote the units of time measurement by the kernel.
 ///
 /// A jiffy represents one tick of the system timer interrupt,
 /// whose frequency is equal to [`TIMER_FREQ`] Hz.
-#[derive(Copy, Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Jiffies(u64);
 
 pub(crate) static ELAPSED: AtomicU64 = AtomicU64::new(0);
