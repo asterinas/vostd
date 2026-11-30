@@ -73,50 +73,6 @@ pub struct GeneralRegs {
     pub t6: usize,
 }
 
-/* Implement the derived zero default explicitly to give it a Verus specification.
- * Origin Rust: #[derive(Default)]
- */
-#[verus_verify]
-impl Default for GeneralRegs {
-    #[verus_spec(returns Self::default_spec())]
-    fn default() -> Self {
-        Self {
-            zero: usize::default(),
-            ra: usize::default(),
-            sp: usize::default(),
-            gp: usize::default(),
-            tp: usize::default(),
-            t0: usize::default(),
-            t1: usize::default(),
-            t2: usize::default(),
-            s0: usize::default(),
-            s1: usize::default(),
-            a0: usize::default(),
-            a1: usize::default(),
-            a2: usize::default(),
-            a3: usize::default(),
-            a4: usize::default(),
-            a5: usize::default(),
-            a6: usize::default(),
-            a7: usize::default(),
-            s2: usize::default(),
-            s3: usize::default(),
-            s4: usize::default(),
-            s5: usize::default(),
-            s6: usize::default(),
-            s7: usize::default(),
-            s8: usize::default(),
-            s9: usize::default(),
-            s10: usize::default(),
-            s11: usize::default(),
-            t3: usize::default(),
-            t4: usize::default(),
-            t5: usize::default(),
-            t6: usize::default(),
-        }
-    }
-}
-
 /// CPU exception information.
 //
 // TODO: Refactor the struct into an enum (similar to x86's `CpuException`).
@@ -201,6 +157,50 @@ impl View for UserContext {
 }
 
 } // verus!
+/* Implement the derived zero default explicitly to give it a Verus specification.
+ * Origin Rust: #[derive(Default)]
+ */
+#[verus_verify]
+impl Default for GeneralRegs {
+    #[verus_spec(returns Self::default_spec())]
+    fn default() -> Self {
+        Self {
+            zero: usize::default(),
+            ra: usize::default(),
+            sp: usize::default(),
+            gp: usize::default(),
+            tp: usize::default(),
+            t0: usize::default(),
+            t1: usize::default(),
+            t2: usize::default(),
+            s0: usize::default(),
+            s1: usize::default(),
+            a0: usize::default(),
+            a1: usize::default(),
+            a2: usize::default(),
+            a3: usize::default(),
+            a4: usize::default(),
+            a5: usize::default(),
+            a6: usize::default(),
+            a7: usize::default(),
+            s2: usize::default(),
+            s3: usize::default(),
+            s4: usize::default(),
+            s5: usize::default(),
+            s6: usize::default(),
+            s7: usize::default(),
+            s8: usize::default(),
+            s9: usize::default(),
+            s10: usize::default(),
+            s11: usize::default(),
+            t3: usize::default(),
+            t4: usize::default(),
+            t5: usize::default(),
+            t6: usize::default(),
+        }
+    }
+}
+
 #[verus_verify]
 impl Default for UserContext {
     #[verus_spec(r => ensures

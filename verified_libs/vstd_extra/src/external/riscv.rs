@@ -9,15 +9,15 @@ use riscv::interrupt::{
 
 verus! {
 
-/// Exposes `riscv::interrupt::Trap` variants to Verus.
+/// [`riscv::interrupt::Trap`](https://docs.rs/riscv/0.15.0/riscv/interrupt/enum.Trap.html).
 #[verifier::external_type_specification]
 pub struct ExTrap<I, E>(Trap<I, E>);
 
-/// Exposes `riscv::interrupt::supervisor::Exception` variants to Verus.
+/// [`riscv::interrupt::supervisor::Exception`](https://docs.rs/riscv/0.15.0/riscv/interrupt/supervisor/enum.Exception.html).
 #[verifier::external_type_specification]
 pub struct ExException(Exception);
 
-/// Exposes `riscv::interrupt::supervisor::Interrupt` variants to Verus.
+/// [`riscv::interrupt::supervisor::Interrupt`](https://docs.rs/riscv/0.15.0/riscv/interrupt/supervisor/enum.Interrupt.html).
 #[verifier::external_type_specification]
 pub struct ExInterrupt(Interrupt);
 
