@@ -102,7 +102,7 @@ use core::{
     fmt::Debug,
     marker::PhantomData,
     mem::{ManuallyDrop, MaybeUninit},
-    result::Result,
+    /* result::Result, */
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -335,7 +335,7 @@ pub(super) fn get_slot(paddr: Paddr) -> Result<&'static MetaSlot, GetFrameError>
     if paddr >= super::max_paddr() {
         return Err(GetFrameError::OutOfBound);
     }
-    let vaddr = mapping::frame_to_meta(paddr);
+    let vaddr = frame_to_meta(paddr);
     // Origin Rust: let ptr = vaddr as *mut MetaSlot;
     let ptr = ptr_from_addr(vaddr, Tracked(slot_perm.tracked_borrow()));
 
@@ -456,7 +456,7 @@ impl MetaSlot {
 
         if let Err(err) = last_ref_cnt {
             proof {
-                vstd_extra::auxiliary::axiom_permission_u64_ext_eq(
+                axiom_permission_u64_ext_eq(
                     regions.slot_owner(paddr).ref_count_perm,
                     old(regions).slot_owner(paddr).ref_count_perm,
                 );
@@ -608,7 +608,7 @@ impl MetaSlot {
                         );
                     }
                     proof {
-                        vstd_extra::auxiliary::axiom_permission_u64_ext_eq(
+                        axiom_permission_u64_ext_eq(
                             slot_own.ref_count_perm,
                             old(regions).slot_owner(paddr).ref_count_perm,
                         );
