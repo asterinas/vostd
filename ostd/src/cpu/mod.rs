@@ -148,6 +148,16 @@ pub fn all_cpus() -> impl Iterator<Item = CpuId> {
 
 verus! {
 
+impl vstd::std_specs::cmp::PartialEqSpecImpl for CpuId {
+    open spec fn obeys_eq_spec() -> bool {
+        true
+    }
+
+    open spec fn eq_spec(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
 /// The underlying numeric CPU id.
 impl View for CpuId {
     type V = int;
