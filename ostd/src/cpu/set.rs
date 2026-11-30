@@ -5,7 +5,6 @@ use vstd::{
     assert_seqs_equal,
     layout::size_of,
     prelude::*,
-    set::Set,
     std_specs::{bits::axiom_u64_count_ones, iter::IteratorSpec},
 };
 use vstd_extra::{

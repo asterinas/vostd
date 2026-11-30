@@ -340,8 +340,8 @@ pub(super) proof fn from_unused_step(
 {
     let ghost outcome = segment_from_unused_embedded(regions, range);
     match outcome {
-        Option::Some(()) => Option::Some(tracked_segment_entry_new(range)),
-        Option::None => Option::None,
+        Some(()) => Some(tracked_segment_entry_new(range)),
+        None => None,
     }
 }
 

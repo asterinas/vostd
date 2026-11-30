@@ -45,7 +45,7 @@
 //!   We assume that branch (i.e., the embedding proofs commit to
 //!   `read_view_initialized()` / `has_write_view()` unconditionally) —
 //!   formally a slight strengthening pending kernel-VA modeling.
-use vstd::{pervasive::arbitrary, prelude::*};
+use vstd::prelude::*;
 use vstd_extra::ownership::*;
 
 use crate::specs::mm::io::*;
@@ -261,11 +261,11 @@ pub(super) proof fn new_vm_io_step<'a>(
         VmIoKind::Writer => tracked_vm_space_writer_embedded(vm_space, vaddr, len),
     };
     match owner_opt {
-        Option::Some(owner) => {
+        Some(owner) => {
             let tracked entry = tracked_vm_io_entry_new(vs, kind, vaddr, len, owner);
-            Option::Some(entry)
+            Some(entry)
         },
-        Option::None => Option::None,
+        None => None,
     }
 }
 

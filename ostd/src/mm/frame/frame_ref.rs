@@ -218,7 +218,7 @@ unsafe impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + 'static> NonNullPtr for Fr
     proof fn lemma_align_bits_properties()
         ensures
             Self::ALIGN_BITS < usize::BITS,
-            core::mem::align_of::<MetaSlot>() == 1usize << Self::ALIGN_BITS,
+            align_of::<MetaSlot>() == 1usize << Self::ALIGN_BITS,
     {
         MetaSlot::lemma_layout();
         assert(1usize << 3 == 8) by (bit_vector);

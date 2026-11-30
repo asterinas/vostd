@@ -2,6 +2,7 @@
 use vstd::prelude::*;
 
 bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug)]
     /// Global Status of the IOMMU. All fields is read-only. Some description of the fields
     /// is related to the fields in `GlobalCommand`.
     pub struct GlobalStatus: u32{

@@ -10,7 +10,6 @@ use vstd::thread_view::Objective;
 use vstd::{
     atomic_ghost::AtomicPtr,
     atomic_with_ghost,
-    map::Map,
     modes::tracked_static_ref,
     prelude::*,
     resource::{
@@ -47,7 +46,7 @@ pub mod non_null;
 
 verus! {
 
-broadcast use vstd_extra::external::nonnull::group_nonull_axioms;
+broadcast use group_nonull_axioms;
 
 /// Read permissions for one published object.
 ///
@@ -423,7 +422,7 @@ unsafe impl<P: NonNullPtr> Sync for RcuInner<P> where P: Send + Sync {
 
 impl<P: NonNullPtr> RcuInner<P> {
     /// Whether the contained pointer can be null. Used to distinguish `Rcu` and `RcuOption`.
-    pub closed spec fn is_nullable(self) -> bool {
+    pub(crate) closed spec fn is_nullable(self) -> bool {
         self.ghost_nullable@
     }
 
