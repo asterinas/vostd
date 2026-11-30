@@ -1,20 +1,11 @@
 use vstd::{
-    arithmetic::{
-        div_mod::{lemma_div_non_zero, lemma_fundamental_div_mod},
-        mul::{lemma_mul_inequality, lemma_mul_is_commutative},
-        power2::pow2,
-    },
+    arithmetic::{div_mod::lemma_div_non_zero, power2::pow2},
     prelude::*,
     seq_lib::*,
     set::lemma_set_contains_len,
 };
 use vstd_extra::{
-    arithmetic::lemma_nat_align_down_within_block,
-    drop_tracking::*,
-    ghost_tree::*,
-    ownership::*,
-    prelude::*,
-    seq_extra::{forall_seq, lemma_forall_seq_index},
+    drop_tracking::*, ghost_tree::*, ownership::*, prelude::*, seq_extra::lemma_forall_seq_index,
 };
 
 use crate::specs::{
@@ -30,17 +21,16 @@ use crate::specs::{
 };
 
 use crate::mm::{
-    MAX_USERSPACE_VADDR, Paddr, PagingConstsTrait, PagingLevel, Vaddr,
+    MAX_USERSPACE_VADDR,
     frame::{
         Frame,
         meta::{REF_COUNT_MAX, REF_COUNT_UNIQUE, REF_COUNT_UNUSED},
     },
     nr_subpage_per_huge,
     page_prop::PageProperty,
-    page_size,
     page_table::*,
 };
-use core::{marker::PhantomData, ops::Range};
+use core::marker::PhantomData;
 
 verus! {
 
@@ -407,7 +397,7 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
                         self.children[i]->0,
                     ).view_rec(self.path().push_tail(i)).contains(m),
     {
-        broadcast use vstd::seq_lib::group_seq_properties;
+        broadcast use group_seq_properties;
 
     }
 
@@ -421,7 +411,7 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
         ensures
             self.view_mappings().contains(m),
     {
-        broadcast use vstd::seq_lib::group_seq_properties;
+        broadcast use group_seq_properties;
 
         let mapped = self.children.map(
             |i, child: Option<OwnerSubtree<C>>|
@@ -940,10 +930,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
                 0int
             });
             lemma_align_down_indices::<C>(next, level);
-            assert(self.va == vstd_extra::arithmetic::nat_align_down(
-                next as nat,
-                page_size::<C>(level) as nat,
-            ) as Vaddr);
+            assert(self.va == nat_align_down(next as nat, page_size::<C>(level) as nat) as Vaddr);
             assert(pte_index_spec::<C>(self.va, i) == pte_index_spec::<C>(next, i));
         };
         if self.level <= 1 <= C::NR_LEVELS {
@@ -1307,7 +1294,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
         );
         assert(self.locked_range().start % (PAGE_SIZE as int) == 0);
         assert(page_size::<C>((self.guard_level + 1) as PagingLevel) % PAGE_SIZE == 0);
-        vstd::arithmetic::div_mod::lemma_add_mod_noop(
+        lemma_add_mod_noop(
             self.prefix as int,
             page_size::<C>((self.guard_level + 1) as PagingLevel) as int,
             PAGE_SIZE as int,
@@ -1769,9 +1756,7 @@ pub proof fn lemma_view_in_vaddr_range<'rcu, C: PageTableConfig>(owner: &CursorO
 
 /// Every mapping in a user cursor lies in `[0, 2^47)`, specializing the
 /// generic cursor bound with the user configuration's address range.
-pub proof fn lemma_view_in_vaddr_range_user<'rcu>(
-    owner: &CursorOwner<'rcu, crate::mm::vm_space::UserPtConfig>,
-)
+pub proof fn lemma_view_in_vaddr_range_user<'rcu>(owner: &CursorOwner<'rcu, UserPtConfig>)
     requires
         owner.inv(),
     ensures
@@ -1779,9 +1764,7 @@ pub proof fn lemma_view_in_vaddr_range_user<'rcu>(
             #![auto]
             owner.view_mappings().contains(m) ==> {
                 &&& 0 <= m.va_range.start
-                &&& m.va_range.end <= page_table_managed_end_spec::<
-                    crate::mm::vm_space::UserPtConfig,
-                >()
+                &&& m.va_range.end <= page_table_managed_end_spec::<UserPtConfig>()
             },
 {
     lemma_view_in_vaddr_range(owner);

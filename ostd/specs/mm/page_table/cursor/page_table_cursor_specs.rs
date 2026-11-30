@@ -1,15 +1,9 @@
 use vstd::{prelude::*, set_lib::*};
 use vstd_extra::{arithmetic::*, ownership::*};
 
-use crate::specs::{
-    arch::NR_ENTRIES,
-    mm::page_table::{cursor::owners::*, *},
-};
+use crate::specs::mm::page_table::{cursor::owners::*, *};
 
-use crate::mm::{
-    Paddr, PagingConstsTrait, PagingLevel, Vaddr, page_prop::PageProperty, page_table::*,
-};
-use core::ops::Range;
+use crate::mm::{PagingConstsTrait, PagingLevel, page_prop::PageProperty, page_table::*};
 
 verus! {
 

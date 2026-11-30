@@ -2,7 +2,7 @@
 #![expect(dead_code)]
 
 use vstd::{arithmetic::div_mod::lemma_small_mod, prelude::*, raw_ptr::axiom_ptr_mut_from_data};
-use vstd_extra::{debug_assert, external::ptr, layout::lemma_primitive_layout};
+use vstd_extra::{external::ptr, layout::lemma_primitive_layout};
 
 use crate::specs::context::cpu_feature_model;
 

@@ -1,22 +1,14 @@
 use vstd::prelude::*;
 
-use crate::specs::{
-    arch::PAGE_SIZE,
-    mm::{
-        frame::{mapping::frame_to_index, meta_region_owners::MetaRegionOwners},
-        page_table::{
-            cursor::owners::*, is_valid_range_spec,
-            vaddr_range_proofs::lemma_page_table_managed_index_bounds, *,
-        },
-    },
+use crate::specs::mm::{
+    frame::{mapping::frame_to_index, meta_region_owners::MetaRegionOwners},
+    page_table::{cursor::owners::*, vaddr_range_proofs::lemma_page_table_managed_index_bounds, *},
 };
 
 use crate::mm::{
-    PagingConstsTrait, PagingLevel, Vaddr,
     frame::meta::{REF_COUNT_MAX, REF_COUNT_UNUSED},
     page_table::*,
 };
-use core::ops::Range;
 
 verus! {
 

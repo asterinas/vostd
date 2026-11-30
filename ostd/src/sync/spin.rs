@@ -38,15 +38,15 @@ unsafe impl<T, I: ResourceInvariant<T>> Objective for SpinLockResource<T, I> {
 }
 
 impl<T, I: ResourceInvariant<T>> SpinLockResource<T, I> {
-    pub closed spec fn cell_id(self) -> cell::CellId {
+    pub(crate) closed spec fn cell_id(self) -> cell::CellId {
         self.perm.id()
     }
 
-    pub closed spec fn value(self) -> T {
+    pub(crate) closed spec fn value(self) -> T {
         *self.perm.value()
     }
 
-    pub closed spec fn resource(self) -> I::Resource {
+    pub(crate) closed spec fn resource(self) -> I::Resource {
         self.resource
     }
 }
