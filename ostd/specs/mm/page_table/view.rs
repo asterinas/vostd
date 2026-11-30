@@ -1,11 +1,9 @@
-use vstd::{arithmetic::power2::pow2, prelude::*};
+use vstd::prelude::*;
 use vstd_extra::ownership::*;
 
-use crate::specs::arch::{ArchAddressSpaceModel, CurrentArch};
-
 use super::*;
-use crate::mm::{Paddr, Vaddr, page_prop::PageProperty};
-use core::{marker::PhantomData, ops::Range};
+use crate::mm::{Vaddr, page_prop::PageProperty};
+use core::marker::PhantomData;
 
 verus! {
 

@@ -20,9 +20,7 @@ use vstd::{
     prelude::*,
     std_specs::range::RangeInclusiveView,
 };
-use vstd_extra::{
-    arithmetic::*, external::ilog2::lemma_usize_is_pow2_is_ilog2_pow2, ownership::*, prelude::*,
-};
+use vstd_extra::{arithmetic::*, ownership::*, prelude::*};
 
 use crate::specs::arch::*;
 
@@ -262,7 +260,7 @@ pub proof fn lemma_aligned_indices_zero<C: PagingConstsTrait>(va: Vaddr, level: 
         lemma_page_size_next::<C>(lower);
         let size = page_size::<C>(lower) as int;
         let fanout = nr_subpage_per_huge::<C>() as int;
-        vstd::arithmetic::div_mod::lemma_mod_mod(va as int, size, fanout);
+        lemma_mod_mod(va as int, size, fanout);
         lemma_pte_index_spec_is_div_mod::<C>(va, lower);
         vstd::arithmetic::div_mod::lemma_mod_breakdown(va as int, size, fanout);
         vstd::arithmetic::div_mod::lemma_mod_bound(va as int / size, fanout);
@@ -289,21 +287,14 @@ pub proof fn lemma_aligned_vaddr_slack<C: PagingConstsTrait>(va: Vaddr, level: P
 {
     lemma_page_size_is_pow2_pte_index_bit_offset::<C>(level);
     let size = page_size::<C>(level);
-    vstd::bits::lemma_usize_low_bits_mask_is_mod(
-        usize::MAX,
-        pte_index_bit_offset_spec::<C>(level) as nat,
-    );
+    lemma_usize_low_bits_mask_is_mod(usize::MAX, pte_index_bit_offset_spec::<C>(level) as nat);
     vstd::bits::lemma_low_bits_mask_values();
     assert(usize::MAX & ((size - 1) as usize) == (size - 1) as usize) by (bit_vector);
     assert(usize::MAX % size == size - 1);
     lemma_fundamental_div_mod(va as int, size as int);
     lemma_fundamental_div_mod(usize::MAX as int, size as int);
     vstd::arithmetic::div_mod::lemma_div_is_ordered(va as int, usize::MAX as int, size as int);
-    vstd::arithmetic::mul::lemma_mul_inequality(
-        va as int / size as int,
-        usize::MAX as int / size as int,
-        size as int,
-    );
+    lemma_mul_inequality(va as int / size as int, usize::MAX as int / size as int, size as int);
     assert(va + size <= usize::MAX + 1) by (nonlinear_arith)
         requires
             va == (size as int) * (va as int / size as int),
@@ -463,7 +454,7 @@ pub proof fn lemma_vaddr_leading_part_is_align_down<C: PagingConstsTrait>(va: Va
     lemma_page_size_is_pow2_pte_index_bit_offset::<C>(level);
     lemma_usize_shr_is_div(va, nr_page_table_coverage_bits_spec::<C>());
     lemma_fundamental_div_mod(va as int, page_size::<C>(level) as int);
-    vstd::arithmetic::mul::lemma_mul_is_commutative(
+    lemma_mul_is_commutative(
         page_size::<C>(level) as int,
         (va >> nr_page_table_coverage_bits_spec::<C>()) as int,
     );
@@ -571,7 +562,7 @@ pub proof fn lemma_inc_slot_indices<C: PagingConstsTrait>(va: Vaddr, level: Pagi
     lemma_same_node_vaddr_leading_part_match::<C>(va, next, start, level);
     lemma_page_size_divides::<C>(1, level);
     lemma_page_size_base::<C>();
-    vstd::arithmetic::div_mod::lemma_add_mod_noop(va as int, size, C::BASE_PAGE_SIZE as int);
+    lemma_add_mod_noop(va as int, size, C::BASE_PAGE_SIZE as int);
     vstd::arithmetic::div_mod::lemma_mod_twice(va as int, C::BASE_PAGE_SIZE as int);
     assert(next % C::BASE_PAGE_SIZE == va % C::BASE_PAGE_SIZE);
     assert forall|i: PagingLevel| 1 <= i < level implies #[trigger] pte_index_spec::<C>(next, i)
@@ -582,11 +573,11 @@ pub proof fn lemma_inc_slot_indices<C: PagingConstsTrait>(va: Vaddr, level: Pagi
         lemma_page_size_next::<C>(lower);
         let small = page_size::<C>(lower) as int;
         let block = page_size::<C>(parent) as int;
-        vstd::arithmetic::div_mod::lemma_add_mod_noop(va as int, size, block);
+        lemma_add_mod_noop(va as int, size, block);
         vstd::arithmetic::div_mod::lemma_mod_twice(va as int, block);
         assert(next as int % block == va as int % block);
-        vstd::arithmetic::div_mod::lemma_mod_mod(va as int, small, fanout);
-        vstd::arithmetic::div_mod::lemma_mod_mod(next as int, small, fanout);
+        lemma_mod_mod(va as int, small, fanout);
+        lemma_mod_mod(next as int, small, fanout);
         vstd::arithmetic::div_mod::lemma_mod_breakdown(va as int, small, fanout);
         vstd::arithmetic::div_mod::lemma_mod_breakdown(next as int, small, fanout);
         lemma_pte_index_spec_is_div_mod::<C>(va, lower);

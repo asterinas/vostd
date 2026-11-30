@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #![allow(unused_macros)]
 #![cfg_attr(not(test), no_std)]
-#![allow(non_snake_case)]
-#![allow(unused_parens)]
-#![allow(unused_braces)]
 #![allow(rustdoc::invalid_rust_codeblocks)]
 #![allow(rustdoc::invalid_html_tags)]
 #![allow(rustdoc::broken_intra_doc_links)]
@@ -57,22 +54,6 @@ pub trait AlignExt {
     fn align_down(self, power_of_two: Self) -> Self;
 }
 
-verus! {
-
-proof fn lemma_usize_low_bits_mask_is_mod(x: usize, n: nat)
-    requires
-        n < usize::BITS,
-    ensures
-        (x & (low_bits_mask(n) as usize)) == x % (pow2(n) as usize),
-{
-    if usize::BITS == 64 {
-        lemma_u64_low_bits_mask_is_mod(x as u64, n);
-    } else {
-        lemma_u32_low_bits_mask_is_mod(x as u32, n);
-    }
-}
-
-} // verus!
 macro_rules! call_lemma_low_bits_mask_is_mod {
     (u8, $x:expr, $n:expr) => {
         lemma_u8_low_bits_mask_is_mod($x, $n)
@@ -103,10 +84,8 @@ macro_rules! impl_align_ext {
             impl AlignExt for $uint_type {
                 /// ## Preconditions
                 /// - `self + (align - 1)` does not overflow.
+                /// - `align` is a power of two `>= 2`.
                 /// ## Postconditions
-                /// - `align` is a power of two `>= 2` (panic-enforced; the
-                ///   function panics on invalid `align`, so a returning call
-                ///   guarantees validity).
                 /// - The return value is the smallest number that is greater
                 ///   than or equal to `self` and is a multiple of `align`.
                 #[inline]
@@ -174,6 +153,10 @@ macro_rules! impl_align_ext {
                     self.checked_add(align - 1).unwrap() & !(align - 1)
                 }
 
+                /// ## Preconditions
+                /// - `align` is a power of two `>= 2`.
+                /// ## Postconditions
+                /// - The return value is the greatest number that is smaller than or equal to `self` and is a multiple of `align`.
                 #[inline]
                 #[verus_spec(ret =>
                     requires
@@ -185,12 +168,6 @@ macro_rules! impl_align_ext {
                         ret == nat_align_down(self as nat, align as nat),
                         forall |n: nat|  !(n<=self && #[trigger] (n % align as nat) == 0) || (ret >= n),
                 )]
-
-                /// ## Postconditions
-                /// - `align` is a power of two `>= 2` (panic-enforced; the
-                ///   function panics on invalid `align`, so a returning call
-                ///   guarantees validity).
-                /// - The return value is the greatest number that is smaller than or equal to `self` and is a multiple of `align`.
                 fn align_down(self, align: Self) -> Self {
                     assert!(align.is_power_of_two() && align >= 2);
                     proof!{
@@ -230,7 +207,7 @@ mod test {
     use super::*;
 
     #[test]
-    fn test_align_up() {
+    fn align_up() {
         let input_ns = [0usize, 1, 2, 9, 15, 21, 32, 47, 50];
         let input_as = [2usize, 2, 2, 2, 4, 4, 8, 8, 8];
         let output_ns = [0usize, 2, 2, 10, 16, 24, 32, 48, 56];
@@ -244,7 +221,7 @@ mod test {
     }
 
     #[test]
-    fn test_align_down() {
+    fn align_down() {
         let input_ns = [0usize, 1, 2, 9, 15, 21, 32, 47, 50];
         let input_as = [2usize, 2, 2, 2, 4, 4, 8, 8, 8];
         let output_ns = [0usize, 0, 2, 8, 12, 20, 32, 40, 48];

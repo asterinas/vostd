@@ -1,7 +1,7 @@
 [package]
 name = "vstd_extra"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 
 [package.metadata.verus]
 verify = true
@@ -14,16 +14,17 @@ irc11 = []
 std = ["vstd/std"]
 
 [dependencies]
-vstd = { workspace = true }
+vstd.workspace = true
 bitvec.workspace = true
-smallvec = "1.13.2"
-acpi = "=5.2.0"
-xmas-elf = "0.10.0"
-bytemuck = "1.17.0"
+smallvec.workspace = true
+acpi.workspace = true
+xmas-elf.workspace = true
+uefi-raw.workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-x86_64 = { version = "0.15.5", default-features = false, features = ["instructions"] }
-x86 = "0.52.0"
+x86_64.workspace = true
+x86.workspace = true
+tdx-guest.workspace = true
 
 [target.'cfg(target_arch = "loongarch64")'.dependencies]
 loongArch64.workspace = true
