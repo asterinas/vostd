@@ -6,17 +6,13 @@
 //! the declaration of untyped frames and segments, and the implementation of
 //! extra functionalities (such as [`VmIo`]) for them.
 use vstd::prelude::*;
-use vstd_extra::ownership::OwnerOf;
 
-use crate::specs::{
-    arch::{lemma_max_paddr_range, lemma_paddr_to_vaddr_properties},
-    mm::{frame::meta_owners::MetaSlotStorage, io::VmIoOwner, virt_mem::VirtPtr},
-};
+use crate::specs::mm::{io::VmIoOwner, virt_mem::VirtPtr};
 
 use super::*;
 use crate::mm::{
     io::{Infallible, VmReader, VmWriter},
-    kspace::{KERNEL_BASE_VADDR, KERNEL_END_VADDR, LINEAR_MAPPING_BASE_VADDR, VMALLOC_BASE_VADDR},
+    kspace::{KERNEL_BASE_VADDR, KERNEL_END_VADDR, LINEAR_MAPPING_BASE_VADDR},
     paddr_to_vaddr,
 };
 
@@ -33,7 +29,7 @@ verus! {
 /// itself dyn-incompatible — `Segment<dyn AnyUFrameMeta>` (the `USegment`
 /// alias below) was already in an unsatisfiable state under the old
 /// supertrait chain, so this doesn't lose anything in practice.
-pub trait AnyUFrameMeta: AnyFrameMeta + vstd_extra::cast_ptr::Repr<MetaSlotStorage> {
+pub trait AnyUFrameMeta: AnyFrameMeta + Repr<MetaSlotStorage> {
 
 }
 
@@ -48,7 +44,6 @@ pub trait AnyUFrameMeta: AnyFrameMeta + vstd_extra::cast_ptr::Repr<MetaSlotStora
 /// we use `MetaSlotStorage`, a type that is a tagged union of the metadata types we've worked with so far.
 pub type UFrame = Frame<MetaSlotStorage>;
 
-/*
 /// Makes a structure usable as untyped frame metadata.
 ///
 /// If this macro is used for built-in typed frame metadata, it won't compile.
@@ -81,7 +76,7 @@ macro_rules! impl_untyped_frame_meta_for {
 }
 
 // A special case of untyped metadata is the unit type.
-impl_untyped_frame_meta_for!(()); */
+/* impl_untyped_frame_meta_for!(()); */
 
 /// A physical memory range that is untyped.
 ///

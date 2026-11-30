@@ -102,7 +102,7 @@ impl PagingConstsTrait for PagingConsts {
     }
 }
 
-pub proof fn lemma_nr_subpage_per_huge_eq_nr_entries()
+pub(crate) proof fn lemma_nr_subpage_per_huge_eq_nr_entries()
     ensures
         crate::mm::nr_subpage_per_huge::<PagingConsts>() == NR_ENTRIES,
 {
@@ -208,9 +208,9 @@ global layout PageTableEntry is size == 8, align == 8;
 impl PageTableEntry {
     pub proof fn lemma_layout()
         ensures
-            core::mem::size_of::<PageTableEntry>() == 8,
-            core::mem::align_of::<PageTableEntry>() == 8,
-            core::mem::size_of::<PageTableEntry>() % core::mem::align_of::<PageTableEntry>() == 0,
+            size_of::<PageTableEntry>() == 8,
+            align_of::<PageTableEntry>() == 8,
+            size_of::<PageTableEntry>() % align_of::<PageTableEntry>() == 0,
     {
         broadcast use VERUS_layout_of_PageTableEntry;
     }
@@ -511,8 +511,7 @@ impl PageTableEntryTrait for PageTableEntry {
                 flags |= PageTableFlags::NO_CACHE.bits();
             },
             _ => {
-                //panic!("unsupported cache policy");
-                vstd::vpanic!("unsupported cache policy");
+                panic!("unsupported cache policy");
             },
         }
         proof {

@@ -3,12 +3,10 @@ use vstd_extra::{arithmetic::*, ghost_tree::*, ownership::*};
 
 use crate::specs::{
     arch::*,
-    mm::page_table::{cursor::owners::*, owners::PageTableOwner, *},
+    mm::page_table::{cursor::owners::*, *},
 };
 
-use crate::mm::{
-    Paddr, PagingConstsTrait, PagingLevel, Vaddr, page_prop::PageProperty, page_size, page_table::*,
-};
+use crate::mm::{Vaddr, page_prop::PageProperty, page_table::*};
 
 verus! {
 
@@ -33,17 +31,17 @@ impl<C: PageTableConfig> CursorView<C> {
         let count = ps / ns;
         let sub = Self::split_index(m, new_size, k as usize);
 
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(ps, ns);
+        lemma_fundamental_div_mod(ps, ns);
         assert(ps == count * ns) by {
-            vstd::arithmetic::mul::lemma_mul_is_commutative(ns, count);
+            lemma_mul_is_commutative(ns, count);
         };
-        vstd::arithmetic::mul::lemma_mul_inequality(k + 1, count, ns);
-        vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(ns, k, 1);
+        lemma_mul_inequality(k + 1, count, ns);
+        lemma_mul_is_distributive_add_other_way(ns, k, 1);
 
-        vstd::arithmetic::div_mod::lemma_mod_mod(m.pa_range.start as int, ns, count);
+        lemma_mod_mod(m.pa_range.start as int, ns, count);
         assert((m.pa_range.start as int) % ns == 0);
-        vstd::arithmetic::div_mod::lemma_mod_multiples_basic(k, ns);
-        vstd::arithmetic::div_mod::lemma_mod_multiples_basic(k + 1, ns);
+        lemma_mod_multiples_basic(k, ns);
+        lemma_mod_multiples_basic(k + 1, ns);
         vstd_extra::arithmetic::lemma_mod_0_add(m.pa_range.start as int, k * ns, ns);
         vstd_extra::arithmetic::lemma_mod_0_add(m.pa_range.start as int, (k + 1) * ns, ns);
         vstd_extra::arithmetic::lemma_mod_0_add(m.va_range.start, k * ns, ns);
@@ -73,16 +71,12 @@ impl<C: PageTableConfig> CursorView<C> {
 
         let diff: int = cur_va - m.va_range.start;
         let ki: int = diff / new_size as int;
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(diff, new_size as int);
+        lemma_fundamental_div_mod(diff, new_size as int);
 
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(ps as int, new_size as int);
+        lemma_fundamental_div_mod(ps as int, new_size as int);
         assert(ki < ps as int / new_size as int) by {
             if ki >= ps as int / new_size as int {
-                vstd::arithmetic::mul::lemma_mul_inequality(
-                    ps as int / new_size as int,
-                    ki,
-                    new_size as int,
-                );
+                lemma_mul_inequality(ps as int / new_size as int, ki, new_size as int);
             }
         };
 
@@ -90,11 +84,7 @@ impl<C: PageTableConfig> CursorView<C> {
 
         assert(ki * new_size >= 0);
         assert((ki + 1) * new_size <= ps) by {
-            vstd::arithmetic::mul::lemma_mul_inequality(
-                ki + 1,
-                ps as int / new_size as int,
-                new_size as int,
-            );
+            lemma_mul_inequality(ki + 1, ps as int / new_size as int, new_size as int);
         };
 
         vstd::arithmetic::mul::lemma_mul_is_distributive_add(new_size as int, ki, 1 as int);
@@ -186,8 +176,8 @@ impl<C: PageTableConfig> CursorView<C> {
         // Establish that m is in v.mappings and covers cur_va.
         v.lemma_query_mapping();
         assert(m.va_range.start % new_size as int == 0) by {
-            vstd::arithmetic::mul::lemma_mul_is_commutative(count, ns);
-            vstd::arithmetic::div_mod::lemma_mod_mod(m.va_range.start as int, ns, count);
+            lemma_mul_is_commutative(count, ns);
+            lemma_mod_mod(m.va_range.start as int, ns, count);
         };
 
         let domain = Set::<int>::range(0int, count);
@@ -422,11 +412,11 @@ impl<C: PageTableConfig> CursorView<C> {
             let k = choose|k: int|
                 0 <= k < count && #[trigger] Self::split_index(qm, new_size, k as usize) == e;
 
-            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(ps as int, ns);
+            lemma_fundamental_div_mod(ps as int, ns);
             vstd::arithmetic::div_mod::lemma_div_nonincreasing(ps as int, ns);
-            vstd::arithmetic::mul::lemma_mul_is_commutative(ns, count);
+            lemma_mul_is_commutative(ns, count);
 
-            vstd::arithmetic::mul::lemma_mul_inequality(k + 1, count, ns);
+            lemma_mul_inequality(k + 1, count, ns);
             lemma_mul_is_distributive_add_other_way(ns, k, 1);
         }
     }
@@ -678,7 +668,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
         let f = old_view.mappings.filter(
             |m2: Mapping| m2.va_range.start <= old_view.cur_va < m2.va_range.end,
         );
-        crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_page_size_spec_values::<C>();
+        lemma_page_size_spec_values::<C>();
         old_view.split_while_huge_one_step(ps);
         old_view.lemma_split_while_huge_preserves_cur_va(ps);
     }

@@ -102,7 +102,7 @@ pub struct DmaStream<M: AnyUFrameMeta + ?Sized> {
 ///
 /// The caller must hold the invariant of the inner part to call any
 /// method that can read or write data from the DMA stream.
-pub struct DmaStreamVmIoOwner<M>(pub core::marker::PhantomData<M>);
+pub struct DmaStreamVmIoOwner<M>(pub PhantomData<M>);
 
 impl<M: AnyUFrameMeta + ?Sized> Inv for DmaStream<M> {
     open spec fn inv(self) -> bool {
@@ -125,8 +125,8 @@ pub struct DmaStreamInner<M: AnyUFrameMeta + ?Sized> {
 }
 
 /// The owner of the inner part of a [`DmaStream`].
-pub tracked struct DmaStreamInnerOwner<M: AnyUFrameMeta + ?Sized> {
-    pub _marker: core::marker::PhantomData<M>,
+pub(crate) tracked struct DmaStreamInnerOwner<M: AnyUFrameMeta + ?Sized> {
+    pub _marker: PhantomData<M>,
 }
 
 // This owner contains only PhantomData and carries no subjective memory permissions.
@@ -135,7 +135,7 @@ unsafe impl<M: AnyUFrameMeta + ?Sized> Objective for DmaStreamInnerOwner<M> {
 
 }
 
-pub ghost struct DmaStreamInnerInvariant;
+pub(crate) ghost struct DmaStreamInnerInvariant;
 
 pub type DmaStreanInnerAtomic<M> = AtomicDataWithOwner<DmaStreamInner<M>, DmaStreamInnerInvariant>;
 
@@ -196,7 +196,7 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaStream<M> {
             },
         };
 
-        let tracked inner_owner = DmaStreamInnerOwner { _marker: core::marker::PhantomData::<M> };
+        let tracked inner_owner = DmaStreamInnerOwner { _marker: PhantomData::<M> };
 
         let inner = RwArc::new(
             AtomicDataWithOwner::new(
@@ -607,7 +607,7 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaStream<M> {
                 &&& r.unwrap().cursor.range@.end <= KERNEL_END_VADDR
             },
     )]
-    pub fn reader<'a>(&'a self) -> core::result::Result<VmReader<'a, Infallible>, Error> {
+    pub fn reader<'a>(&'a self) -> Result<VmReader<'a, Infallible>, Error> {
         let inner = self.read_inner();
 
         if matches!(inner.direction, DmaDirection::ToDevice) {
@@ -657,7 +657,7 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaStream<M> {
                 &&& r.unwrap().wf(writer_perm@->0)
             },
     )]
-    pub fn writer<'a>(&'a self) -> core::result::Result<VmWriter<'a, Infallible>, Error> {
+    pub fn writer<'a>(&'a self) -> Result<VmWriter<'a, Infallible>, Error> {
         let inner = self.read_inner();
 
         if matches!(inner.direction, DmaDirection::FromDevice) {
@@ -692,7 +692,7 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaStream<M> {
         this: &RwLockReadGuard<DmaStreanInnerAtomic<M>, PreemptDisabled>,
         offset: usize,
         writer: &mut VmWriter<'_>,
-    ) -> core::result::Result<(), Error> {
+    ) -> Result<(), Error> {
         match this.direction {
             DmaDirection::ToDevice => return Err(Error::AccessDenied),
             _ => {},
@@ -720,7 +720,7 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaStream<M> {
         this: &RwLockReadGuard<DmaStreanInnerAtomic<M>, PreemptDisabled>,
         offset: usize,
         reader: &mut VmReader<'_>,
-    ) -> core::result::Result<(), Error> {
+    ) -> Result<(), Error> {
         match this.direction {
             DmaDirection::FromDevice => return Err(Error::AccessDenied),
             _ => {},
@@ -868,7 +868,7 @@ impl<M: AnyUFrameMeta + ?Sized + Send + Sync + OwnerOf> VmIo<DmaStreamVmIoOwner<
         new_writer_own: VmIoOwner,
         old_owner: DmaStreamVmIoOwner<M>,
         new_owner: DmaStreamVmIoOwner<M>,
-        r: core::result::Result<(), Error>,
+        r: Result<(), Error>,
     ) -> bool {
         &&& self.inv()
         &&& new_owner == old_owner
@@ -897,7 +897,7 @@ impl<M: AnyUFrameMeta + ?Sized + Send + Sync + OwnerOf> VmIo<DmaStreamVmIoOwner<
         new_reader_own: VmIoOwner,
         old_owner: DmaStreamVmIoOwner<M>,
         new_owner: DmaStreamVmIoOwner<M>,
-        r: core::result::Result<(), Error>,
+        r: Result<(), Error>,
     ) -> bool {
         &&& self.inv()
         &&& new_owner == old_owner
@@ -924,7 +924,7 @@ impl<M: AnyUFrameMeta + ?Sized + Send + Sync + OwnerOf> VmIo<DmaStreamVmIoOwner<
         writer: &mut VmWriter<'_>,
         Tracked(writer_own): Tracked<&mut VmIoOwner>,
         Tracked(owner): Tracked<&mut DmaStreamVmIoOwner<M>>,
-    ) -> core::result::Result<(), Error> {
+    ) -> Result<(), Error> {
         proof {
             assert(Self::obeys_vmio_spec());
             assert(Self::obeys_vmio_read_requires());
@@ -993,7 +993,7 @@ impl<M: AnyUFrameMeta + ?Sized + Send + Sync + OwnerOf> VmIo<DmaStreamVmIoOwner<
         reader: &mut VmReader<'_>,
         Tracked(reader_own): Tracked<&mut VmIoOwner>,
         Tracked(owner): Tracked<&mut DmaStreamVmIoOwner<M>>,
-    ) -> core::result::Result<(), Error> {
+    ) -> Result<(), Error> {
         proof {
             assert(Self::obeys_vmio_spec());
             assert(Self::obeys_vmio_write_requires());
@@ -1374,7 +1374,7 @@ impl<
         new_writer_own: VmIoOwner,
         old_owner: (),
         new_owner: (),
-        r: core::result::Result<(), Error>,
+        r: Result<(), Error>,
     ) -> bool {
         &&& self.inv()
         &&& new_owner == old_owner
@@ -1403,7 +1403,7 @@ impl<
         new_writer_own: VmIoOwner,
         old_owner: (),
         new_owner: (),
-        r: core::result::Result<(), Error>,
+        r: Result<(), Error>,
     ) -> bool {
         &&& self.inv()
         &&& new_owner == old_owner
@@ -1430,7 +1430,7 @@ impl<
         writer: &mut VmWriter<'_>,
         Tracked(writer_own): Tracked<&mut VmIoOwner>,
         Tracked(owner): Tracked<&mut ()>,
-    ) -> (r: core::result::Result<(), Error>) {
+    ) -> (r: Result<(), Error>) {
         proof {
             assert(Self::obeys_vmio_spec());
             assert(Self::obeys_vmio_read_requires());
@@ -1501,7 +1501,7 @@ impl<
         reader: &mut VmReader,
         Tracked(reader_own): Tracked<&mut VmIoOwner>,
         Tracked(owner): Tracked<&mut ()>,
-    ) -> (r: core::result::Result<(), Error>)
+    ) -> (r: Result<(), Error>)
         ensures
             Self::obeys_vmio_write_spec() ==> Self::write_spec(
                 *self,

@@ -209,10 +209,7 @@ impl<'a, T> BoxRef<'a, T> {
         // The function body of ptr_ref is exactly the same as `unsafe { &*(self.inner) }`
         //unsafe { &*(self.inner) }
         // FIXME: Fix when verus supports attribute syntax for raw pointers.
-        vstd::raw_ptr::ptr_ref(
-            self.inner,
-            Tracked(self.tracked_perm.borrow().tracked_borrow_points_to()),
-        )
+        ptr_ref(self.inner, Tracked(self.tracked_perm.borrow().tracked_borrow_points_to()))
     }
 }
 
@@ -226,7 +223,7 @@ unsafe impl<T: 'static> NonNullPtr for Box<T> {
     type RefPermission<'a> = BoxPointsToRef<'a, T>;
 
     #[verifier::external_body]
-    const ALIGN_BITS: u32 = core::mem::align_of::<T>().trailing_zeros();
+    const ALIGN_BITS: u32 = align_of::<T>().trailing_zeros();
 
     open spec fn align_bits_inv() -> bool {
         1usize << Self::ALIGN_BITS == vstd::layout::align_of::<T>()
@@ -391,7 +388,7 @@ unsafe impl<T: 'static> NonNullPtr for Arc<T> {
     type RefPermission<'a> = ArcPointsTo<T>;
 
     #[verifier::external_body]
-    const ALIGN_BITS: u32 = core::mem::align_of::<T>().trailing_zeros();
+    const ALIGN_BITS: u32 = align_of::<T>().trailing_zeros();
 
     open spec fn align_bits_inv() -> bool {
         1usize << Self::ALIGN_BITS == vstd::layout::align_of::<T>()

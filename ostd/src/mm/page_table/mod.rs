@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::{arithmetic::power2::*, prelude::*, std_specs::clone::*};
-use vstd_extra::{assert, prelude::*};
+use vstd_extra::prelude::*;
 
 use crate::specs::{
     arch::*,
@@ -408,7 +408,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
     /// instead to get all the properties that are derived from the requirements.
     proof fn lemma_page_table_config_constant_requirements()
         ensures
-            core::mem::size_of::<Self::E>() == Self::C::PTE_SIZE,
+            size_of::<Self::E>() == Self::C::PTE_SIZE,
             Self::TOP_LEVEL_INDEX_RANGE.start < Self::TOP_LEVEL_INDEX_RANGE.end
                 <= nr_subpage_per_huge::<Self::C>(),
     ;
@@ -426,7 +426,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
             ) <= usize::MAX,
             // Copied from the postcondition of `lemma_page_table_config_constant_requirements`
             // so that we only need to call this lemma in proofs.
-            core::mem::size_of::<Self::E>() == Self::C::PTE_SIZE,
+            size_of::<Self::E>() == Self::C::PTE_SIZE,
             Self::TOP_LEVEL_INDEX_RANGE.start < Self::TOP_LEVEL_INDEX_RANGE.end
                 <= nr_subpage_per_huge::<Self::C>(),
     {
@@ -571,10 +571,7 @@ const fn pt_va_range_start<C: PageTableConfig>() -> (ret: Vaddr)
         lemma_page_size_is_pow2_pte_index_bit_offset::<C>(C::NR_LEVELS);
         let ghost idx_start = C::TOP_LEVEL_INDEX_RANGE.start;
         let ghost offset = pte_index_bit_offset_spec::<C>(C::NR_LEVELS);
-        crate::specs::mm::page_table::vaddr_range_proofs::lemma_pt_va_range_start_shift_facts::<C>(
-            idx_start,
-            offset,
-        );
+        vaddr_range_proofs::lemma_pt_va_range_start_shift_facts::<C>(idx_start, offset);
         vstd::bits::lemma_usize_shl_is_mul(idx_start, offset);
     }
 
@@ -594,10 +591,7 @@ const fn pt_va_range_end<C: PageTableConfig>() -> (ret: Vaddr)
     let offset = pte_index_bit_offset::<C>(C::NR_LEVELS);
 
     proof {
-        crate::specs::mm::page_table::vaddr_range_proofs::lemma_pt_va_range_end_shift_facts::<C>(
-            idx_end,
-            offset,
-        );
+        vaddr_range_proofs::lemma_pt_va_range_end_shift_facts::<C>(idx_end, offset);
         lemma_page_size_is_pow2_pte_index_bit_offset::<C>(C::NR_LEVELS);
         vstd::layout::unsigned_int_max_values();
         vstd::bits::lemma_usize_shl_is_mul(idx_end, offset);
@@ -619,7 +613,7 @@ const fn sign_bit_of_va<C: PageTableConfig>(va: Vaddr) -> (ret: bool)
         vstd::bits::lemma_usize_shr_is_div(va, (C::ADDRESS_WIDTH - 1) as usize);
         vstd::bits::lemma_usize_low_bits_mask_is_mod(va >> (C::ADDRESS_WIDTH - 1), 1);
         vstd::bits::lemma_low_bits_mask_values();
-        vstd::arithmetic::power2::lemma2_to64();
+        lemma2_to64();
     }
     (va >> (C::ADDRESS_WIDTH - 1)) & 1 != 0
 }
@@ -659,7 +653,7 @@ const fn apply_sign_ext<C: PageTableConfig>(va: Vaddr) -> (ret: Vaddr)
                 usize::MAX == 0xffff_ffff_ffff_ffffusize,
         ;
         assert(pow2(64) == 0x1_0000_0000_0000_0000nat) by {
-            vstd::arithmetic::power2::lemma2_to64();
+            lemma2_to64();
         };
         assert(sign_ext_mask == 0x1_0000_0000_0000_0000int - pow2(address_width as nat));
         assert(sign_ext_mask == page_table_coverage_start_spec::<C>());
@@ -712,7 +706,7 @@ const fn vaddr_range<C: PageTableConfig>() -> (ret: RangeInclusive<Vaddr>)
         lemma_page_table_managed_bounds::<C>();
         lemma_page_size_is_pow2_pte_index_bit_offset::<C>(C::NR_LEVELS);
         lemma2_to64();
-        crate::specs::mm::page_table::vaddr_range_proofs::lemma_idx_times_pow2_bound::<C>(
+        vaddr_range_proofs::lemma_idx_times_pow2_bound::<C>(
             start,
             end,
         );
@@ -1066,9 +1060,7 @@ impl<C: PageTableConfig> PageTable<C> {
         &&& owner.0.value().node_permission is None
         &&& self.root.tracked_slot_perm@ == regions.slots[owner.0.value().node().slot_index]
         &&& owner.0.value().node().level() == C::NR_LEVELS
-        &&& owner.0.value().path == vstd_extra::ghost_tree::TreePath::<NR_ENTRIES>::new(
-            Seq::empty(),
-        )
+        &&& owner.0.value().path == TreePath::<NR_ENTRIES>::new(Seq::empty())
         &&& owner.metaregion_sound(regions)
     }
 
@@ -1122,7 +1114,7 @@ impl<C: PageTableConfig> PageTable<C> {
                 kt.0.subtree_satisfies(
                     kt.0.value().path,
                     |e: EntryOwner<KernelPtConfig>,
-                     p: vstd_extra::ghost_tree::TreePath<NR_ENTRIES>|
+                     p: TreePath<NR_ENTRIES>|
                         e.is_node() || (e.is_frame() && e.frame_is_tracked()) ==>
                             frame_to_index(e.meta_slot_paddr()->0) !=
                             frame_to_index((final(owner)@->0).0.value().meta_slot_paddr()->0),
@@ -1522,9 +1514,9 @@ pub trait PageTableEntryTrait:
     /// Absent (zero) PTE has well-formed paddr for match_pte.
     proof fn lemma_page_table_entry_properties()
         ensures
-            core::mem::size_of::<Self>() == core::mem::size_of::<usize>(),
-            core::mem::size_of::<Self>() % core::mem::align_of::<Self>() == 0,
-            core::mem::align_of::<Self>() > 0,
+            size_of::<Self>() == size_of::<usize>(),
+            size_of::<Self>() % align_of::<Self>() == 0,
+            align_of::<Self>() > 0,
             valid_frame_paddr(Self::new_absent().paddr()),
             !Self::new_absent().is_present(),
             forall|level: PagingLevel|

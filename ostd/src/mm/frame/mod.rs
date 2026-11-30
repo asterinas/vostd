@@ -49,8 +49,9 @@ pub mod untyped;
 mod frame_ref;
 pub use frame_ref::FrameRef;
 
-#[cfg(ktest)]
+/* #[cfg(ktest)] */
 mod test;
+pub use test::{MockFrameMeta, MockUFrameMeta};
 
 use crate::specs::{
     arch::*,
@@ -58,7 +59,6 @@ use crate::specs::{
 };
 
 use crate::mm::{
-    MAX_PADDR,
     frame::meta::{
         META_SLOT_SIZE, REF_COUNT_MAX, REF_COUNT_UNIQUE,
         mapping::{frame_to_meta, meta_to_frame},
@@ -448,6 +448,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> Frame<M> {
             self.inv(),
         ensures
             res.slot_vaddr() == self.slot_vaddr(),
+            res@.slot_perm() == self.slot_perm(),
             res.inv(),
             res.frac_metadata_perm() == self.frac_metadata_perm(),
             MetaSlot::perms_related(res@.slot_perm(), self.metadata_perm()),
