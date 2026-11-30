@@ -7,7 +7,7 @@ use vstd::{
         iter::{IteratorSpec, IteratorSpecImpl},
     },
 };
-use vstd_extra::{assert, cast_ptr::*, ownership::*, prelude::*, raw_ptr::ExposedPointsTo};
+use vstd_extra::{cast_ptr::*, ownership::*, prelude::*, raw_ptr::ExposedPointsTo};
 
 use crate::specs::{
     arch::*,
@@ -34,7 +34,7 @@ use super::{
     //inc_frame_ref_count,
     meta::{AnyFrameMeta, GetFrameError},
 };
-use crate::mm::{AnyUFrameMeta, PAGE_SIZE, Paddr};
+use crate::mm::{AnyUFrameMeta, /* PAGE_SIZE, */ Paddr};
 
 verus! {
 

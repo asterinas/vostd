@@ -33,9 +33,7 @@
 //! If the address width is (according to [`crate::arch::mm::PagingConsts`])
 //! 39 bits or 57 bits, the memory space just adjust proportionally.
 use vstd::{atomic::PermissionU64, prelude::*};
-use vstd_extra::{
-    once::OnceImpl, ownership::*, prelude::*, resource_invariant::TrivialResourceInvariant,
-};
+use vstd_extra::{once::OnceImpl, ownership::*, prelude::*};
 
 use crate::specs::{
     arch::*,
@@ -206,7 +204,7 @@ unsafe impl PageTableConfig for KernelPtConfig {
     ) {
         match item {
             MappedItem::Tracked(frame, prop) => (
-                crate::mm::frame::meta::mapping::meta_to_frame(frame.slot_vaddr()),
+                mapping::meta_to_frame(frame.slot_vaddr()),
                 1,
                 Self::encode_tracked_prop(prop),
                 Tracked(

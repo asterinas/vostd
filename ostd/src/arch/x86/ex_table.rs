@@ -10,7 +10,7 @@ struct ExTableItem {
     recovery_inst_addr: Vaddr,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn __ex_table();
     fn __ex_table_end();
 }
@@ -127,8 +127,7 @@ impl ExTable {
             (item.inst_addr, item.recovery_inst_addr)) == table_model(),
 )]
 fn read_table() -> &'static [ExTableItem] {
-    let table_size =
-        (__ex_table_end as usize - __ex_table as usize) / core::mem::size_of::<ExTableItem>();
+    let table_size = (__ex_table_end as usize - __ex_table as usize) / size_of::<ExTableItem>();
     // SAFETY: `__ex_table` is a static section consisting of `ExTableItem`.
     let ex_table =
         unsafe { core::slice::from_raw_parts(__ex_table as *const ExTableItem, table_size) };

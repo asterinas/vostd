@@ -61,7 +61,7 @@ impl AtomicCpuId {
                 && final(perm).view().value == old(perm).view().value,
             Self::inv_value(final(perm).view().value),
     )]
-    pub fn set_if_is_none(&self, cpu_id: CpuId) -> core::result::Result<(), CpuId> {
+    pub fn set_if_is_none(&self, cpu_id: CpuId) -> Result<(), CpuId> {
         proof! {
             broadcast use {
                 axiom_cpu_count_bounds,

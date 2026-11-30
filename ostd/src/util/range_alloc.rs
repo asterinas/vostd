@@ -13,8 +13,7 @@ use vstd::{
     std_specs::cmp::OrdSpec,
 };
 use vstd_extra::{
-    debug_assert, range::RangeExtraFns, resource::range::GhostSubRange,
-    resource_invariant::ResourceInvariant,
+    range::RangeExtraFns, resource::range::GhostSubRange, resource_invariant::ResourceInvariant,
 };
 
 use crate::sync::{PreemptDisabled, SpinLock, SpinLockGuard};
@@ -35,7 +34,7 @@ pub struct RangeAllocError;
 verus! {
 
 /// The permission to free a previously allocated range, consumed by [`RangeAllocator::free`].
-pub type FreePermit = GhostSubRange<usize>;
+pub(crate) type FreePermit = GhostSubRange<usize>;
 
 impl View for RangeAllocator {
     type V = Range<usize>;

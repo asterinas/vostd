@@ -26,15 +26,12 @@
 //! Upon destruction, the cursor will release the locks in the reverse order of
 //! acquisition.
 use vstd::{arithmetic::power2::pow2, math::abs, prelude::*};
-use vstd_extra::{
-    arithmetic::*, assert, assert_eq, drop_tracking::TrackDrop, ghost_tree::*, ownership::*,
-};
+use vstd_extra::{arithmetic::*, drop_tracking::TrackDrop, ghost_tree::*, ownership::*};
 
 use crate::specs::mm::{
     frame::{
         mapping::*,
         meta_owners::{FracMetadataPerm, MetaSlotOwner},
-        meta_region_owners::MetaRegionOwners,
     },
     page_table::{
         cursor::page_size_lemmas::*, mapping_set_lemmas::lemma_extend_empty_mapping_range,
@@ -42,31 +39,29 @@ use crate::specs::mm::{
 };
 
 use crate::mm::{
-    MAX_NR_LEVELS, Paddr,
-    frame::meta::{
-        META_SLOT_SIZE, REF_COUNT_MAX, REF_COUNT_UNIQUE, REF_COUNT_UNUSED, mapping::frame_to_meta,
-    },
+    MAX_NR_LEVELS,
+    frame::meta::{META_SLOT_SIZE, REF_COUNT_UNIQUE, mapping::frame_to_meta},
     page_size_spec,
     page_table::*,
 };
 
-use super::{EntryOwner, PageTablePageMeta};
+use super::PageTablePageMeta;
 
 mod locking;
 
-use core::{fmt::Debug, marker::PhantomData, mem::ManuallyDrop, ops::Range};
+use core::{/* fmt::Debug, */ marker::PhantomData, mem::ManuallyDrop /* , ops::Range */};
 
 use align_ext::AlignExt;
 
-use super::{
-    Child, ChildRef, Entry, PageTable, PageTableConfig, PageTableError, PageTableGuard,
-    PagingConstsTrait, PagingLevel, page_size, pte_index,
-};
+// use super::{
+//     Child, ChildRef, Entry, PageTable, PageTableConfig, PageTableError, PageTableGuard,
+//     PagingConstsTrait, PagingLevel, page_size, pte_index,
+// };
 use crate::{
     mm::{
-        PageProperty, Vaddr,
+        /* PageProperty, Vaddr, */
         frame::{Frame, meta::AnyFrameMeta},
-        page_table::is_valid_range,
+        /* page_table::is_valid_range, */
     },
     task::atomic_mode::InAtomicMode,
 };
@@ -1551,10 +1546,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             C::lemma_page_table_config_constant_properties();
             owner0.lemma_va_plus_page_size_no_overflow(start_level);
             lemma_page_size_ge_base::<C>(start_level);
-            vstd_extra::arithmetic::lemma_nat_align_down_sound(
-                va as nat,
-                page_size::<C>(start_level) as nat,
-            );
+            lemma_nat_align_down_sound(va as nat, page_size::<C>(start_level) as nat);
             vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(
                 nat_align_down(va as nat, page_size::<C>(start_level) as nat) as int,
                 page_size::<C>(start_level) as int,
@@ -2548,9 +2540,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
 
                     proof {
                         lemma_page_size_monotone::<C>(self.0.level, level_pre_pt);
-                        crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_page_size_ge_base::<
-                            C,
-                        >(level_pre_pt);
+                        lemma_page_size_ge_base::<C>(level_pre_pt);
                         owner0.view_preserves_inv();
                         owner0@.lemma_split_while_huge_compose(
                             page_size::<C>(level_pre_pt),
@@ -2689,9 +2679,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                         };
 
                         lemma_page_size_monotone::<C>(self.0.level, level_pre_none);
-                        crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_page_size_ge_base::<
-                            C,
-                        >(level_pre_none);
+                        lemma_page_size_ge_base::<C>(level_pre_none);
                         owner0.view_preserves_inv();
                         owner0@.lemma_split_while_huge_compose(
                             page_size::<C>(level_pre_none),
@@ -3806,7 +3794,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                  */
                 if !C::TOP_LEVEL_CAN_UNMAP && level == C::NR_LEVELS {
                     let _ = ManuallyDrop::new(pt);
-                    vstd::vpanic!("");
+                    panic!("Unmapping shared kernel page table nodes");
                 }
                 // SAFETY: We must have locked this node.
 
