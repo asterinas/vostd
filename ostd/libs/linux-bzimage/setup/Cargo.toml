@@ -34,8 +34,8 @@ default = ["cvm_guest"]
 debug_print = []
 cvm_guest = ["dep:tdx-guest"]
 
-[package.metadata.verus]
-verify = true
-
 [lints]
 workspace = true
+
+[package.metadata.verus]
+verify = true
