@@ -570,7 +570,6 @@ impl<'rcu> Cursor<'rcu> {
         self.0.find_next(len)
     }
 
-    // [FIXED] BUG FOUND BY FV: missing panic documentation. https://github.com/asterinas/asterinas/pull/3007
     /// Jumps to the virtual address.
     ///
     /// If the target address is out of the range, this method will return `Err`.
@@ -736,7 +735,6 @@ impl<'a> CursorMut<'a> {
         self.pt_cursor.find_next(len)
     }
 
-    // [FIXED] BUG FOUND BY FV: missing panic documentation. https://github.com/asterinas/asterinas/pull/3007
     /// Jump to the virtual address.
     ///
     /// This is the same as [`Cursor::jump`].
