@@ -113,6 +113,7 @@ impl Debug for Capability {
 }
 
 bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug)]
     /// Capability flags in IOMMU.
     pub struct CapabilityFlags: u64 {
         /// Required Write-Buffer Flushing.
@@ -149,6 +150,7 @@ bitflags::bitflags! {
 }
 
 bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug)]
     /// Supported Adjusted Guest Address Widths (SAGAW) in IOMMU.
     pub struct CapabilitySagaw: u64 {
         /// 39-bit AGAW (3-level page-table).
@@ -162,6 +164,7 @@ bitflags::bitflags! {
 }
 
 bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug)]
     /// Second Stage Large Page Support (SSLPS) in IOMMU.
     pub struct CapabilitySslps: u64 {
         /// 21-bit offset to page frame (2MB).
