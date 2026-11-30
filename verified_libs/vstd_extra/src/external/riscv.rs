@@ -1,20 +1,23 @@
 //! External type specifications for the [`riscv` crate](https://crates.io/crates/riscv)
-//! `scause` register types.
+//! supervisor trap and exception types.
 use vstd::prelude::*;
 
-use riscv::register::scause::{Exception, Interrupt, Trap};
+use riscv::interrupt::{
+    Trap,
+    supervisor::{Exception, Interrupt},
+};
 
 verus! {
 
-/// Exposes `riscv::register::scause::Trap` variants to Verus.
+/// Exposes `riscv::interrupt::Trap` variants to Verus.
 #[verifier::external_type_specification]
-pub struct ExTrap(Trap);
+pub struct ExTrap<I, E>(Trap<I, E>);
 
-/// Exposes `riscv::register::scause::Exception` variants to Verus.
+/// Exposes `riscv::interrupt::supervisor::Exception` variants to Verus.
 #[verifier::external_type_specification]
 pub struct ExException(Exception);
 
-/// Exposes `riscv::register::scause::Interrupt` variants to Verus.
+/// Exposes `riscv::interrupt::supervisor::Interrupt` variants to Verus.
 #[verifier::external_type_specification]
 pub struct ExInterrupt(Interrupt);
 

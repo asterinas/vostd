@@ -4,7 +4,10 @@ use vstd::prelude::*;
 
 use core::fmt::Debug;
 
-use riscv::register::scause::{Exception, /*Interrupt,*/ Trap};
+use riscv::interrupt::{
+    Trap,
+    supervisor::{Exception, Interrupt},
+};
 
 use crate::{
     arch::{
@@ -20,7 +23,7 @@ use crate::{
 #[repr(C)]
 pub struct UserContext {
     user_context: RawUserContext,
-    trap: Trap,
+    trap: Trap<Interrupt, Exception>,
     cpu_exception_info: Option<CpuExceptionInfo>,
 }
 
@@ -126,7 +129,7 @@ verus! {
 
 pub ghost struct UserContextView {
     pub frame: TrapFrame,
-    pub trap: Trap,
+    pub trap: Trap<Interrupt, Exception>,
     pub exception: Option<CpuExceptionInfo>,
 }
 
@@ -197,14 +200,14 @@ impl Default for UserContext {
     #[verus_spec(r => ensures
         r@ == (UserContextView {
             frame: TrapFrame { general: GeneralRegs::default_spec(), sstatus: 0, sepc: 0 },
-            trap: Trap::Exception(Exception::Unknown),
+            trap: Trap::Exception(Exception::InstructionMisaligned),
             exception: None,
         }),
     )]
     fn default() -> Self {
         UserContext {
             user_context: RawUserContext::default(),
-            trap: Trap::Exception(Exception::Unknown),
+            trap: Trap::Exception(Exception::InstructionMisaligned),
             cpu_exception_info: None,
         }
     }
@@ -213,13 +216,13 @@ impl Default for UserContext {
 #[verus_verify]
 impl Default for CpuExceptionInfo {
     #[verus_spec(returns (CpuExceptionInfo {
-        code: Exception::Unknown,
+        code: Exception::InstructionMisaligned,
         page_fault_addr: 0,
         error_code: 0,
     }))]
     fn default() -> Self {
         CpuExceptionInfo {
-            code: Exception::Unknown,
+            code: Exception::InstructionMisaligned,
             page_fault_addr: 0,
             error_code: 0,
         }

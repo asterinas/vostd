@@ -27,7 +27,7 @@ x86.workspace = true
 tdx-guest.workspace = true
 
 [target.'cfg(target_arch = "riscv64")'.dependencies]
-riscv = { version = "0.11.1", default-features = false, features = ["s-mode"] }
+riscv.workspace = true
 
 [lints]
 workspace = true
