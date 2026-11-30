@@ -20,7 +20,10 @@ pub mod slice;
 pub mod smallvec;
 pub mod smart_ptr;
 pub mod str;
+#[cfg(target_arch = "x86_64")]
+pub mod tdx_guest;
 pub mod time;
+pub mod uefi_raw;
 pub mod vec;
 #[cfg(target_arch = "x86_64")]
 pub mod x86;

@@ -20,10 +20,12 @@ smallvec.workspace = true
 acpi.workspace = true
 xmas-elf.workspace = true
 bytemuck = "1.17.0"
+uefi-raw.workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 x86_64.workspace = true
 x86.workspace = true
+tdx-guest.workspace = true
 
 [lints]
 workspace = true
