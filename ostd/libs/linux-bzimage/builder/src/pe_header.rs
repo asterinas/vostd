@@ -8,13 +8,13 @@
 //! The reference to the Linux PE header definition:
 //! <https://github.com/torvalds/linux/blob/master/include/linux/pe.h>
 
-use std::{mem::size_of, vec};
+use std::vec;
 
 use align_ext::AlignExt;
-use bytemuck::{Pod, Zeroable};
 use serde::Serialize;
+use zerocopy::IntoBytes;
 
-use crate::mapping::{SetupFileOffset, SetupVA, LEGACY_SETUP_SEC_SIZE};
+use crate::mapping::{LEGACY_SETUP_SEC_SIZE, SetupFileOffset, SetupVA};
 
 // The MS-DOS header.
 const MZ_MAGIC: u16 = 0x5a4d; // "MZ"
@@ -23,35 +23,36 @@ const MZ_MAGIC: u16 = 0x5a4d; // "MZ"
 const PE_MAGIC: u32 = 0x00004550;
 
 // The `machine` field choices in PE header. Not exhaustive.
-#[derive(Serialize, Clone, Copy)]
 #[repr(u16)]
+#[derive(Clone, Copy, Serialize)]
 enum PeMachineType {
     Amd64 = 0x8664,
 }
 
 // The `flags` field choices in PE header.
 bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug)]
     struct PeFlags: u16 {
-        const RELOCS_STRIPPED           = 1;
-        const EXECUTABLE_IMAGE          = 1 << 1;
-        const LINE_NUMS_STRIPPED        = 1 << 2;
-        const LOCAL_SYMS_STRIPPED       = 1 << 3;
-        const AGGRESSIVE_WS_TRIM         = 1 << 4;
-        const LARGE_ADDRESS_AWARE       = 1 << 5;
-        const SIXTEEN_BIT_MACHINE       = 1 << 6;
-        const BYTES_REVERSED_LO         = 1 << 7;
-        const THIRTY_TWO_BIT_MACHINE    = 1 << 8;
-        const DEBUG_STRIPPED            = 1 << 9;
-        const REMOVABLE_RUN_FROM_SWAP   = 1 << 10;
-        const NET_RUN_FROM_SWAP         = 1 << 11;
-        const SYSTEM                    = 1 << 12;
-        const DLL                       = 1 << 13;
-        const UP_SYSTEM_ONLY            = 1 << 14;
+        const RELOCS_STRIPPED         = 1 << 0;
+        const EXECUTABLE_IMAGE        = 1 << 1;
+        const LINE_NUMS_STRIPPED      = 1 << 2;
+        const LOCAL_SYMS_STRIPPED     = 1 << 3;
+        const AGGRESSIVE_WS_TRIM      = 1 << 4;
+        const LARGE_ADDRESS_AWARE     = 1 << 5;
+        const SIXTEEN_BIT_MACHINE     = 1 << 6;
+        const BYTES_REVERSED_LO       = 1 << 7;
+        const THIRTY_TWO_BIT_MACHINE  = 1 << 8;
+        const DEBUG_STRIPPED          = 1 << 9;
+        const REMOVABLE_RUN_FROM_SWAP = 1 << 10;
+        const NET_RUN_FROM_SWAP       = 1 << 11;
+        const SYSTEM                  = 1 << 12;
+        const DLL                     = 1 << 13;
+        const UP_SYSTEM_ONLY          = 1 << 14;
     }
 }
 
-#[derive(Zeroable, Pod, Serialize, Clone, Copy)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Pod, Serialize)]
 struct PeHdr {
     magic: u32,        // PE magic
     machine: u16,      // machine type
@@ -67,14 +68,14 @@ struct PeHdr {
 const PE32PLUS_OPT_HDR_MAGIC: u16 = 0x020b;
 
 // The `subsys` field choices in the PE32+ optional header. Not exhaustive.
-#[derive(Serialize, Clone, Copy)]
 #[repr(u16)]
+#[derive(Clone, Copy, Serialize)]
 enum PeImageSubsystem {
     EfiApplication = 10,
 }
 
-#[derive(Zeroable, Pod, Serialize, Clone, Copy)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Pod, Serialize)]
 struct Pe32PlusOptHdr {
     magic: u16,          // file type
     ld_major: u8,        // linker major version
@@ -107,8 +108,8 @@ struct Pe32PlusOptHdr {
     data_dirs: u32,      // number of data dir entries
 }
 
-#[derive(Zeroable, Pod, Serialize, Clone, Copy)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Pod, Serialize)]
 struct Pe32PlusOptDataDirEnt {
     /// The RVA is the address of the table relative to the base address of the image when the table is loaded.
     rva: u32,
@@ -126,8 +127,8 @@ impl Pe32PlusOptDataDirEnt {
 /// The `data_dirs` number field in the PE32+ optional header is just an illusion that you can choose to have a
 /// subset of the data directories. The actual number of data directories is fixed to 16 and you can only ignore
 /// data directories at the end of the list. We ignore data directories after the 8th as what Linux do.
-#[derive(Zeroable, Pod, Serialize, Clone, Copy)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Pod, Serialize)]
 struct Pe32PlusOptDataDirs {
     export_table: Pe32PlusOptDataDirEnt,
     import_table: Pe32PlusOptDataDirEnt,
@@ -146,28 +147,29 @@ impl Pe32PlusOptDataDirs {
 // The `flags` field choices in the PE section header.
 // Excluding the alignment flags, which is not bitflags.
 bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug)]
     struct PeSectionHdrFlags: u32 {
-        const CNT_CODE                  = 1 << 5;
-        const CNT_INITIALIZED_DATA      = 1 << 6;
-        const CNT_UNINITIALIZED_DATA    = 1 << 7;
-        const LNK_INFO                  = 1 << 9;
-        const LNK_REMOVE                = 1 << 11;
-        const LNK_COMDAT                = 1 << 12;
-        const GPREL	                    = 1 << 15;
-        const MEM_PURGEABLE             = 1 << 16;
-        const LNK_NRELOC_OVFL           = 1 << 24;
-        const MEM_DISCARDABLE           = 1 << 25;
-        const MEM_NOT_CACHED            = 1 << 26;
-        const MEM_NOT_PAGED             = 1 << 27;
-        const MEM_SHARED                = 1 << 28;
-        const MEM_EXECUTE               = 1 << 29;
-        const MEM_READ                  = 1 << 30;
-        const MEM_WRITE                 = 1 << 31;
+        const CNT_CODE               = 1 << 5;
+        const CNT_INITIALIZED_DATA   = 1 << 6;
+        const CNT_UNINITIALIZED_DATA = 1 << 7;
+        const LNK_INFO               = 1 << 9;
+        const LNK_REMOVE             = 1 << 11;
+        const LNK_COMDAT             = 1 << 12;
+        const GPREL                  = 1 << 15;
+        const MEM_PURGEABLE          = 1 << 16;
+        const LNK_NRELOC_OVFL        = 1 << 24;
+        const MEM_DISCARDABLE        = 1 << 25;
+        const MEM_NOT_CACHED         = 1 << 26;
+        const MEM_NOT_PAGED          = 1 << 27;
+        const MEM_SHARED             = 1 << 28;
+        const MEM_EXECUTE            = 1 << 29;
+        const MEM_READ               = 1 << 30;
+        const MEM_WRITE              = 1 << 31;
     }
 }
 
-#[derive(Zeroable, Pod, Serialize, Clone, Copy)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Pod, Serialize)]
 struct PeSectionHdr {
     name: [u8; 8],        // name or "/12\0" string tbl offset
     virtual_size: u32,    // size of loaded section in RAM
@@ -198,7 +200,7 @@ pub(crate) fn make_pe_coff_header(setup_elf: &[u8]) -> Vec<u8> {
         symbols: 1, // I don't know why, Linux header.S says it's 1
         opt_hdr_size: (size_of::<Pe32PlusOptHdr>() + size_of::<Pe32PlusOptDataDirs>()) as u16,
         flags: (PeFlags::EXECUTABLE_IMAGE | PeFlags::DEBUG_STRIPPED | PeFlags::LINE_NUMS_STRIPPED)
-            .bits,
+            .bits(),
     };
 
     let sec_hdrs = build_pe_sec_headers_from(&elf);
@@ -263,13 +265,13 @@ pub(crate) fn make_pe_coff_header(setup_elf: &[u8]) -> Vec<u8> {
 
     // Write the PE header
     pe_hdr.sections = sec_hdr_vec.len() as u16;
-    bin.extend_from_slice(bytemuck::bytes_of(&pe_hdr));
+    bin.extend_from_slice(pe_hdr.as_bytes());
     // Write the PE32+ optional header
-    bin.extend_from_slice(bytemuck::bytes_of(&pe_opt_hdr));
-    bin.extend_from_slice(bytemuck::bytes_of(&pe_opt_hdr_data_dirs));
+    bin.extend_from_slice(pe_opt_hdr.as_bytes());
+    bin.extend_from_slice(pe_opt_hdr_data_dirs.as_bytes());
     // Write the PE section headers
     for sec_hdr in sec_hdr_vec {
-        bin.extend_from_slice(bytemuck::bytes_of(&sec_hdr));
+        bin.extend_from_slice(sec_hdr.as_bytes());
     }
 
     bin

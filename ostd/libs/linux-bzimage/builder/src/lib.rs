@@ -13,6 +13,9 @@
 //! The setup code should be built into the ELF target and we convert it to a flat binary
 //! in the builder.
 
+#[macro_use]
+extern crate ostd_pod;
+
 pub mod encoder;
 mod mapping;
 mod pe_header;
@@ -24,7 +27,7 @@ use std::{
 };
 
 use align_ext::AlignExt;
-pub use encoder::{encode_kernel, PayloadEncoding};
+pub use encoder::{PayloadEncoding, encode_kernel};
 use mapping::{SetupFileOffset, SetupVA};
 use xmas_elf::{program::SegmentData, sections::SectionData};
 

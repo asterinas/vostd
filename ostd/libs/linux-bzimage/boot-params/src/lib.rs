@@ -17,8 +17,8 @@ pub const LINUX_BOOT_HEADER_MAGIC: u32 = 0x53726448;
 ///
 /// Originally defined in the linux source tree:
 /// `linux/arch/x86/include/uapi/asm/bootparam.h`
-#[derive(Copy, Clone, Debug)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Debug)]
 pub struct BootParams {
     pub screen_info: ScreenInfo,        /* 0x000 */
     pub apm_bios_info: ApmBiosInfo,     /* 0x040 */
@@ -49,7 +49,7 @@ pub struct BootParams {
     pub sentinel: u8,                   /* 0x1ef */
     pub _pad6: [u8; 1],                 /* 0x1f0 */
     pub hdr: SetupHeader,               /* setup header 0x1f1 */
-    pub _pad7: [u8; 0x290 - 0x1f1 - core::mem::size_of::<SetupHeader>()],
+    pub _pad7: [u8; 0x290 - 0x1f1 - size_of::<SetupHeader>()],
     pub edd_mbr_sig_buffer: [u32; EDD_MBR_SIG_MAX], /* 0x290 */
     pub e820_table: [BootE820Entry; E820_MAX_ENTRIES_ZEROPAGE], /* 0x2d0 */
     pub _pad8: [u8; 48],                            /* 0xcd0 */
@@ -61,8 +61,8 @@ pub struct BootParams {
 ///
 /// Originally defined in the linux source tree:
 /// `linux/arch/x86/include/uapi/asm/bootparam.h`
-#[derive(Copy, Clone, Debug)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Debug)]
 pub struct SetupHeader {
     pub setup_sects: u8,
     pub root_flags: u16,
@@ -105,8 +105,8 @@ pub struct SetupHeader {
     pub kernel_info_offset: u32,
 }
 
-#[derive(Copy, Clone, Debug)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Debug)]
 pub struct ScreenInfo {
     pub orig_x: u8,             /* 0x00 */
     pub orig_y: u8,             /* 0x01 */
@@ -148,8 +148,8 @@ pub struct ScreenInfo {
     pub _reserved: [u8; 2],   /* 0x3e */
 }
 
-#[derive(Copy, Clone, Debug)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Debug)]
 pub struct ApmBiosInfo {
     pub version: u16,
     pub cseg: u16,
@@ -162,8 +162,8 @@ pub struct ApmBiosInfo {
     pub dseg_len: u16,
 }
 
-#[derive(Copy, Clone, Debug)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Debug)]
 pub struct IstInfo {
     pub signature: u32,
     pub command: u32,
@@ -171,15 +171,15 @@ pub struct IstInfo {
     pub perf_level: u32,
 }
 
-#[derive(Copy, Clone, Debug)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Debug)]
 pub struct SysDescTable {
     pub length: u16,
     pub table: [u8; 14],
 }
 
-#[derive(Copy, Clone, Debug)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Debug)]
 pub struct OlpcOfwHeader {
     pub ofw_magic: u32, /* OFW signature */
     pub ofw_version: u32,
@@ -187,14 +187,14 @@ pub struct OlpcOfwHeader {
     pub irq_desc_table: u32,
 }
 
-#[derive(Copy, Clone, Debug)]
 #[repr(C)]
+#[derive(Clone, Copy, Debug)]
 pub struct EdidInfo {
     pub dummy: [u8; 128],
 }
 
-#[derive(Copy, Clone, Debug)]
 #[repr(C)]
+#[derive(Clone, Copy, Debug)]
 pub struct EfiInfo {
     pub efi_loader_signature: u32,
     pub efi_systab: u32,
@@ -206,26 +206,38 @@ pub struct EfiInfo {
     pub efi_memmap_hi: u32,
 }
 
+impl EfiInfo {
+    /// EFI loader signature used by the Intel TDX guest boot path (`AS64`).
+    ///
+    /// With this signature, `efi_systab` holds the physical address of the
+    /// unaccepted-memory table (header and bitmap), or zero if absent, rather
+    /// than an EFI system table. The address is below 4 GiB and
+    /// `efi_systab_hi` is zero.
+    pub const TDX_LOADER_SIGNATURE: u32 = u32::from_le_bytes(*b"AS64");
+}
+
 /// The E820 types known to the kernel.
 ///
 /// Originally defined in the linux source tree:
 /// `linux/arch/x86/include/asm/e820/types.h`
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum E820Type {
-    Ram = 1,
-    Reserved = 2,
-    Acpi = 3,
-    Nvs = 4,
-    Unusable = 5,
-    Pmem = 7,
-    Pram = 12,
-    SoftReserved = 0xefffffff,
-    ReservedKern = 128,
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct E820Type(pub u32);
+
+impl E820Type {
+    pub const RAM: Self = Self(1);
+    pub const RESERVED: Self = Self(2);
+    pub const ACPI: Self = Self(3);
+    pub const NVS: Self = Self(4);
+    pub const UNUSABLE: Self = Self(5);
+    pub const PMEM: Self = Self(7);
+    pub const PRAM: Self = Self(12);
+    pub const SOFT_RESERVED: Self = Self(0xefffffff);
+    pub const RESERVED_KERN: Self = Self(128);
 }
 
-#[derive(Copy, Clone, Debug)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Debug)]
 pub struct BootE820Entry {
     pub addr: u64,
     pub size: u64,
@@ -234,8 +246,8 @@ pub struct BootE820Entry {
 
 const E820_MAX_ENTRIES_ZEROPAGE: usize = 128;
 
-#[derive(Copy, Clone, Debug)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Debug)]
 pub struct EddDeviceParams {
     // TODO: We currently have no plans to support the edd device,
     // and we need unnamed fields (Rust RFC 2102) to implement this
@@ -244,8 +256,8 @@ pub struct EddDeviceParams {
     pub _dummy: [u8; (0xeec - 0xd00) / 6 - 8],
 }
 
-#[derive(Copy, Clone, Debug)]
 #[repr(C, packed)]
+#[derive(Clone, Copy, Debug)]
 pub struct EddInfo {
     pub device: u8,
     pub version: u8,
@@ -266,7 +278,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_screen_info_offsets() {
+    fn screen_info_offsets() {
         assert_eq!(offset_of!(ScreenInfo, orig_x), 0x00);
         assert_eq!(offset_of!(ScreenInfo, orig_y), 0x01);
         assert_eq!(offset_of!(ScreenInfo, ext_mem_k), 0x02);
@@ -305,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn test_boot_params_offsets() {
+    fn boot_params_offsets() {
         assert_eq!(offset_of!(BootParams, screen_info), 0x000);
         assert_eq!(offset_of!(BootParams, apm_bios_info), 0x040);
         assert_eq!(offset_of!(BootParams, tboot_addr), 0x058);

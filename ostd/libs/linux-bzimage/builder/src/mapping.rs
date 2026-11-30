@@ -7,23 +7,22 @@
 
 use std::{
     cmp::PartialOrd,
-    convert::From,
     ops::{Add, Sub},
 };
 
 // We chose the legacy setup sections to be 7 so that the setup header
 // is page-aligned and the legacy setup section size would be 0x1000.
-pub const LEGACY_SETUP_SECS: usize = 7;
-pub const LEGACY_SETUP_SEC_SIZE: usize = 0x200 * (LEGACY_SETUP_SECS + 1);
+const LEGACY_SETUP_SECS: usize = 7;
+pub(crate) const LEGACY_SETUP_SEC_SIZE: usize = 0x200 * (LEGACY_SETUP_SECS + 1);
 
-pub const SETUP32_LMA: usize = 0x100000;
+pub(crate) const SETUP32_LMA: usize = 0x100000;
 
-#[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SetupVA {
     addr: usize,
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SetupFileOffset {
     offset: usize,
 }
