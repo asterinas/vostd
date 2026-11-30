@@ -84,7 +84,7 @@ impl PagingConstsTrait for PagingConsts {
 
 } // verus!
 bitflags::bitflags! {
-    #[derive(Pod)]
+    #[derive(Clone, Copy, Debug)]
     #[repr(C)]
     /// Possible flags for a page table entry.
     pub struct PageTableFlags: usize {
@@ -132,6 +132,13 @@ bitflags::bitflags! {
         const RPLV = 1 << 63;
     }
 }
+
+/* The flags macro's backing type does not implement `Pod`.
+ * Origin Rust: #[derive(Pod)]
+ * SAFETY: The C-layout struct contains a single transparent `usize` wrapper,
+ * with no padding or invalid bit patterns.
+ */
+unsafe impl Pod for PageTableFlags {}
 
 pub(crate) fn tlb_flush_addr(vaddr: Vaddr) {
     unsafe {

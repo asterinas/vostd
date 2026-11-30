@@ -34,7 +34,7 @@ use super::{
     //inc_frame_ref_count,
     meta::{AnyFrameMeta, GetFrameError},
 };
-use crate::mm::{AnyUFrameMeta, PAGE_SIZE, Paddr};
+use crate::mm::{AnyUFrameMeta, /* PAGE_SIZE, */ Paddr};
 
 verus! {
 
@@ -656,7 +656,6 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> Segment<M> {
                 >= REF_COUNT_MAX
     }
 
-    // [FIXED] BUG FOUND BY FV: potential overflow. https://github.com/asterinas/asterinas/pull/3587
     /// Gets an extra handle to the frames in the byte offset range.
     ///
     /// The sliced byte offset range in indexed by the offset from the start of

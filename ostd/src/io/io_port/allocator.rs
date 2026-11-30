@@ -36,7 +36,7 @@ use crate::{
 verus! {
 
 /// Identity assigned to the single global PIO allocator during trusted boot initialization.
-pub uninterp spec fn io_port_allocator_instance_id() -> InstanceId;
+pub(crate) uninterp spec fn io_port_allocator_instance_id() -> InstanceId;
 
 /// Allocated ids of a bitmap prefix `[0, end)`: `i` is in iff `s[i]`.
 spec fn id_alloc_bits(s: Seq<bool>, end: int) -> Set<usize> {
@@ -59,7 +59,7 @@ pub(super) tracked struct IoPortAllocation {
 
 impl IoPortAllocation {
     /// Instance identity of the protocol.
-    pub closed spec fn instance_id(self) -> InstanceId {
+    pub(crate) closed spec fn instance_id(self) -> InstanceId {
         self.auth.id()
     }
 
@@ -79,7 +79,7 @@ impl IoPortAllocation {
 
     /// Allocates `ids`, requiring them to be currently free, and mints the matching claim
     /// fragment.
-    pub proof fn tracked_allocate(tracked &mut self, ids: Set<usize>) -> (tracked claim:
+    pub(crate) proof fn tracked_allocate(tracked &mut self, ids: Set<usize>) -> (tracked claim:
         GhostSubset<usize>)
         requires
             old(self).value().disjoint(ids),
@@ -93,7 +93,7 @@ impl IoPortAllocation {
     }
 
     /// Consumes `claim`, removing its ids from the allocated set.
-    pub proof fn tracked_release(tracked &mut self, tracked claim: GhostSubset<usize>)
+    pub(crate) proof fn tracked_release(tracked &mut self, tracked claim: GhostSubset<usize>)
         requires
             claim.id() == old(self).instance_id(),
         ensures

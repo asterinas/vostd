@@ -400,6 +400,7 @@ pub struct RawPageFaultInfo {
 }
 
 bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     /// Page Fault error code. Following the Intel Architectures Software Developer's Manual Volume 3
     pub struct PageFaultErrorCode : usize{
         /// 0 if no translation for the linear address.

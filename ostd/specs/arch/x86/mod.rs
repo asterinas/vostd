@@ -38,7 +38,7 @@ verus! {
 pub ghost struct X86Arch;
 
 impl ArchAddressSpaceModel for X86Arch {
-    type C = crate::arch::mm::PagingConsts;
+    type C = PagingConsts;
 
     #[verus::internal(open)]
     const ARCH_MAX_PADDR: Paddr = 0x0010_0000_0000_0000;
@@ -115,8 +115,8 @@ pub(crate) proof fn lemma_vaddr_range_spec_user()
 {
     reveal(leading_bits_spec);
     lemma_arch_specific_consts_properties::<PagingConsts>();
-    vstd::arithmetic::power2::lemma2_to64();
-    vstd::arithmetic::power2::lemma2_to64_rest();
+    lemma2_to64();
+    lemma2_to64_rest();
 }
 
 /// Checks the kernel address range for x86-64 four-level paging.
@@ -130,8 +130,8 @@ pub(crate) proof fn lemma_vaddr_range_spec_kernel()
 {
     reveal(leading_bits_spec);
     lemma_arch_specific_consts_properties::<PagingConsts>();
-    vstd::arithmetic::power2::lemma2_to64();
-    vstd::arithmetic::power2::lemma2_to64_rest();
+    lemma2_to64();
+    lemma2_to64_rest();
     vstd::layout::unsigned_int_max_values();
     assert(nr_page_table_coverage_bits_spec::<PagingConsts>() == 48);
     vaddr_range_proofs::lemma_leading_bits_properties::<KernelPtConfig>();

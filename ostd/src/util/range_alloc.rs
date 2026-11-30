@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-//! # Verified Properties
-//!
 #[cfg(feature = "irc11")]
 use vstd::thread_view::Objective;
 use vstd::{
@@ -16,9 +14,10 @@ use vstd_extra::{
     range::RangeExtraFns, resource::range::GhostSubRange, resource_invariant::ResourceInvariant,
 };
 
-use crate::sync::{PreemptDisabled, SpinLock, SpinLockGuard};
 use alloc::collections::btree_map::BTreeMap;
 use core::ops::Range;
+
+use crate::sync::{PreemptDisabled, SpinLock, SpinLockGuard};
 
 #[verus_verify]
 pub struct RangeAllocator {
@@ -29,12 +28,12 @@ pub struct RangeAllocator {
 /// An error returned when allocating from a [`RangeAllocator`].
 #[verus_verify]
 #[derive(Debug)]
-pub struct RangeAllocError;
+pub(crate) struct RangeAllocError;
 
 verus! {
 
 /// The permission to free a previously allocated range, consumed by [`RangeAllocator::free`].
-pub type FreePermit = GhostSubRange<usize>;
+pub(crate) type FreePermit = GhostSubRange<usize>;
 
 impl View for RangeAllocator {
     type V = Range<usize>;
@@ -144,11 +143,7 @@ impl RangeAllocator {
         ensures
             ret@ == fullrange,
     )]
-    /* `#[verus_spec]` on a `const fn` does not keep `proof_decl!` locals visible to
-     * `verus_exec_expr!` in the active Verus toolchain, so this constructor cannot remain const.
-     * Origin Rust: pub const fn new(fullrange: Range<usize>) -> Self {
-     */
-    pub fn new(fullrange: Range<usize>) -> Self {
+    pub(crate) const fn new(fullrange: Range<usize>) -> Self {
         proof_decl! {
             let tracked (allocated, _) = GhostSetAuth::new(Set::empty());
             let ghost constant = FreelistConstant {
@@ -167,25 +162,29 @@ impl RangeAllocator {
     }
 
     #[verus_spec(returns self@)]
-    pub const fn fullrange(&self) -> &Range<usize> {
+    pub(crate) const fn fullrange(&self) -> &Range<usize> {
         &self.fullrange
     }
 
     /// Allocates a specific kernel virtual area.
     #[verus_spec(res =>
         with -> allocated: Tracked<Option<FreePermit>>,
-        requires
-            allocate_range.start < allocate_range.end,
         ensures
-            res is Ok ==> self@.start <= allocate_range.start && allocate_range.end <= self@.end,
+            res is Ok ==> self@.start <= allocate_range.start < allocate_range.end <= self@.end,
             res is Ok <==> allocated@ is Some,
             allocated@ matches Some(permit) ==> {
                 &&& permit.id() == self.free_id()
                 &&& permit.range() == *allocate_range
             },
     )]
-    pub fn alloc_specific(&self, allocate_range: &Range<usize>) -> Result<(), RangeAllocError> {
-        debug_assert!(allocate_range.start < allocate_range.end);
+    pub(crate) fn alloc_specific(
+        &self,
+        allocate_range: &Range<usize>,
+    ) -> Result<(), RangeAllocError> {
+        if allocate_range.is_empty() {
+            return #[verus_spec(with |= Tracked(None))]
+            Err(RangeAllocError);
+        }
 
         let mut lock_guard = self.get_freelist_guard();
         proof_decl! {
@@ -281,7 +280,7 @@ impl RangeAllocator {
             },
             res is Ok <==> allocated@ is Some,
     )]
-    pub fn alloc(&self, size: usize) -> Result<Range<usize>, RangeAllocError> {
+    pub(crate) fn alloc(&self, size: usize) -> Result<Range<usize>, RangeAllocError> {
         let mut lock_guard = self.get_freelist_guard();
         let freelist = lock_guard.as_mut().unwrap();
         proof_decl! {
@@ -367,7 +366,7 @@ impl RangeAllocator {
             allocated.id() == self.free_id(),
             allocated.range() == range,
     )]
-    pub fn free(&self, range: Range<usize>) {
+    pub(crate) fn free(&self, range: Range<usize>) {
         proof! {
             use_type_invariant(self);
         }
@@ -476,12 +475,17 @@ impl RangeAllocator {
             let ghost before_right_range = free_range;
         }
         // 2. check if we can merge the current block with the next block, if we can, do so.
-        /* Retaining the cursor in a local keeps its verified position model available to the
-         * proof; it does not change the lookup, mutation, or control flow.
+        /* Retain the cursor for its position model and split the let chain for Verus.
          * Origin Rust: if let Some((next_va, next_node)) = freelist
          *     .lower_bound_mut(core::ops::Bound::Excluded(&free_range.start))
          *     .peek_next()
+         *     && free_range.end == next_node.block.start
          * {
+         *     let next_va = *next_va;
+         *     free_range.end = next_node.block.end;
+         *     freelist.remove(&next_va);
+         *     freelist.get_mut(&free_range.start).unwrap().block.end = free_range.end;
+         * }
          */
         let mut next_cursor =
             freelist.lower_bound_mut(core::ops::Bound::Excluded(&free_range.start));
