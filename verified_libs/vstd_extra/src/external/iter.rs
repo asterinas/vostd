@@ -35,6 +35,7 @@ pub trait ExIteratorSum {
     ;
 }
 
+pub uninterp spec fn iterator_sum_requires<I, S>(iter: I) -> bool;
 
 pub uninterp spec fn iterator_sum_post<I, S>(iter: I, ret: S) -> bool;
 
