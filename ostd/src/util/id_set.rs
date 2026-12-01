@@ -209,6 +209,7 @@ fn bit_idx<I: Id>(id: I) -> usize {
     (id.into() as usize) % BITS_PER_PART
 }
 
+#[verifier::when_used_as_spec(parts_for_ids_spec)]
 #[verus_spec(returns parts_for_ids_spec::<I>())]
 fn parts_for_ids<I: Id>() -> usize {
     (I::cardinality() as usize).div_ceil(BITS_PER_PART)
@@ -246,7 +247,7 @@ impl<I: Id> IdSet<I> {
 
 impl<I: Id> Inv for IdSet<I> {
     closed spec fn inv(self) -> bool {
-        &&& smallvec_view(&self.bits).len() == parts_for_ids_spec::<I>()
+        &&& smallvec_view(&self.bits).len() == parts_for_ids::<I>()
         &&& forall|i: int|
             I::cardinality() <= i < 64 * smallvec_view(&self.bits).len() ==> !bit_at(
                 smallvec_view(&self.bits),
@@ -298,7 +299,7 @@ impl<I: Id> IdSet<I> {
     /// Depending on the bit pattern and the number of IDs,
     /// the resulting bitmap may end with some invalid bits.
     #[verus_spec(ret =>
-        ensures smallvec_view(&ret) == Seq::new(parts_for_ids_spec::<I>() as nat, |i: int| part_bits),
+        ensures smallvec_view(&ret) == Seq::new(parts_for_ids::<I>() as nat, |i: int| part_bits),
     )]
     fn with_bit_pattern(part_bits: InnerPart) -> SmallVec<[InnerPart; NR_PARTS_NO_ALLOC]> {
         let num_parts = parts_for_ids::<I>();
@@ -311,9 +312,9 @@ impl<I: Id> IdSet<I> {
     }
 
     #[verus_spec(
-        requires smallvec_view(bits) == Seq::new(parts_for_ids_spec::<I>() as nat, |i: int| !0u64),
+        requires smallvec_view(bits) == Seq::new(parts_for_ids::<I>() as nat, |i: int| !0u64),
         ensures
-            smallvec_view(final(bits)).len() == parts_for_ids_spec::<I>(),
+            smallvec_view(final(bits)).len() == parts_for_ids::<I>(),
             forall|i: int| 0 <= i < 64 * smallvec_view(final(bits)).len()
                 ==> bit_at(smallvec_view(final(bits)), i) == (i < I::cardinality()),
     )]
@@ -521,7 +522,7 @@ impl<I: Id> IdSet<I> {
         self.bits.fill(!0);
         proof! {
             assert(smallvec_view(&self.bits) =~= Seq::new(
-                parts_for_ids_spec::<I>() as nat, |i: int| !0u64,
+                parts_for_ids::<I>() as nat, |i: int| !0u64,
             ));
         }
         Self::clear_invalid_id_bits(&mut self.bits);
@@ -586,7 +587,7 @@ pub trait IdSetSlicer<I: Id> {
     /// - `start`: inclusive lower bound
     /// - `end`: exclusive upper bound
     #[verifier::when_used_as_spec(to_range_bounds_spec)]
-    fn to_range_bounds(self) -> (ret: (usize, usize))
+    fn to_range_bounds(self) -> (usize, usize)
         returns
             self.to_range_bounds_spec(),
     ;
