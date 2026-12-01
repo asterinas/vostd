@@ -30,6 +30,50 @@ pub uninterp spec fn entry_final_value<K, V, A: AllocatorClone>(
     entry: Entry<'_, K, V, A>,
 ) -> Option<V>;
 
+/// Relates the entry's initial and final values to the map's insert and remove contracts.
+pub open spec fn btree_map_entry_ensures<K: Ord, V, A: AllocatorClone>(
+    old_map: &BTreeMap<K, V, A>,
+    final_map: &BTreeMap<K, V, A>,
+    key: K,
+    initial_value: Option<V>,
+    final_value: Option<V>,
+) -> bool {
+    match final_value {
+        Some(v) => btree_map_insert_ensures(old_map, final_map, key, v, initial_value),
+        None => btree_map_remove_ensures(old_map, final_map, &key, initial_value),
+    }
+}
+
+pub broadcast proof fn lemma_btree_map_entry_ensures_if_obeys_cmp_concrete_eq<
+    K: Ord,
+    V,
+    A: AllocatorClone,
+>(
+    old_map: &BTreeMap<K, V, A>,
+    final_map: &BTreeMap<K, V, A>,
+    key: K,
+    initial_value: Option<V>,
+    final_value: Option<V>,
+)
+    requires
+        obeys_cmp::<K>(),
+        obeys_cmp_concrete_eq::<K>(),
+        btree_map_wf(old_map),
+        #[trigger] btree_map_entry_ensures(old_map, final_map, key, initial_value, final_value),
+    ensures
+        initial_value == old_map@.get(key),
+        final_map@ == match final_value {
+            Some(v) => old_map@.insert(key, v),
+            None => old_map@.remove(key),
+        },
+{
+    broadcast use {
+        vstd::std_specs::btree::lemma_btree_map_insert_ensures_if_obeys_cmp_concrete_eq,
+        vstd::std_specs::btree::lemma_btree_map_remove_ensures_if_obeys_cmp_concrete_eq,
+    };
+
+}
+
 /// An unused entry preserves the binding. Mutations of an occupied entry use
 /// the stored key that compares equal to the query. A vacant entry inserts
 /// with the supplied key.
@@ -40,17 +84,13 @@ pub assume_specification<'a, K: Ord, V, A: AllocatorClone>[ BTreeMap::<K, V, A>:
     ensures
         has_resolved(entry) ==> entry_final_value(entry) == entry_value(entry),
         btree_map_wf(old(map)) ==> btree_map_wf(final(map)),
-        match entry_final_value(entry) {
-            Some(v) => btree_map_insert_ensures(old(map), final(map), key, v, entry_value(entry)),
-            None => btree_map_remove_ensures(old(map), final(map), &key, entry_value(entry)),
-        },
-        obeys_cmp::<K>() && obeys_cmp_concrete_eq::<K>() && btree_map_wf(old(map)) ==> {
-            &&& entry_value(entry) == old(map)@.get(key)
-            &&& final(map)@ == match entry_final_value(entry) {
-                Some(v) => old(map)@.insert(key, v),
-                None => old(map)@.remove(key),
-            }
-        },
+        btree_map_entry_ensures(
+            old(map),
+            final(map),
+            key,
+            entry_value(entry),
+            entry_final_value(entry),
+        ),
 ;
 
 /// Rust calls `OccupiedEntry::into_mut` or `VacantEntry::insert(default)`.

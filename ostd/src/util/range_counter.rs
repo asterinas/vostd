@@ -8,6 +8,8 @@ use vstd::{
     std_specs::{btree::btree_map_wf, iter::IteratorSpec},
 };
 
+use vstd_extra::ownership::Inv;
+
 use alloc::{collections::btree_map::BTreeMap, vec::Vec};
 use core::ops::Range;
 
@@ -37,32 +39,22 @@ pub(crate) open spec fn scan_runs(
     threshold: usize,
     start: usize,
     end: usize,
-) -> (Seq<Range<usize>>, usize)
-    decreases end - start,
-{
-    if end <= start {
-        (Seq::empty(), start)
-    } else {
-        let i = (end - 1) as usize;
-        let (runs, pending) = scan_runs(count, threshold, start, i);
-        if count(i) == threshold {
-            (runs, pending)
-        } else {
-            (finish_run(runs, pending, i), end)
-        }
-    }
+) -> (Seq<Range<usize>>, usize) {
+    (start..end).remaining().fold_left(
+        (Seq::empty(), start),
+        |state: (Seq<Range<usize>>, usize), i: usize|
+            {
+                if count(i) == threshold {
+                    state
+                } else {
+                    (finish_run(state.0, state.1, i), (i + 1) as usize)
+                }
+            },
+    )
 }
 
-impl RangeCounter {
-    pub(crate) closed spec fn count(&self, i: usize) -> usize {
-        if self.counters@.contains_key(i) {
-            self.counters@[i]
-        } else {
-            0
-        }
-    }
-
-    pub(crate) closed spec fn wf(&self) -> bool {
+impl Inv for RangeCounter {
+    closed spec fn inv(self) -> bool {
         btree_map_wf(&self.counters)
     }
 }
@@ -70,10 +62,16 @@ impl RangeCounter {
 } // verus!
 #[verus_verify]
 impl RangeCounter {
+    verus_impl! {
+        pub(crate) closed spec fn count(&self, index: usize) -> usize {
+            self.counters@.get(index).unwrap_or(0)
+        }
+    }
+
     /// Creates a new [`RangeCounter`].
     ///
     /// The default value for all counters is zero.
-    #[verus_spec(ret => ensures ret.wf(), forall|i: usize| #[trigger] ret.count(i) == 0)]
+    #[verus_spec(ret => ensures ret.inv(), forall|i: usize| #[trigger] ret.get(i) == 0)]
     pub(crate) const fn new() -> Self {
         Self {
             counters: BTreeMap::new(),
@@ -82,7 +80,8 @@ impl RangeCounter {
 
     /// Returns the counter at the index.
     /* #[cfg(ktest)] */
-    #[verus_spec(ret => requires self.wf(), ensures ret == self.count(index))]
+    #[verifier::when_used_as_spec(count)]
+    #[verus_spec(requires self.inv(), returns self.count(index))]
     pub(crate) fn get(&self, index: usize) -> usize {
         self.counters.get(&index).cloned().unwrap_or(0)
     }
@@ -96,19 +95,19 @@ impl RangeCounter {
     /// Panics if the range has a negative size.
     #[verus_spec(ret =>
         requires
-            old(self).wf(),
+            old(self).inv(),
             range.start <= range.end,
-            range.remaining().all(|i: usize| old(self).count(i) < usize::MAX),
+            range.remaining().all(|i: usize| old(self).get(i) < usize::MAX),
         ensures
-            final(self).wf(),
-            forall|i: usize| #[trigger] final(self).count(i) == (if range.start <= i < range.end {
-                old(self).count(i) + 1
-            } else { old(self).count(i) as int }),
+            final(self).inv(),
+            forall|i: usize| #[trigger] final(self).get(i) == (if range.start <= i < range.end {
+                old(self).get(i) + 1
+            } else { old(self).get(i) as int }),
             ret.obeys_prophetic_iter_laws(),
             ret.decrease() is Some,
             ret.produces() == Seq::new(ret.remaining().len(), |_: int| true),
             ret.remaining() == {
-                let (runs, pending) = scan_runs(|i| old(self).count(i), 0, range.start, range.end);
+                let (runs, pending) = scan_runs(|i| old(self).get(i), 0, range.start, range.end);
                 finish_run(runs, pending, range.end)
             },
     )]
@@ -119,19 +118,20 @@ impl RangeCounter {
 
         #[verus_spec(iter =>
             invariant
-                range.remaining().all(|i: usize| old(self).count(i) < usize::MAX),
-                btree_map_wf(&self.counters),
-                forall|k: usize| self.count(k) ==
+                range.remaining().all(|i: usize| old(self).get(i) < usize::MAX),
+                self.inv(),
+                forall|k: usize| self.get(k) ==
                     (if range.start <= k < range.start + iter.index() {
-                        #[trigger] old(self).count(k) + 1
-                    } else { old(self).count(k) as int }),
-                (updated_ranges@, reported_end) == scan_runs(|k| old(self).count(k),
+                        #[trigger] old(self).get(k) + 1
+                    } else { old(self).get(k) as int }),
+                (updated_ranges@, reported_end) == scan_runs(|k| old(self).get(k),
                     0, range.start, (range.start + iter.index()) as usize),
         )]
         for i in range.clone() {
             proof! {
                 assert(i == range.start + iter.index());
-                assert(self.count(i) == old(self).count(i));
+                assert((range.start..(i + 1) as usize).remaining().drop_last() == (range.start..i).remaining());
+                assert(self.get(i) == old(self).get(i));
             }
             let counter = self.counters.entry(i).or_insert(0);
             if *counter != 0 {
@@ -160,19 +160,19 @@ impl RangeCounter {
     ///  - the range contains a counter that is already zero.
     #[verus_spec(ret =>
         requires
-            old(self).wf(),
+            old(self).inv(),
             range.start <= range.end,
-            range.remaining().all(|i: usize| old(self).count(i) > 0),
+            range.remaining().all(|i: usize| old(self).get(i) > 0),
         ensures
-            final(self).wf(),
-            forall|i: usize| #[trigger] final(self).count(i) == (if range.start <= i < range.end {
-                old(self).count(i) - 1
-            } else { old(self).count(i) as int }),
+            final(self).inv(),
+            forall|i: usize| #[trigger] final(self).get(i) == (if range.start <= i < range.end {
+                old(self).get(i) - 1
+            } else { old(self).get(i) as int }),
             ret.obeys_prophetic_iter_laws(),
             ret.decrease() is Some,
             ret.produces() == Seq::new(ret.remaining().len(), |_: int| true),
             ret.remaining() == {
-                let (runs, pending) = scan_runs(|i| old(self).count(i), 1, range.start, range.end);
+                let (runs, pending) = scan_runs(|i| old(self).get(i), 1, range.start, range.end);
                 finish_run(runs, pending, range.end)
             },
     )]
@@ -183,19 +183,20 @@ impl RangeCounter {
 
         #[verus_spec(iter =>
             invariant
-                range.remaining().all(|i: usize| old(self).count(i) > 0),
-                btree_map_wf(&self.counters),
-                forall|k: usize| self.count(k) ==
+                range.remaining().all(|i: usize| old(self).get(i) > 0),
+                self.inv(),
+                forall|k: usize| self.get(k) ==
                     (if range.start <= k < range.start + iter.index() {
-                        #[trigger] old(self).count(k) - 1
-                    } else { old(self).count(k) as int }),
-                (updated_ranges@, reported_end) == scan_runs(|k| old(self).count(k),
+                        #[trigger] old(self).get(k) - 1
+                    } else { old(self).get(k) as int }),
+                (updated_ranges@, reported_end) == scan_runs(|k| old(self).get(k),
                     1, range.start, (range.start + iter.index()) as usize),
         )]
         for i in range.clone() {
             proof! {
                 assert(i == range.start + iter.index());
-                assert(self.count(i) == old(self).count(i));
+                assert((range.start..(i + 1) as usize).remaining().drop_last() == (range.start..i).remaining());
+                assert(self.get(i) == old(self).get(i));
             }
             let counter = self.counters.get_mut(&i).expect("Removing a zero counter");
             if *counter > 1 {
@@ -220,6 +221,8 @@ impl RangeCounter {
 /* #[cfg(ktest)] */
 mod test {
     use alloc::vec;
+    use vstd::laws_eq::obeys_concrete_eq;
+    use vstd_extra::external::range::axiom_range_obeys_concrete_eq;
 
     use super::*;
 
@@ -249,9 +252,9 @@ mod test {
     #[verus_verify]
     fn add_remove_range() {
         proof! {
-            vstd_extra::external::range::axiom_range_obeys_concrete_eq::<usize>();
-            reveal(vstd::laws_eq::obeys_concrete_eq);
-            reveal_with_fuel(scan_runs, 6);
+            axiom_range_obeys_concrete_eq::<usize>();
+            reveal(obeys_concrete_eq);
+            reveal_with_fuel(Seq::fold_left, 6);
         }
         let mut counter = RangeCounter::new();
         let range = 0..5;
@@ -270,9 +273,9 @@ mod test {
     #[verus_verify]
     fn add_remove_overlapping_beginning() {
         proof! {
-            vstd_extra::external::range::axiom_range_obeys_concrete_eq::<usize>();
-            reveal(vstd::laws_eq::obeys_concrete_eq);
-            reveal_with_fuel(scan_runs, 11);
+            axiom_range_obeys_concrete_eq::<usize>();
+            reveal(obeys_concrete_eq);
+            reveal_with_fuel(Seq::fold_left, 11);
         }
         let mut counter = RangeCounter::new();
         let range1 = 10..15;
@@ -295,9 +298,9 @@ mod test {
     #[verus_verify]
     fn add_remove_overlapping_end() {
         proof! {
-            vstd_extra::external::range::axiom_range_obeys_concrete_eq::<usize>();
-            reveal(vstd::laws_eq::obeys_concrete_eq);
-            reveal_with_fuel(scan_runs, 7);
+            axiom_range_obeys_concrete_eq::<usize>();
+            reveal(obeys_concrete_eq);
+            reveal_with_fuel(Seq::fold_left, 7);
         }
         let mut counter = RangeCounter::new();
         let range1 = 10..15;
@@ -320,9 +323,9 @@ mod test {
     #[verus_verify]
     fn add_remove_covering() {
         proof! {
-            vstd_extra::external::range::axiom_range_obeys_concrete_eq::<usize>();
-            reveal(vstd::laws_eq::obeys_concrete_eq);
-            reveal_with_fuel(scan_runs, 21);
+            axiom_range_obeys_concrete_eq::<usize>();
+            reveal(obeys_concrete_eq);
+            reveal_with_fuel(Seq::fold_left, 21);
         }
         let mut counter = RangeCounter::new();
         let range1 = 20..30;
@@ -351,9 +354,9 @@ mod test {
     #[verus_verify]
     fn add_remove_partial_overlap() {
         proof! {
-            vstd_extra::external::range::axiom_range_obeys_concrete_eq::<usize>();
-            reveal(vstd::laws_eq::obeys_concrete_eq);
-            reveal_with_fuel(scan_runs, 11);
+            axiom_range_obeys_concrete_eq::<usize>();
+            reveal(obeys_concrete_eq);
+            reveal_with_fuel(Seq::fold_left, 11);
         }
         let mut counter = RangeCounter::new();
         let range1 = 5..15;
