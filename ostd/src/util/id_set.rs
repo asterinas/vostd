@@ -189,7 +189,6 @@ pub unsafe trait Id: Copy + Clone + Debug + Eq + Into<u32> + PartialEq {
 /// assert!(full_set.contains(MyId::new(9)));
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[verifier::allow(autoderive_clone_without_spec)]
 #[verus_verify]
 pub struct IdSet<I> {
     bits: SmallVec<[InnerPart; NR_PARTS_NO_ALLOC]>,
