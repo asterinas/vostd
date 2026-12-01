@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Statically-allocated CPU-local objects.
+use vstd::prelude::*;
+
+use crate::mm::PAGE_SIZE;
+
 use core::marker::PhantomData;
 
 use super::{__cpu_local_end, __cpu_local_start, AnyStorage, CpuLocal};
@@ -58,12 +62,25 @@ macro_rules! cpu_local {
 ///
 /// Such a CPU-local storage is not intended to be allocated directly.
 /// Use the `cpu_local` macro instead.
+#[verus_verify]
 pub struct StaticStorage<T: 'static>(T);
+
+impl<T: 'static> !Send for StaticStorage<T> {}
 
 impl<T: 'static> StaticStorage<T> {
     /// Gets access to the underlying value through a raw pointer.
     ///
     /// This method is safe, but using the returned pointer will be unsafe.
+    // Trusted: CPU-local base register and linker-symbol address arithmetic.
+    #[verus_verify(external_body)]
+    #[verus_spec(ret =>
+        requires
+            align_of::<T>() <= PAGE_SIZE,
+        ensures
+            ret.addr() != 0,
+            ret.addr() % align_of::<T>() == 0,
+        opens_invariants none
+    )]
     fn as_ptr(&self) -> *const T {
         super::is_used::debug_set_true();
 
@@ -73,7 +90,7 @@ impl<T: 'static> StaticStorage<T> {
         let local_va = local_base + offset;
 
         // A sanity check about the alignment.
-        debug_assert_eq!(local_va % core::mem::align_of::<T>(), 0);
+        debug_assert_eq!(local_va % align_of::<T>(), 0);
 
         local_va as *const T
     }
@@ -83,7 +100,7 @@ impl<T: 'static> StaticStorage<T> {
         let bsp_va = self as *const _ as usize;
         let bsp_base = __cpu_local_start as usize;
         // The implementation should ensure that the CPU-local object resides in the `.cpu_local`.
-        debug_assert!(bsp_va + core::mem::size_of::<T>() <= __cpu_local_end as usize);
+        debug_assert!(bsp_va + size_of::<T>() <= __cpu_local_end as usize);
 
         bsp_va - bsp_base
     }
@@ -127,6 +144,7 @@ unsafe impl<T: 'static> AnyStorage<T> for StaticStorage<T> {
     }
 }
 
+#[verus_verify]
 impl<T: 'static> CpuLocal<T, StaticStorage<T>> {
     /// Creates a new statically-allocated CPU-local object.
     ///
@@ -149,6 +167,14 @@ impl<T: 'static> CpuLocal<T, StaticStorage<T>> {
     /// Gets access to the underlying value through a raw pointer.
     ///
     /// This method is safe, but using the returned pointer will be unsafe.
+    #[verus_spec(ret =>
+        requires
+            align_of::<T>() <= PAGE_SIZE,
+        ensures
+            ret.addr() != 0,
+            ret.addr() % align_of::<T>() == 0,
+        opens_invariants none
+    )]
     pub(crate) fn as_ptr(&self) -> *const T {
         self.storage.as_ptr()
     }
