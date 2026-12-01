@@ -141,7 +141,7 @@ pub unsafe trait Id: Copy + Clone + Debug + Eq + Into<u32> + PartialEq {
             self.into_spec() < Self::cardinality(),
             Self::obeys_eq_spec(),
             forall|other: Self|
-                self.into_spec() == other.into_spec() ==> #[trigger] self.eq_spec(&other),
+                self.into_spec() == other.into_spec() <==> #[trigger] self.eq_spec(&other),
     ;
 }
 
