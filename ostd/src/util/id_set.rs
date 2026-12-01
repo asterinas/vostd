@@ -275,10 +275,6 @@ impl<I: Id> IdSet<I> {
     pub fn new_full() -> Self {
         let mut bits = Self::with_bit_pattern(!0);
         Self::clear_invalid_id_bits(&mut bits);
-        proof! {
-            let words = smallvec_view(&bits);
-            assert(Self::full_spec().filter(|i: int| bit_at(words, i)) =~= Self::full_spec());
-        }
         Self {
             bits,
             phantom: PhantomData,
@@ -292,10 +288,8 @@ impl<I: Id> IdSet<I> {
         proof! {
             let words = smallvec_view(&bits);
             assert forall|i: int| 0 <= i < 64 * words.len() implies !bit_at(words, i) by {
-                assert(words[i / 64] == 0);
                 lemma_u64_and_zero(1u64 << ((i % 64) as usize));
             }
-            assert(Self::full_spec().filter(|i: int| bit_at(words, i)) =~= Set::<int>::empty());
         }
         Self {
             bits,
@@ -314,9 +308,6 @@ impl<I: Id> IdSet<I> {
         let num_parts = parts_for_ids::<I>();
         let mut bits = SmallVec::with_capacity(num_parts);
         bits.resize(num_parts, part_bits);
-        proof! {
-            assert(smallvec_view(&bits) =~= Seq::new(num_parts as nat, |i: int| part_bits));
-        }
         bits
     }
 
@@ -333,17 +324,6 @@ impl<I: Id> IdSet<I> {
             let num_parts = parts_for_ids::<I>();
             bits[num_parts - 1] &= (1 << (num_ids % BITS_PER_PART)) - 1;
         }
-        proof! {
-            let words = smallvec_view(bits);
-            assert forall|i: int| 0 <= i < 64 * words.len()
-                implies bit_at(words, i) == (i < num_ids) by {
-                let j = i / 64;
-                let mask = full_word(num_ids as int, words.len() as int, j);
-                assert((!0u64 & mask) == mask) by (bit_vector);
-                assert(words[j] == mask);
-                lemma_full_word_bit(num_ids as int, j, i);
-            }
-        }
     }
 
     /// Adds an ID to the set.
@@ -355,9 +335,6 @@ impl<I: Id> IdSet<I> {
         proof! { id.lemma_id_requirements(); }
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
-        proof! {
-            assert(part_idx < smallvec_view(&self.bits).len());
-        }
         if part_idx >= self.bits.len() {
             self.bits.resize(part_idx + 1, 0);
         }
@@ -367,11 +344,7 @@ impl<I: Id> IdSet<I> {
             let after = smallvec_view(&self.bits);
             assert forall|i: int| 0 <= i < 64 * before.len() implies
                 bit_at(after, i) == (i == id.into_spec() || bit_at(before, i)) by {
-                lemma_fundamental_div_mod(i, 64);
-                lemma_fundamental_div_mod(id.into_spec() as int, 64);
-                assert(i == id.into_spec() <==> i / 64 == part_idx && i % 64 == bit_idx);
             }
-            assert(self@ =~= old(self)@.insert(id.into_spec() as int));
         }
     }
 
@@ -381,7 +354,6 @@ impl<I: Id> IdSet<I> {
         ensures final(self).inv(), final(self)@ == old(self)@.remove(id.into_spec() as int),
     )]
     pub fn remove(&mut self, id: I) {
-        proof! { id.lemma_id_requirements(); }
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
         if part_idx < self.bits.len() {
@@ -392,11 +364,7 @@ impl<I: Id> IdSet<I> {
             let after = smallvec_view(&self.bits);
             assert forall|i: int| 0 <= i < 64 * before.len() implies
                 bit_at(after, i) == (i != id.into_spec() && bit_at(before, i)) by {
-                lemma_fundamental_div_mod(i, 64);
-                lemma_fundamental_div_mod(id.into_spec() as int, 64);
-                assert(i == id.into_spec() <==> i / 64 == part_idx && i % 64 == bit_idx);
             }
-            assert(self@ =~= old(self)@.remove(id.into_spec() as int));
         }
     }
 
@@ -450,7 +418,6 @@ impl<I: Id> IdSet<I> {
             let words = smallvec_view(&self.bits);
             if empty {
                 assert forall|i: int| 0 <= i < I::cardinality() implies !bit_at(words, i) by {
-                    assert(*words.as_ref()[i / 64] == 0);
                     lemma_u64_and_zero(1u64 << ((i % 64) as usize));
                 }
                 assert(self@ =~= Set::<int>::empty());
@@ -458,7 +425,7 @@ impl<I: Id> IdSet<I> {
                 let j = choose|j: int| 0 <= j < words.len() && *words.as_ref()[j] != 0;
                 let bit = lemma_differing_bit(words[j], 0);
                 let i = j * 64 + bit;
-                lemma_fundamental_div_mod_converse(i, 64, j, bit);
+
                 lemma_u64_and_zero(1u64 << (bit as usize));
                 assert(bit_at(words, i));
                 assert(self@.contains(i));
@@ -476,7 +443,7 @@ impl<I: Id> IdSet<I> {
         let num_ids = I::cardinality() as usize;
         proof! {
             let words = smallvec_view(&self.bits);
-            assert(words.len() > 0);
+
             assert forall|j: int| 0 <= j < words.len() implies
                 words[j] == #[trigger] full_word(num_ids as int, words.len() as int, j)
                     || self@ != Self::full_spec() by {
@@ -484,12 +451,10 @@ impl<I: Id> IdSet<I> {
                 if words[j] != expected {
                     let b = lemma_differing_bit(words[j], expected);
                     let i = j * 64 + b;
-                    lemma_fundamental_div_mod_converse(i, 64, j, b);
                     lemma_full_word_bit(num_ids as int, j, i);
                     if i >= num_ids {
                         assert(!bit_at(words, i));
                     }
-                    assert(i < num_ids && !bit_at(words, i));
                     assert(!self@.contains(i));
                 }
             }
@@ -497,7 +462,6 @@ impl<I: Id> IdSet<I> {
                 == full_word(num_ids as int, words.len() as int, j) {
                 assert forall|i: int| 0 <= i < num_ids implies bit_at(words, i) by {
                     lemma_full_word_bit(num_ids as int, i / 64, i);
-                    assert(words[i / 64] == full_word(num_ids as int, words.len() as int, i / 64));
                 }
                 assert(self@ =~= Self::full_spec());
             }
@@ -531,9 +495,6 @@ impl<I: Id> IdSet<I> {
             ));
         }
         Self::clear_invalid_id_bits(&mut self.bits);
-        proof! {
-            assert(self@ =~= Self::full_spec());
-        }
     }
 
     /// Removes all IDs from the set.
@@ -543,10 +504,8 @@ impl<I: Id> IdSet<I> {
         proof! {
             let words = smallvec_view(&self.bits);
             assert forall|i: int| 0 <= i < 64 * words.len() implies !bit_at(words, i) by {
-                assert(words[i / 64] == 0);
                 lemma_u64_and_zero(1u64 << ((i % 64) as usize));
             }
-            assert(self@ =~= Set::<int>::empty());
         }
     }
 }
@@ -651,9 +610,7 @@ impl<I: Id> IdSetSlicer<I> for RangeToInclusive<I> {
     }
 
     fn to_range_bounds(self) -> (usize, usize) {
-        proof {
-            self.end.lemma_id_requirements();
-        }
+        proof {}
         (0, self.end.as_usize() + 1)
     }
 }
@@ -680,7 +637,6 @@ impl<I: Id> IdSetSlicer<I> for (Bound<I>, Bound<I>) {
         let (start_bound, end_bound) = self;
         proof {
             if let Bound::Excluded(id) = start_bound {
-                id.lemma_id_requirements();
             }
             if let Bound::Included(id) = end_bound {
                 id.lemma_id_requirements();
@@ -816,15 +772,11 @@ impl<I: Id> AtomicIdSet<I> {
                 },
         )]
         for word in value.bits {
-            proof_decl! {
-                let ghost index = it.index();
-            }
             proof! {
-                assert(word == it.seq()[index]);
-                lemma_id_word_padding(&source, index);
+                lemma_id_word_padding(&source, it.index());
             }
             let part = verus_exec_expr! {
-                AtomicInnerPart::new(Ghost(I::cardinality() - 64 * index), word, Tracked(()))
+                AtomicInnerPart::new(Ghost(I::cardinality() - 64 * it.index()), word, Tracked(()))
             };
             bits.push(part);
         }
@@ -874,7 +826,7 @@ impl<I: Id> AtomicIdSet<I> {
             atomic_with_ghost!(
                 part => load();
                 returning loaded;
-                ghost state => { assert(word_padding_clear(part.constant(), loaded)); }
+                ghost state => {                                                      }
             )
         };
         let loaded = parts.map(load_word);
@@ -885,15 +837,6 @@ impl<I: Id> AtomicIdSet<I> {
         let bits: SmallVec<[InnerPart; NR_PARTS_NO_ALLOC]> = loaded.collect();
         proof! {
             lemma_collected_words(loaded, bits);
-            let words = smallvec_view(&bits);
-            assert forall|i: int| I::cardinality() <= i < 64 * words.len()
-                implies !bit_at(words, i) by {
-                lemma_fundamental_div_mod(i, 64);
-                let index = i / 64;
-                assert(loaded.produces()[index]);
-                assert(load_word.ensures((parts.remaining()[index],), loaded.remaining()[index]));
-                assert(word_padding_clear(I::cardinality() - 64 * index, words[index]));
-            }
         }
         IdSet {
             bits,
@@ -927,7 +870,6 @@ impl<I: Id> AtomicIdSet<I> {
         for (part, new_part) in self.bits.iter().zip(value.bits.iter()) {
             proof! {
                 let i = it.index();
-                assert((part, new_part) == it.seq()[i]);
                 lemma_id_word_padding(value, i);
             }
             atomic_with_ghost!(
@@ -958,11 +900,7 @@ impl<I: Id> AtomicIdSet<I> {
                 ghost state => {
                     id.lemma_id_requirements();
                     lemma_fundamental_div_mod(id.into_spec() as int, 64);
-                    assert forall|b: int| 0 <= b < 64 && I::cardinality() - 64 * part_idx <= b
-                        implies !u64_bit_is_set(after, b) by {
-                        assert(bit_idx != b);
-                        assert(!u64_bit_is_set(before, b));
-                    }
+
                 }
             );
         }
@@ -989,11 +927,6 @@ impl<I: Id> AtomicIdSet<I> {
                 ghost state => {
                     id.lemma_id_requirements();
                     lemma_fundamental_div_mod(id.into_spec() as int, 64);
-                    assert forall|b: int| 0 <= b < 64 && I::cardinality() - 64 * part_idx <= b
-                        implies !u64_bit_is_set(after, b) by {
-                        assert(bit_idx != b);
-                        assert(!u64_bit_is_set(before, b));
-                    }
                 }
             );
         }
@@ -1112,7 +1045,7 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         assert_eq!(set.count(), 10);
         #[verus_spec(invariant set.inv(), set@ == IdSet::<TestId<10>>::full_spec())]
         for i in 0..10 {
-            proof! { range_set_properties(0int, 10int); }
+            proof! {}
             assert!(set.contains(TestId::<10>::new(i)));
         }
     }
@@ -1195,7 +1128,7 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         assert!(set.is_full());
         #[verus_spec(invariant set.inv(), set@ == IdSet::<TestId<70>>::full_spec())]
         for i in 0..70 {
-            proof! { range_set_properties(0int, 70int); }
+            proof! {}
             assert!(set.contains(TestId::<70>::new(i)));
         }
 
@@ -1288,7 +1221,7 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         assert!(set.contains(TestId::<1>::new(0)));
         assert_eq!(set.count(), 1);
         proof! {
-            range_set_properties(0int, 1int);
+
             assert(set@ =~= IdSet::<TestId<1>>::full_spec());
         }
         assert!(set.is_full());
@@ -1319,7 +1252,7 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         assert_eq!(full_set.count(), 64);
         #[verus_spec(invariant full_set.inv(), full_set@ == IdSet::<TestId<64>>::full_spec())]
         for i in 0..64 {
-            proof! { range_set_properties(0int, 64int); }
+            proof! {}
             assert!(full_set.contains(TestId::<64>::new(i)));
         }
     }
@@ -1340,7 +1273,7 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         assert_eq!(full_set.count(), 65);
         #[verus_spec(invariant full_set.inv(), full_set@ == IdSet::<TestId<65>>::full_spec())]
         for i in 0..65 {
-            proof! { range_set_properties(0int, 65int); }
+            proof! {}
             assert!(full_set.contains(TestId::<65>::new(i)));
         }
     }
@@ -1673,7 +1606,6 @@ proof fn lemma_word_cardinality(word: u64, start: int, width: nat)
         assert(pow2(0) == 1) by {
             reveal(pow);
         }
-        assert(word == 0);
         assert(members == Set::<int>::empty());
     } else {
         let rest = word >> 1u64;
@@ -1693,15 +1625,10 @@ proof fn lemma_word_cardinality(word: u64, start: int, width: nat)
         }
         assert(u64_bit_is_set(word, 0) == ((word % 2u64) as u64 == 1)) by (bit_vector);
         if u64_bit_is_set(word, 0) {
-            assert(!tail.contains(start));
             assert(members == tail.insert(start));
         } else {
             assert(members == tail);
         }
-        if word == 0 {
-            assert(rest == 0);
-        }
-        assert(nat_count_ones(word as nat) == nat_count_ones(rest as nat) + word % 2);
     }
 }
 
@@ -1726,26 +1653,11 @@ proof fn lemma_bitmap_cardinality(words: Seq<u64>)
         let prefix_members = bitmap_members(prefix);
         let last_members = word_members(word, start, 64);
         lemma_bitmap_cardinality(prefix);
-        assert(pow2(64) > u64::MAX) by {
-            reveal(pow);
-            assert(pow2(64) > u64::MAX) by (compute_only);
-        }
+        assert(pow2(64) > u64::MAX) by (compute_only);
         lemma_word_cardinality(word, start, 64);
-
-        assert forall|i: int| 0 <= i < start implies bit_at(prefix, i) == bit_at(words, i) by {
-            assert(prefix[i / 64] == words[i / 64]);
-        }
-        assert forall|i: int| start <= i < start + 64 implies bit_at(words, i) == u64_bit_is_set(
-            word,
-            i - start,
-        ) by {
-            lemma_fundamental_div_mod_converse(i, 64, prefix.len() as int, i - start);
-        }
         assert(members == prefix_members.union(last_members));
-        assert(prefix_members.disjoint(last_members));
         lemma_set_disjoint_lens(prefix_members, last_members);
         assert(counts.drop_last() == prefix.map_values(|word: u64| word.count_ones() as usize));
-        assert(counts.last() == word.count_ones());
     }
 }
 
@@ -1758,9 +1670,9 @@ proof fn lemma_differing_bit(left: u64, right: u64) -> (bit: int)
 {
     let diff = left ^ right;
     assert(left != right ==> left ^ right != 0) by (bit_vector);
-    axiom_u64_trailing_zeros(diff);
+
     let bit = diff.trailing_zeros() as u64;
-    assert((diff >> bit) & 1u64 == 1);
+
     assert(((left ^ right) >> bit) & 1u64 == 1 ==> u64_bit_is_set(left, bit as int)
         != u64_bit_is_set(right, bit as int)) by (bit_vector);
     bit as int
@@ -1789,7 +1701,6 @@ proof fn lemma_collected_words<A: smallvec::Array, I: Iterator<Item = A::Item>>(
         iter.produces().len() == iter.remaining().len(),
         iter.produces().all(|produced: bool| produced),
 {
-    assert(FromIteratorSpec::from_iter_ensures(iter.remaining(), iter.produces(), bits));
 }
 
 proof fn lemma_id_word_padding<I: Id>(set: &IdSet<I>, index: int)
@@ -1806,7 +1717,6 @@ proof fn lemma_id_word_padding<I: Id>(set: &IdSet<I>, index: int)
         b,
     ) by {
         let i = 64 * index + b;
-        lemma_fundamental_div_mod_converse(i, 64, index, b);
         assert(!bit_at(words, i));
     }
 }
