@@ -964,10 +964,8 @@ impl<I: Id> AtomicIdSet<I> {
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
         if part_idx < self.bits.len() {
-            let part = &self.bits[part_idx];
-            let mask = 1u64 << bit_idx;
             atomic_with_ghost!(
-                part => fetch_or(mask);
+                self.bits[part_idx] => fetch_or(1u64 << bit_idx);
                 update before -> after;
                 ghost state => {
                     id.lemma_id_requirements();
@@ -997,10 +995,8 @@ impl<I: Id> AtomicIdSet<I> {
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
         if part_idx < self.bits.len() {
-            let part = &self.bits[part_idx];
-            let mask = !(1u64 << bit_idx);
             atomic_with_ghost!(
-                part => fetch_and(mask);
+                self.bits[part_idx] => fetch_and(!(1u64 << bit_idx));
                 update before -> after;
                 ghost state => {
                     id.lemma_id_requirements();
