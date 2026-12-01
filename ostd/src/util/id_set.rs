@@ -28,6 +28,7 @@ use vstd::{
     set_lib::{lemma_set_disjoint_lens, range_set_properties},
     std_specs::{
         bits::{axiom_u64_count_ones, axiom_u64_trailing_zeros, nat_count_ones},
+        cmp::PartialEqSpec,
         convert::{FromSpecImpl, IntoSpec},
         iter::{IteratorSpec, map_iter, map_postcondition},
     },
@@ -124,15 +125,19 @@ pub unsafe trait Id: Copy + Clone + Debug + Eq + Into<u32> + PartialEq {
             self.into_spec() as usize,
     {
         proof {
-            self.lemma_raw_id_in_range();
+            self.lemma_id_requirements();
         }
         Into::<u32>::into(self) as usize
     }
 
-    proof fn lemma_raw_id_in_range(self)
+    /// Establishes the raw-number bounds and equality requirements for this ID.
+    proof fn lemma_id_requirements(self)
         ensures
             Self::obeys_into_spec(),
             self.into_spec() < Self::cardinality(),
+            Self::obeys_eq_spec(),
+            forall|other: Self|
+                self.into_spec() == other.into_spec() ==> #[trigger] self.eq_spec(&other),
     ;
 }
 
@@ -196,7 +201,7 @@ const NR_PARTS_NO_ALLOC: usize = 2;
 
 #[verus_spec(returns ((id.into_spec() as int) / 64) as usize)]
 fn part_idx<I: Id>(id: I) -> usize {
-    proof! { id.lemma_raw_id_in_range(); }
+    proof! { id.lemma_id_requirements(); }
     (id.into() as usize) / BITS_PER_PART
 }
 
@@ -205,7 +210,7 @@ fn part_idx<I: Id>(id: I) -> usize {
     returns ((id.into_spec() as int) % 64) as usize,
 )]
 fn bit_idx<I: Id>(id: I) -> usize {
-    proof! { id.lemma_raw_id_in_range(); }
+    proof! { id.lemma_id_requirements(); }
     (id.into() as usize) % BITS_PER_PART
 }
 
@@ -343,7 +348,7 @@ impl<I: Id> IdSet<I> {
         ensures final(self).inv(), final(self)@ == old(self)@.insert(id.into_spec() as int),
     )]
     pub fn add(&mut self, id: I) {
-        proof! { id.lemma_raw_id_in_range(); }
+        proof! { id.lemma_id_requirements(); }
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
         proof! {
@@ -372,7 +377,7 @@ impl<I: Id> IdSet<I> {
         ensures final(self).inv(), final(self)@ == old(self)@.remove(id.into_spec() as int),
     )]
     pub fn remove(&mut self, id: I) {
-        proof! { id.lemma_raw_id_in_range(); }
+        proof! { id.lemma_id_requirements(); }
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
         if part_idx < self.bits.len() {
@@ -394,7 +399,7 @@ impl<I: Id> IdSet<I> {
     /// Returns true if the set contains the specified ID.
     #[verus_spec(requires self.inv(), returns self@.contains(id.into_spec() as int))]
     pub fn contains(&self, id: I) -> bool {
-        proof! { id.lemma_raw_id_in_range(); }
+        proof! { id.lemma_id_requirements(); }
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
         part_idx < self.bits.len() && (self.bits[part_idx] & (1 << bit_idx)) != 0
@@ -643,7 +648,7 @@ impl<I: Id> IdSetSlicer<I> for RangeToInclusive<I> {
 
     fn to_range_bounds(self) -> (usize, usize) {
         proof {
-            self.end.lemma_raw_id_in_range();
+            self.end.lemma_id_requirements();
         }
         (0, self.end.as_usize() + 1)
     }
@@ -671,10 +676,10 @@ impl<I: Id> IdSetSlicer<I> for (Bound<I>, Bound<I>) {
         let (start_bound, end_bound) = self;
         proof {
             if let Bound::Excluded(id) = start_bound {
-                id.lemma_raw_id_in_range();
+                id.lemma_id_requirements();
             }
             if let Bound::Included(id) = end_bound {
-                id.lemma_raw_id_in_range();
+                id.lemma_id_requirements();
             }
         }
         let start = match start_bound {
