@@ -24,7 +24,7 @@ xmas-elf.workspace = true
 miniz_oxide.workspace = true
 vstd_extra = { workspace = true, features = ["uefi"] }
 tdx-guest = { workspace = true, optional = true }
-uefi = { workspace = true, features = ["global_allocator", "panic_handler", "logger", "qemu"] }
+uefi.workspace = true
 
 [features]
 default = ["cvm_guest"]
