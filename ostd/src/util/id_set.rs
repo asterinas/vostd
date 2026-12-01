@@ -1045,7 +1045,6 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         assert_eq!(set.count(), 10);
         #[verus_spec(invariant set.inv(), set@ == IdSet::<TestId<10>>::full_spec())]
         for i in 0..10 {
-            proof! {}
             assert!(set.contains(TestId::<10>::new(i)));
         }
     }
@@ -1128,7 +1127,6 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         assert!(set.is_full());
         #[verus_spec(invariant set.inv(), set@ == IdSet::<TestId<70>>::full_spec())]
         for i in 0..70 {
-            proof! {}
             assert!(set.contains(TestId::<70>::new(i)));
         }
 
@@ -1252,7 +1250,6 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         assert_eq!(full_set.count(), 64);
         #[verus_spec(invariant full_set.inv(), full_set@ == IdSet::<TestId<64>>::full_spec())]
         for i in 0..64 {
-            proof! {}
             assert!(full_set.contains(TestId::<64>::new(i)));
         }
     }
@@ -1273,7 +1270,6 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         assert_eq!(full_set.count(), 65);
         #[verus_spec(invariant full_set.inv(), full_set@ == IdSet::<TestId<65>>::full_spec())]
         for i in 0..65 {
-            proof! {}
             assert!(full_set.contains(TestId::<65>::new(i)));
         }
     }
