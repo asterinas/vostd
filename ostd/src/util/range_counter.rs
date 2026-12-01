@@ -18,59 +18,12 @@ pub(crate) struct RangeCounter {
     counters: BTreeMap<usize, usize>,
 }
 
-verus! {
-
-/// Flush the pending nonempty run at a boundary.
-pub(crate) open spec fn finish_run(runs: Seq<Range<usize>>, start: usize, end: usize) -> Seq<
-    Range<usize>,
-> {
-    if start < end {
-        runs.push(start..end)
-    } else {
-        runs
-    }
-}
-
-/// Completed runs and the start of the pending run in the scanned prefix.
-/// A position belongs to a run exactly when its old count equals `threshold`.
-pub(crate) open spec fn scan_runs(
-    count: spec_fn(usize) -> usize,
-    threshold: usize,
-    start: usize,
-    end: usize,
-) -> (Seq<Range<usize>>, usize) {
-    (start..end).remaining().fold_left(
-        (Seq::empty(), start),
-        |state: (Seq<Range<usize>>, usize), i: usize|
-            {
-                if count(i) == threshold {
-                    state
-                } else {
-                    (finish_run(state.0, state.1, i), (i + 1) as usize)
-                }
-            },
-    )
-}
-
-impl Inv for RangeCounter {
-    closed spec fn inv(self) -> bool {
-        btree_map_wf(&self.counters)
-    }
-}
-
-} // verus!
 #[verus_verify]
 impl RangeCounter {
-    verus_impl! {
-        pub(crate) closed spec fn count(&self, index: usize) -> usize {
-            self.counters@.get(index).unwrap_or(0)
-        }
-    }
-
     /// Creates a new [`RangeCounter`].
     ///
     /// The default value for all counters is zero.
-    #[verus_spec(ret => ensures ret.inv(), forall|i: usize| #[trigger] ret.get(i) == 0)]
+    #[verus_spec(ret => ensures ret.inv(), forall|i: usize| #[trigger] ret.count(i) == 0)]
     pub(crate) const fn new() -> Self {
         Self {
             counters: BTreeMap::new(),
@@ -79,7 +32,7 @@ impl RangeCounter {
 
     /// Returns the counter at the index.
     /* #[cfg(ktest)] */
-    #[verifier::when_used_as_spec(count)]
+    #[verifier::allow_in_spec]
     #[verus_spec(requires self.inv(), returns self.count(index))]
     pub(crate) fn get(&self, index: usize) -> usize {
         self.counters.get(&index).cloned().unwrap_or(0)
@@ -99,9 +52,9 @@ impl RangeCounter {
             range.remaining().all(|i: usize| old(self).get(i) < usize::MAX),
         ensures
             final(self).inv(),
-            forall|i: usize| #[trigger] final(self).get(i) == (if range.start <= i < range.end {
-                old(self).get(i) + 1
-            } else { old(self).get(i) as int }),
+            forall|i: usize| #[trigger] final(self).count(i) == (if range.start <= i < range.end {
+                old(self).count(i) + 1
+            } else { old(self).count(i) as int }),
             ret.obeys_prophetic_iter_laws(),
             ret.decrease() is Some,
             ret.produces() == Seq::new(ret.remaining().len(), |_: int| true),
@@ -119,10 +72,10 @@ impl RangeCounter {
             invariant
                 range.remaining().all(|i: usize| old(self).get(i) < usize::MAX),
                 self.inv(),
-                forall|k: usize| self.get(k) ==
+                forall|k: usize| self.count(k) ==
                     (if range.start <= k < range.start + iter.index() {
-                        #[trigger] old(self).get(k) + 1
-                    } else { old(self).get(k) as int }),
+                        #[trigger] old(self).count(k) + 1
+                    } else { old(self).count(k) as int }),
                 (updated_ranges@, reported_end) == scan_runs(|k| old(self).get(k),
                     0, range.start, (range.start + iter.index()) as usize),
         )]
@@ -130,7 +83,7 @@ impl RangeCounter {
             proof! {
                 assert(i == range.start + iter.index());
                 assert((range.start..(i + 1) as usize).remaining().drop_last() == (range.start..i).remaining());
-                assert(self.get(i) == old(self).get(i));
+                assert(self.count(i) == old(self).count(i));
             }
             let counter = self.counters.entry(i).or_insert(0);
             if *counter != 0 {
@@ -164,9 +117,9 @@ impl RangeCounter {
             range.remaining().all(|i: usize| old(self).get(i) > 0),
         ensures
             final(self).inv(),
-            forall|i: usize| #[trigger] final(self).get(i) == (if range.start <= i < range.end {
-                old(self).get(i) - 1
-            } else { old(self).get(i) as int }),
+            forall|i: usize| #[trigger] final(self).count(i) == (if range.start <= i < range.end {
+                old(self).count(i) - 1
+            } else { old(self).count(i) as int }),
             ret.obeys_prophetic_iter_laws(),
             ret.decrease() is Some,
             ret.produces() == Seq::new(ret.remaining().len(), |_: int| true),
@@ -184,10 +137,10 @@ impl RangeCounter {
             invariant
                 range.remaining().all(|i: usize| old(self).get(i) > 0),
                 self.inv(),
-                forall|k: usize| self.get(k) ==
+                forall|k: usize| self.count(k) ==
                     (if range.start <= k < range.start + iter.index() {
-                        #[trigger] old(self).get(k) - 1
-                    } else { old(self).get(k) as int }),
+                        #[trigger] old(self).count(k) - 1
+                    } else { old(self).count(k) as int }),
                 (updated_ranges@, reported_end) == scan_runs(|k| old(self).get(k),
                     1, range.start, (range.start + iter.index()) as usize),
         )]
@@ -195,7 +148,7 @@ impl RangeCounter {
             proof! {
                 assert(i == range.start + iter.index());
                 assert((range.start..(i + 1) as usize).remaining().drop_last() == (range.start..i).remaining());
-                assert(self.get(i) == old(self).get(i));
+                assert(self.count(i) == old(self).count(i));
             }
             let counter = self.counters.get_mut(&i).expect("Removing a zero counter");
             if *counter > 1 {
@@ -224,6 +177,7 @@ mod test {
     use vstd_extra::external::range::axiom_range_obeys_concrete_eq;
 
     use super::*;
+    /* use crate::prelude::*; */
 
     /// A macro to check counter values for multiple ranges.
     ///
@@ -385,3 +339,51 @@ mod test {
         );
     }
 }
+
+verus! {
+
+impl RangeCounter {
+    pub(crate) closed spec fn count(&self, index: usize) -> usize {
+        self.counters@.get(index).unwrap_or(0)
+    }
+}
+
+/// Flush the pending nonempty run at a boundary.
+pub(crate) open spec fn finish_run(runs: Seq<Range<usize>>, start: usize, end: usize) -> Seq<
+    Range<usize>,
+> {
+    if start < end {
+        runs.push(start..end)
+    } else {
+        runs
+    }
+}
+
+/// Completed runs and the start of the pending run in the scanned prefix.
+/// A position belongs to a run exactly when its old count equals `threshold`.
+pub(crate) open spec fn scan_runs(
+    count: spec_fn(usize) -> usize,
+    threshold: usize,
+    start: usize,
+    end: usize,
+) -> (Seq<Range<usize>>, usize) {
+    (start..end).remaining().fold_left(
+        (Seq::empty(), start),
+        |state: (Seq<Range<usize>>, usize), i: usize|
+            {
+                if count(i) == threshold {
+                    state
+                } else {
+                    (finish_run(state.0, state.1, i), (i + 1) as usize)
+                }
+            },
+    )
+}
+
+impl Inv for RangeCounter {
+    closed spec fn inv(self) -> bool {
+        btree_map_wf(&self.counters)
+    }
+}
+
+} // verus!
