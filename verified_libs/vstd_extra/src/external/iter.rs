@@ -39,20 +39,21 @@ pub uninterp spec fn iterator_sum_post<I, S>(iter: I, ret: S) -> bool;
 /// The latter folds from zero in `iter/traits/accum.rs`; `Map::fold` applies the
 /// closure once per slice element in order (`iter/adapters/map.rs`). For a
 /// nonoverflowing sum the result is identical with or without overflow checks.
+/// Like `Map::fold`, this specification uses the underlying slice iterator.
+/// Its prophetic sequence is lawful and every entry produces a value.
 pub axiom fn axiom_sum_mapped_slice<'a, T, F: FnMut(&'a T) -> usize>(
     iter: Map<Iter<'a, T>, F>,
     ret: usize,
     value: spec_fn(&'a T) -> usize,
 )
     requires
+        map_iter(iter).obeys_prophetic_iter_laws(),
         iterator_sum_post(iter, ret),
-        forall|index: int|
-            0 <= index < map_iter(iter).remaining().len() ==> {
-                let item = #[trigger] map_iter(iter).remaining()[index];
-                &&& map_fun(iter).requires((item,))
-                &&& forall|result: usize| #[trigger]
-                    map_fun(iter).ensures((item,), result) ==> result == value(item)
-            },
+        map_iter(iter).remaining().all(
+            |item: &'a T|
+                map_fun(iter).requires((item,)) && forall|result: usize| #[trigger]
+                    map_fun(iter).ensures((item,), result) ==> result == value(item),
+        ),
         sum_usize_seq(map_iter(iter).remaining().map_values(value)) <= usize::MAX,
     ensures
         ret == sum_usize_seq(map_iter(iter).remaining().map_values(value)),
@@ -100,10 +101,7 @@ pub broadcast axiom fn axiom_iterator_min_postcondition<
         ret is None <==> iter.remaining().len() == 0,
         obeys_cmp::<A>() ==> (ret matches Some(least) ==> {
             &&& iter.remaining().contains(least)
-            &&& forall|k: int|
-                #![trigger iter.remaining()[k]]
-                0 <= k < iter.remaining().len() ==> least.cmp_spec(&iter.remaining()[k])
-                    != Ordering::Greater
+            &&& iter.remaining().all(|item: A| least.cmp_spec(&item) != Ordering::Greater)
             &&& exists|j: int|
                 0 <= j < iter.remaining().len() && iter.remaining()[j] == least && forall|k: int|
                     0 <= k < j ==> (#[trigger] iter.remaining()[k]).cmp_spec(&least)
@@ -149,10 +147,7 @@ pub broadcast axiom fn axiom_iterator_max_postcondition<
         ret is None <==> iter.remaining().len() == 0,
         obeys_cmp::<A>() ==> (ret matches Some(greatest) ==> {
             &&& iter.remaining().contains(greatest)
-            &&& forall|k: int|
-                #![trigger iter.remaining()[k]]
-                0 <= k < iter.remaining().len() ==> greatest.cmp_spec(&iter.remaining()[k])
-                    != Ordering::Less
+            &&& iter.remaining().all(|item: A| greatest.cmp_spec(&item) != Ordering::Less)
             &&& exists|j: int|
                 0 <= j < iter.remaining().len() && iter.remaining()[j] == greatest && forall|k: int|
 
