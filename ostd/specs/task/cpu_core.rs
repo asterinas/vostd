@@ -13,7 +13,7 @@ use crate::specs::task::cpu_local::CpuLocalAuth;
 
 use core::marker::PhantomData;
 
-use crate::cpu::CpuId;
+use crate::cpu::{CpuId, cpu_count};
 
 verus! {
 
@@ -83,6 +83,49 @@ pub tracked struct CpuCoreOwnerHandle<L: CpuCoreLocalState> {
 pub tracked struct CpuCoreOwner<L: CpuCoreLocalState> {
     handle: CpuCoreOwnerHandle<L>,
     locals: L,
+}
+
+/// Execution-context witness for the physically executing, pinned CPU.
+///
+/// Its state is private with no public proof constructor, so proofs cannot
+/// forge a witness for another CPU; only the trusted execution boundary
+/// supplies one matching the executing core's [`CpuCoreOwnerView`]. The
+/// `!Send + !Sync` marker prevents transferring a witness across CPUs, and
+/// borrowing `&CpuExecContext` fixes [`Self::cpu`] for the borrow's lifetime.
+pub tracked struct CpuExecContext {
+    ghost state: CpuCoreOwnerView,
+    _not_send_sync: PhantomData<*const ()>,
+}
+
+impl View for CpuExecContext {
+    type V = CpuCoreOwnerView;
+
+    closed spec fn view(&self) -> Self::V {
+        self.state
+    }
+}
+
+impl CpuExecContext {
+    /// The executing CPU index is always within `0..cpu_count()`.
+    #[verifier::type_invariant]
+    pub closed spec fn type_inv(self) -> bool {
+        0 <= self.cpu()@ < cpu_count()
+    }
+
+    /// Stable logical CPU executing the current operation.
+    pub open spec fn cpu(&self) -> CpuId {
+        self@.cpu
+    }
+}
+
+/// Re-exposes the CPU range bound of [`CpuExecContext::type_inv`] to callers.
+pub broadcast proof fn lemma_exec_context_cpu_range(exec: CpuExecContext)
+    requires
+        CpuExecContext::type_inv(exec),
+    ensures
+        #![trigger exec.cpu()@]
+        0 <= exec.cpu()@ < cpu_count(),
+{
 }
 
 impl<L: CpuCoreLocalState> View for CpuCoreOwnerHandle<L> {

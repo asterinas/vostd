@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
 #![expect(dead_code)]
 
-use vstd::{arithmetic::power2::*, prelude::*};
+use vstd::{arithmetic::power2::*, prelude::*, std_specs::iter::IteratorSpec};
 use vstd_extra::prelude::*;
 
-use crate::specs::arch::{ArchAddressSpaceModel, CurrentArch};
-use crate::mm::MAX_NR_LEVELS;
+use crate::{
+    mm::MAX_NR_LEVELS,
+    specs::{
+        arch::{valid_arch_paddr, ArchAddressSpaceModel, CurrentArch},
+        mm::tlb::{FlushSet, TlbModel},
+        task::cpu_core::CpuExecContext,
+    },
+};
 
 use alloc::fmt;
 use core::ops::Range;
 
 //use cfg_if::cfg_if;
 pub(crate) use util::{__memcpy_fallible, __memset_fallible};
-//use x86_64::{instructions::tlb, structures::paging::PhysFrame, VirtAddr};
+use x86_64::{instructions::tlb, structures::paging::PhysFrame, VirtAddr};
 
 use crate::{
     mm::{
@@ -160,35 +166,153 @@ bitflags::bitflags! {
  */
 unsafe impl Pod for PageTableFlags {}
 
-verus! {
+/* Isolates `tlb::flush` so `#[verus_spec]` can attach `TlbModel` and `CpuExecContext` parameters.
+ * Origin Rust: <none; new executable code>
+ */
+/// Trusted hardware primitive for `invlpg`: flushes TLB entries for `addr` on
+/// the current CPU and updates [`TlbModel`].
+#[verus_verify]
+#[verifier::external_body]
+#[verus_spec(
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
+    requires
+        old(model).inv(),
+    ensures
+        final(model).inv(),
+        old(model).cpu_updated(
+            *final(model),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).apply_flush(
+                FlushSet::addr(virt_addr_as_u64(addr) as Vaddr),
+            ),
+        ),
+    opens_invariants none
+    no_unwind
+)]
+#[inline(always)]
+fn tlb_flush_virt_addr(addr: VirtAddr) {
+    tlb::flush(addr);
+}
 
 /// Flush any TLB entry that contains the map of the given virtual address.
 ///
 /// This flush performs regardless of the global-page bit. So it can flush both global
 /// and non-global entries.
-#[verifier::external_body]
+#[verus_verify]
+#[verus_spec(
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
+    requires
+        old(model).inv(),
+        is_canonical_vaddr(vaddr as u64),
+    ensures
+        final(model).inv(),
+        old(model).cpu_updated(
+            *final(model),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).apply_flush(FlushSet::addr(vaddr)),
+        ),
+    opens_invariants none
+    no_unwind
+)]
 pub(crate) fn tlb_flush_addr(vaddr: Vaddr) {
-    //tlb::flush(VirtAddr::new(vaddr as u64));
-    unimplemented!()
+    /* Calls the local wrapper so `#[verus_spec]` can thread `TlbModel` and `CpuExecContext`.
+     * Origin Rust: tlb::flush(VirtAddr::new(vaddr as u64));
+     */
+    #[verus_spec(with Tracked(model), Tracked(exec))]
+    tlb_flush_virt_addr(VirtAddr::new(vaddr as u64));
 }
 
 /// Flush any TLB entry that intersects with the given address range.
-#[verifier::external_body]
+#[verus_verify]
+#[verus_spec(
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
+    requires
+        old(model).inv(),
+        range.start < range.end ==> (range.end <= X86_CANONICAL_LOWER_END as usize
+            || range.start >= X86_CANONICAL_UPPER_START as usize),
+        range.start < range.end ==> range.start % PAGE_SIZE == 0,
+    ensures
+        final(model).inv(),
+        old(model).cpu_updated(
+            *final(model),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).apply_flush(FlushSet::range(*range)),
+        ),
+)]
 pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
-    // for vaddr in range.clone().step_by(PAGE_SIZE) {
-    //    tlb_flush_addr(vaddr);
-    //}
-    unimplemented!()
+    proof! {
+        broadcast use axiom_range_step_by_postcondition;
+        old(model).cpu_state(exec.cpu()@).lemma_apply_flush_empty();
+    }
+    proof_decl! {
+        let ghost init_model = *old(model);
+        let ghost init_state = init_model.cpu_state(exec.cpu()@);
+        let ghost mut flushed = FlushSet::empty();
+        let ghost total_steps: int = if range.start < range.end {
+            (range.end - range.start + PAGE_SIZE - 1) / (PAGE_SIZE as int)
+        } else {
+            0
+        };
+    }
+
+    #[verus_spec(iter =>
+        invariant
+            model.inv(),
+            iter.iter.obeys_prophetic_iter_laws(),
+            iter.iter.decrease() is Some,
+            iter.seq().len() == total_steps,
+            forall|k: int|
+                0 <= k < iter.seq().len() ==> #[trigger] iter.seq()[k] == range.start + k
+                    * PAGE_SIZE && range.start <= iter.seq()[k] < range.end,
+            iter.seq().all(|v: Vaddr| is_canonical_vaddr(v as u64)),
+            !flushed.all_user,
+            flushed.vas =~= Set::from_finite_type(
+                |va: Vaddr|
+                    range.start <= va < range.end && (va - range.start) % PAGE_SIZE as int == 0
+                        && va < range.start + iter.index() * PAGE_SIZE,
+            ),
+            init_model.cpu_updated(*model, exec.cpu()@, init_state.apply_flush(flushed)),
+    )]
+    for vaddr in range.clone().step_by(PAGE_SIZE) {
+        #[verus_spec(with Tracked(model), Tracked(exec))]
+        tlb_flush_addr(vaddr);
+        proof! {
+            init_state.lemma_apply_flush_join(flushed, FlushSet::addr(vaddr));
+            flushed = flushed.join(FlushSet::addr(vaddr));
+        }
+    }
+    proof! {
+        assert(flushed == FlushSet::range(*range)) by {
+            assert(flushed.vas =~= FlushSet::range(*range).vas);
+        };
+    }
 }
 
 /// Flush all TLB entries except for the global-page entries.
+#[verus_verify]
 #[verifier::external_body]
+#[verus_spec(
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
+    requires
+        old(model).inv(),
+    ensures
+        final(model).inv(),
+        old(model).cpu_updated(
+            *final(model),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).apply_flush(FlushSet::all_user()),
+        ),
+    opens_invariants none
+    no_unwind
+)]
 pub(crate) fn tlb_flush_all_excluding_global() {
-    //tlb::flush_all();
-    unimplemented!()
+    // Trusted hardware primitive: reloads CR3 without PCID (`CR4.PCIDE == 0`),
+    // invalidating all non-global TLB entries on the current CPU.
+    tlb::flush_all();
 }
 
 /// Flush all TLB entries, including global-page entries.
+#[verus_verify]
 #[verifier::external_body]
 pub(crate) fn tlb_flush_all_including_global() {
     /* // SAFETY: updates to CR4 here only change the global-page bit, the side effect
@@ -204,6 +328,8 @@ pub(crate) fn tlb_flush_all_including_global() {
         });
     }*/
 }
+
+verus! {
 
 #[derive(Clone, Copy, Pod /*, Default*/)]
 #[derive(Debug)]
@@ -242,6 +368,40 @@ impl Default for PageTableEntry {
     }
 }
 
+} // verus!
+
+/* Isolates `Cr3::write` so `#[verus_spec]` can attach `TlbModel` and `CpuExecContext` parameters.
+ * Origin Rust: <none; new executable code>
+ */
+/// Trusted hardware primitive for CR3 writes: with `CR4.PCIDE == 0` and only
+/// `PWT`/`PCD` flag bits set, writing CR3 installs `frame`'s start address as
+/// the active root and invalidates all non-global TLB entries on the current CPU.
+#[verus_verify]
+#[verifier::external_body]
+#[verus_spec(
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
+    requires
+        old(model).inv(),
+        cr3_flags_bits(flags) == 0u64 || cr3_flags_bits(flags) == 0x8u64 || cr3_flags_bits(flags)
+            == 0x10u64,
+    ensures
+        final(model).inv(),
+        old(model).cpu_updated(
+            *final(model),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).activate(
+                phys_addr_as_u64(phys_frame_start_address(frame)) as Paddr,
+            ).apply_flush(FlushSet::all_user()),
+        ),
+    opens_invariants none
+    no_unwind
+)]
+#[inline(always)]
+unsafe fn write_cr3(frame: PhysFrame, flags: x86_64::registers::control::Cr3Flags) {
+    // SAFETY: The safety is upheld by the caller.
+    unsafe { x86_64::registers::control::Cr3::write(frame, flags) };
+}
+
 /// Activates the given level 4 page table.
 /// The cache policy of the root page table node is controlled by `root_pt_cache`.
 ///
@@ -249,9 +409,25 @@ impl Default for PageTableEntry {
 ///
 /// Changing the level 4 page table is unsafe, because it's possible to violate memory safety by
 /// changing the page mapping.
-#[verifier::external_body]
+#[verus_verify]
+#[verus_spec(
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
+    requires
+        old(model).inv(),
+        valid_arch_paddr(root_paddr),
+        root_pt_cache is Writeback || root_pt_cache is Writethrough || root_pt_cache is Uncacheable,
+    ensures
+        final(model).inv(),
+        old(model).cpu_updated(
+            *final(model),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).activate(root_paddr).apply_flush(
+                FlushSet::all_user(),
+            ),
+        ),
+)]
 pub unsafe fn activate_page_table(root_paddr: Paddr, root_pt_cache: CachePolicy) {
-    /*let addr = PhysFrame::from_start_address(x86_64::PhysAddr::new(root_paddr as u64)).unwrap();
+    let addr = PhysFrame::from_start_address(x86_64::PhysAddr::new(root_paddr as u64)).unwrap();
     let flags = match root_pt_cache {
         CachePolicy::Writeback => x86_64::registers::control::Cr3Flags::empty(),
         CachePolicy::Writethrough => x86_64::registers::control::Cr3Flags::PAGE_LEVEL_WRITETHROUGH,
@@ -259,10 +435,17 @@ pub unsafe fn activate_page_table(root_paddr: Paddr, root_pt_cache: CachePolicy)
         _ => panic!("unsupported cache policy for the root page table"),
     };
 
+    /* Calls the local wrapper so `#[verus_spec]` can thread `TlbModel` and `CpuExecContext`.
+     * Origin Rust: unsafe { x86_64::registers::control::Cr3::write(addr, flags) };
+     */
     // SAFETY: The safety is upheld by the caller.
-    unsafe { x86_64::registers::control::Cr3::write(addr, flags) };*/
-    unimplemented!()
+    unsafe {
+        #[verus_spec(with Tracked(model), Tracked(exec))]
+        write_cr3(addr, flags);
+    }
 }
+
+verus! {
 
 pub uninterp spec fn current_page_table_paddr_spec() -> Paddr;
 
