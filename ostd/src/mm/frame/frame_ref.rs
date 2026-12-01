@@ -92,8 +92,8 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotStorage>> FrameRef<'a, M> {
         ensures
             r.slot_vaddr() == frame_to_meta(raw),
             r@.ptr_inv(),
-            r@.tracked_slot_perm@ == slot_perm,
-            r@.tracked_metadata_perm@ == match permission {
+            r@.slot_perm_ref() == slot_perm,
+            r@.metadata_perm_option() == match permission {
                 Some(counted) => Some(*counted),
                 None => None,
             },

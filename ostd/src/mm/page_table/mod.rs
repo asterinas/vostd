@@ -48,6 +48,8 @@ mod test;
 
 verus! {
 
+broadcast use crate::mm::frame::lemma_frame_without_metadata;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PageTableError {
     /// The provided virtual address range is invalid.

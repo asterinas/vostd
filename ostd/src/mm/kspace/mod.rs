@@ -76,6 +76,8 @@ use crate::{
 
 verus! {
 
+broadcast use crate::mm::frame::lemma_frame_from_perms;
+
 /// The shortest supported address width is 39 bits. And the literal
 /// values are written for 48 bits address width. Adjust the values
 /// by arithmetic left shift.
@@ -344,6 +346,7 @@ unsafe impl PageTableConfig for KernelPtConfig {
 
         match item {
             MappedItem::Tracked(frame, prop_actual) => {
+                frame.lemma_from_own_perms();
                 assert(Self::item_well_formed(item));
                 prop_actual.lemma_avail1_tag_encoding();
             },

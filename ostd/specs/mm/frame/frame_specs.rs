@@ -22,7 +22,6 @@ use crate::mm::{
     },
     kspace::FRAME_METADATA_RANGE,
 };
-use core::marker::PhantomData;
 
 verus! {
 
@@ -66,22 +65,6 @@ impl Inv for FrameRawPerms {
 }
 
 impl<M: ?Sized> Frame<M> {
-    pub open(crate) spec fn slot_ptr(self) -> *const MetaSlot {
-        self.ptr
-    }
-
-    pub open(crate) spec fn slot_perm_ref(self) -> &'static ExposedPointsTo<MetaSlot> {
-        self.tracked_slot_perm@
-    }
-
-    pub open(crate) spec fn metadata_perm_option(self) -> Option<FracMetadataPerm> {
-        self.tracked_metadata_perm@
-    }
-
-    pub open(crate) spec fn without_metadata_perm(self) -> Self {
-        Self { tracked_metadata_perm: Tracked(None), ..self }
-    }
-
     /// Accessor for the fractional metadata permission tracked by this `Frame` handle.
     #[verifier::inline]
     pub open spec fn frac_metadata_perm(self) -> FracMetadataPerm {
@@ -171,23 +154,6 @@ impl<M: ?Sized> Frame<M> {
         &&& s.contains(idx)
         &&& self.slot_perm_ref() == s.slots[idx]
         &&& self.frac_metadata_perm().id() == slot_own.metadata_perm.id()
-    }
-}
-
-impl<M: ?Sized> Frame<M> {
-    /// Models a frame handle using the pointer and metadata permissions supplied.
-    pub open(crate) spec fn from_perms_spec(
-        slot_perm: &'static ExposedPointsTo<MetaSlot>,
-        metadata_perm: Option<FracMetadataPerm>,
-    ) -> Self {
-        Frame::<M> {
-            ptr: slot_perm.ptr(),
-            _marker: PhantomData,
-            #[cfg(verus_keep_ghost_body)]
-            tracked_slot_perm: Tracked(slot_perm),
-            #[cfg(verus_keep_ghost_body)]
-            tracked_metadata_perm: Tracked(metadata_perm),
-        }
     }
 }
 

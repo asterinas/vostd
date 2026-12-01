@@ -113,14 +113,94 @@ fn acquire_fence() {
 /// frame is a untyped frame. Otherwise, it is a typed frame.
 // #[repr(transparent)]
 pub struct Frame<M: ?Sized> {
-    pub(crate) ptr: *const MetaSlot,
-    pub(crate) _marker: PhantomData<M>,
+    ptr: *const MetaSlot,
+    _marker: PhantomData<M>,
     /// The permission to access the `MetaSlot` fields.
     #[cfg(verus_keep_ghost_body)]
-    pub(crate) tracked_slot_perm: Tracked<&'static ExposedPointsTo<MetaSlot>>,
+    tracked_slot_perm: Tracked<&'static ExposedPointsTo<MetaSlot>>,
     /// One fractional permission for the currently installed metadata.
     #[cfg(verus_keep_ghost_body)]
-    pub(crate) tracked_metadata_perm: Tracked<Option<FracMetadataPerm>>,
+    tracked_metadata_perm: Tracked<Option<FracMetadataPerm>>,
+}
+
+impl<M: ?Sized> Frame<M> {
+    pub closed spec fn slot_ptr(self) -> *const MetaSlot {
+        self.ptr
+    }
+
+    pub closed spec fn slot_perm_ref(self) -> &'static ExposedPointsTo<MetaSlot> {
+        self.tracked_slot_perm@
+    }
+
+    pub closed spec fn metadata_perm_option(self) -> Option<FracMetadataPerm> {
+        self.tracked_metadata_perm@
+    }
+
+    pub closed spec fn without_metadata_perm(self) -> Self {
+        Self { tracked_metadata_perm: Tracked(None), ..self }
+    }
+
+    /// Models a frame handle using the pointer and metadata permissions supplied.
+    pub closed spec fn from_perms_spec(
+        slot_perm: &'static ExposedPointsTo<MetaSlot>,
+        metadata_perm: Option<FracMetadataPerm>,
+    ) -> Self {
+        Frame::<M> {
+            ptr: slot_perm.ptr(),
+            _marker: PhantomData,
+            #[cfg(verus_keep_ghost_body)]
+            tracked_slot_perm: Tracked(slot_perm),
+            #[cfg(verus_keep_ghost_body)]
+            tracked_metadata_perm: Tracked(metadata_perm),
+        }
+    }
+
+    pub(in crate::mm) proof fn take_metadata_perm(tracked &mut self) -> (tracked perm:
+        FracMetadataPerm)
+        requires
+            old(self).metadata_perm_option() is Some,
+        ensures
+            perm == old(self).frac_metadata_perm(),
+            *final(self) == old(self).without_metadata_perm(),
+    {
+        use_type_invariant(&*self);
+        self.tracked_metadata_perm.tracked_take()
+    }
+}
+
+pub(crate) broadcast proof fn lemma_frame_from_perms<M: ?Sized>(
+    slot: &'static ExposedPointsTo<MetaSlot>,
+    metadata: Option<FracMetadataPerm>,
+)
+    ensures
+        ({
+            let frame = #[trigger] Frame::<M>::from_perms_spec(slot, metadata);
+            &&& frame.slot_ptr() == slot.ptr()
+            &&& frame.slot_perm_ref() == slot
+            &&& frame.metadata_perm_option() == metadata
+        }),
+{
+}
+
+pub(crate) broadcast proof fn lemma_frame_without_metadata<M: ?Sized>(frame: Frame<M>)
+    ensures
+        ({
+            let borrowed = #[trigger] frame.without_metadata_perm();
+            &&& borrowed.slot_ptr() == frame.slot_ptr()
+            &&& borrowed.slot_perm_ref() == frame.slot_perm_ref()
+            &&& borrowed.metadata_perm_option() is None
+        }),
+{
+}
+
+impl<M: ?Sized> Frame<M> {
+    pub(crate) proof fn lemma_from_own_perms(self)
+        requires
+            self.ptr_inv(),
+        ensures
+            Self::from_perms_spec(self.slot_perm_ref(), self.metadata_perm_option()) == self,
+    {
+    }
 }
 
 #[verifier::external]
@@ -487,7 +567,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> Frame<M> {
         ensures
             r == self.start_paddr_spec(),
             raw_permission@.inv(),
-            raw_permission@.slot_perm == self.tracked_slot_perm@,
+            raw_permission@.slot_perm == self.slot_perm_ref(),
             raw_permission@.metadata_perm == self.frac_metadata_perm(),
     )]
     pub(in crate::mm) fn into_raw(mut self) -> Paddr {

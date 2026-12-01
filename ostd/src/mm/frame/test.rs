@@ -744,6 +744,13 @@ mod linked_list {
             UniqueFrame::try_from_shared(frame5))
             .unwrap(),
         );
+        proof! {
+            assert(cursor_own.list_own.values() == seq![
+                MockUFrameMeta { value: 2 }, MockUFrameMeta { value: 3 },
+                MockUFrameMeta { value: 4 }, MockUFrameMeta { value: 1 },
+                MockUFrameMeta { value: 5 },
+            ]);
+        }
         // 2 3 4 1 5 *()
         assert!(
             (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]

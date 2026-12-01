@@ -66,6 +66,8 @@ use crate::{
 
 verus! {
 
+broadcast use crate::mm::frame::lemma_frame_without_metadata;
+
 /// The metadata of any kinds of page table pages.
 /// Make sure the the generic parameters don't effect the memory layout.
 pub struct PageTablePageMeta<C: PageTableConfig> {

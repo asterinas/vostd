@@ -3,7 +3,6 @@
 use vstd::{prelude::*, set_lib::FiniteRange};
 use vstd_extra::{
     arithmetic::nat_align_down,
-    cast_ptr::Repr,
     ownership::{InvView, OwnerOf},
     prelude::Inv,
 };
@@ -12,9 +11,7 @@ use crate::specs::{
     arch::*,
     mm::{
         frame::{
-            mapping::frame_to_index,
-            meta_owners::{MetaSlotStorage, PageUsage},
-            meta_region_owners::MetaRegionOwners,
+            mapping::frame_to_index, meta_owners::PageUsage, meta_region_owners::MetaRegionOwners,
         },
         page_table::*,
     },
@@ -26,7 +23,6 @@ use crate::mm::{
     frame::{
         DynFrame, Segment,
         meta::{REF_COUNT_MAX, REF_COUNT_UNUSED},
-        untyped::AnyUFrameMeta,
     },
     page_size,
     page_table::{Child, Cursor, CursorMut, PageTable, PageTableConfig, PageTableGuard},
@@ -42,7 +38,6 @@ use super::{
 use crate::{
     mm::{
         /* PAGE_SIZE, */ Paddr, Vaddr,
-        frame::{Frame, meta::AnyFrameMeta},
         kspace::{KernelPtConfig, MappedItem},
         page_prop::PageProperty,
         page_table::largest_pages,
@@ -55,49 +50,14 @@ use crate::{
 
 verus! {
 
-/// Spec representation of Frame<T> as DynFrame (used when the actual conversion is opaque).
-pub open(crate) spec fn frame_as_dynframe<T: AnyFrameMeta + Repr<MetaSlotStorage>>(
-    frame: Frame<T>,
-) -> DynFrame {
-    DynFrame {
-        ptr: frame.ptr,
-        _marker: PhantomData,
-        #[cfg(verus_keep_ghost_body)]
-        tracked_slot_perm: frame.tracked_slot_perm,
-        #[cfg(verus_keep_ghost_body)]
-        tracked_metadata_perm: frame.tracked_metadata_perm,
-    }
-}
-
-/// Converts `Frame<T>` to `DynFrame`, with a spec postcondition connecting the result
-/// to the spec function `frame_as_dynframe`.
-fn frame_into_dynframe<T: AnyUFrameMeta>(frame: Frame<T>) -> (res: DynFrame)
-    ensures
-        res == frame_as_dynframe(frame),
-{
-    proof {
-        use_type_invariant(&frame);
-    }
-    /* frame.into() */
-    DynFrame {
-        ptr: frame.ptr,
-        _marker: PhantomData,
-        #[cfg(verus_keep_ghost_body)]
-        tracked_slot_perm: frame.tracked_slot_perm,
-        #[cfg(verus_keep_ghost_body)]
-        tracked_metadata_perm: frame.tracked_metadata_perm,
-    }
-}
-
 /// Spec function: the entry owner correctly matches the frame and property for mapping.
 #[allow(private_interfaces)]
-pub open spec fn frame_entry_wf<T: AnyFrameMeta + Repr<MetaSlotStorage>>(
-    frame: Frame<T>,
+pub open spec fn frame_entry_wf(
+    frame: DynFrame,
     prop: PageProperty,
     entry_owner: EntryOwner<KernelPtConfig>,
 ) -> bool {
-    let frame_mss = frame_as_dynframe(frame);
-    let item = MappedItem::Tracked(frame_mss, prop);
+    let item = MappedItem::Tracked(frame, prop);
     let (pa, level, prop_from_item, _perm) = KernelPtConfig::item_into_raw(item);
     &&& frame.inv()
     &&& !prop.flags.contains(crate::mm::page_prop::PageFlags::AVAIL1)
@@ -605,7 +565,6 @@ impl KVirtArea {
             let ghost cur_parent_level = entry_owners[cur_mapped_pa].parent_level;
             let tracked mut entry_owner = entry_owners.tracked_remove(cur_mapped_pa);
 
-            // Now Verus knows: dynframe == frame_as_dynframe(it.seq()[it.index()])
             let item = MappedItem::Tracked(frame, prop);
             let ghost regions_before_map = *regions;
             let ghost old_cursor_model: CursorView<KernelPtConfig> = cursor_owner@;

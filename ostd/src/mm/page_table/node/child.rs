@@ -27,6 +27,11 @@ use core::mem::ManuallyDrop;
 
 verus! {
 
+broadcast use {
+    crate::mm::frame::lemma_frame_from_perms,
+    crate::mm::frame::lemma_frame_without_metadata,
+};
+
 /// A page table entry that owns the child of a page table node if present.
 pub enum Child<C: PageTableConfig> {
     /// A child page table node.
@@ -84,7 +89,7 @@ impl<C: PageTableConfig> Child<C> {
             Child::PageTable(mut node) => {
                 let paddr = node.start_paddr();
                 proof {
-                    owner.node_permission = Some(node.tracked_metadata_perm.tracked_take());
+                    owner.node_permission = Some(node.take_metadata_perm());
                 }
                 let _ = ManuallyDrop::new(node);
                 C::E::new_pt(paddr)
@@ -150,6 +155,9 @@ impl<C: PageTableConfig> Child<C> {
                 PageTableNode::<C>::from_raw(paddr)
             };
 
+            proof {
+                node.lemma_from_own_perms();
+            }
             return Child::PageTable(node);
         }
         Child::Frame(paddr, level, pte.prop())

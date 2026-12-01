@@ -59,6 +59,8 @@ use vm_space_specs::*;
 
 verus! {
 
+broadcast use crate::mm::frame::lemma_frame_from_perms;
+
 /// A virtual address space for user-mode tasks, enabling safe manipulation of user-space memory.
 ///
 /// The [`VmSpace`] type provides memory isolation guarantees between user-space and
@@ -1693,6 +1695,8 @@ unsafe impl PageTableConfig for UserPtConfig {
         perm: Tracked<Option<Self::Perm>>,
     ) {
         broadcast use group_page_meta;
+
+        item.frame.lemma_from_own_perms();
 
         assert(Self::item_well_formed(item));
         lemma_meta_to_paddr_biinjective(item.frame.slot_vaddr());
