@@ -7,7 +7,6 @@ use vstd::{
     prelude::*,
     std_specs::{btree::btree_map_wf, iter::IteratorSpec},
 };
-
 use vstd_extra::ownership::Inv;
 
 use alloc::{collections::btree_map::BTreeMap, vec::Vec};
