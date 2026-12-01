@@ -23,6 +23,7 @@ use vstd::{
         power::pow,
         power2::{lemma_pow2_unfold, pow2},
     },
+    atomic_ghost::{AtomicInvariantPredicate, AtomicU64, atomic_with_ghost},
     prelude::*,
     set::group_set_lemmas,
     set_lib::{lemma_set_disjoint_lens, range_set_properties},
@@ -30,14 +31,16 @@ use vstd::{
         bits::{axiom_u64_count_ones, axiom_u64_trailing_zeros, nat_count_ones},
         cmp::PartialEqSpec,
         convert::{FromSpecImpl, IntoSpec},
-        iter::{IteratorSpec, map_iter, map_postcondition},
+        iter::{FromIteratorSpec, IteratorSpec, map_iter, map_postcondition},
     },
 };
 use vstd_extra::{
     bits::{group_u64_bit_algebra, lemma_u64_and_zero, u64_bit_is_set},
     external::{
         iter::{axiom_sum_mapped_slice, sum_usize_seq},
-        smallvec::{axiom_smallvec_from_iter_ensures, group_smallvec_models, smallvec_view},
+        smallvec::{
+            axiom_smallvec_array_size_of_array, axiom_smallvec_from_iter_ensures,
+            group_smallvec_models, obeys_smallvec_array, smallvec_view,
     },
     ownership::Inv,
 };
@@ -46,7 +49,7 @@ use core::{
     fmt::Debug,
     marker::PhantomData,
     ops::{Bound, Range, RangeFrom, RangeFull, RangeTo, RangeToInclusive},
-    sync::atomic::{AtomicU64, Ordering},
+    //sync::atomic::{AtomicU64, Ordering},
 };
 
 use bitvec::{order::Lsb0, view::BitView};
@@ -224,6 +227,7 @@ verus! {
 
 broadcast use {
     axiom_u64_count_ones,
+    axiom_smallvec_array_size_of_array,
     axiom_smallvec_from_iter_ensures,
     group_smallvec_models,
     group_u64_bit_algebra,
@@ -720,17 +724,32 @@ impl<I: Id> Default for IdSet<I> {
 /// `AtomicIdSet` is backed by an array of `AtomicU64`.
 /// This allows individual ID bits to be added, removed, or tested atomically.
 /// But operations that span multiple `AtomicU64` values are non-atomic.
-#[derive(Debug)]
+// #[derive(Debug)]
 #[verus_verify]
 pub struct AtomicIdSet<I> {
     bits: SmallVec<[AtomicInnerPart; NR_PARTS_NO_ALLOC]>,
     phantom: PhantomData<I>,
 }
 
-type AtomicInnerPart = AtomicU64;
+// TODO: Restore configurable ordering using the IRC11 atomic model.
+type AtomicInnerPart = AtomicU64<int, (), AtomicIdWordInvariant>;
 const_assert!(size_of::<AtomicInnerPart>() == size_of::<InnerPart>());
 
 verus! {
+
+ghost struct AtomicIdWordInvariant;
+
+impl AtomicInvariantPredicate<int, u64, ()> for AtomicIdWordInvariant {
+    closed spec fn atomic_inv(valid_bits: int, word: u64, state: ()) -> bool {
+        word_padding_clear(valid_bits, word)
+    }
+}
+
+global layout AtomicInnerPart is size == 8, align == 8;
+
+type AtomicInnerParts = [AtomicInnerPart; NR_PARTS_NO_ALLOC];
+
+global layout AtomicInnerParts is size == 16, align == 8;
 
 impl<I: Id> FromSpecImpl<I> for IdSet<I> {
     // The From contract above describes the set view. The backing allocation
@@ -750,16 +769,76 @@ impl<I: Id> AtomicIdSet<I> {
     }
 }
 
+impl<I: Id> Inv for AtomicIdSet<I> {
+    closed spec fn inv(self) -> bool {
+        &&& self.num_parts() == parts_for_ids::<I>()
+        &&& forall|i: int|
+            0 <= i < self.num_parts() ==> {
+                let word = #[trigger] smallvec_view(&self.bits)[i];
+                &&& word.well_formed()
+                &&& word.constant() == I::cardinality() - 64 * i
+            }
+    }
+}
+
 } // verus!
 #[verus_verify]
 impl<I: Id> AtomicIdSet<I> {
     /// Creates a new `AtomicIdSet` from an `IdSet`.
+    /* TODO: Restore configurable ordering using the IRC11 atomic model.
+     * Origin Rust: pub fn new(value: IdSet<I>) -> Self {
+     *     let bits = value.bits.into_iter().map(AtomicU64::new).collect();
+     *     Self {
+     *         bits,
+     *         phantom: PhantomData,
+     *     }
+     * }
+     */
     #[verus_spec(ret =>
         requires value.inv(),
-        ensures ret.num_parts() == value.num_parts(),
+        ensures ret.inv(), ret.num_parts() == value.num_parts(),
     )]
     pub fn new(value: IdSet<I>) -> Self {
-        let bits = value.bits.into_iter().map(AtomicU64::new).collect();
+        proof_decl! {
+            let ghost source = value;
+        }
+        let words = value.bits.into_iter().enumerate();
+        proof! {
+            assert forall|i: int| 0 <= i < words.remaining().len()
+                implies word_padding_clear(
+                    I::cardinality() - 64 * (#[trigger] words.remaining()[i]).0,
+                    words.remaining()[i].1,
+                ) by {
+                lemma_id_word_padding(&source, i);
+            }
+        }
+        let make_atomic = #[verus_spec(ret: AtomicInnerPart =>
+            requires word_padding_clear(I::cardinality() - 64 * entry.0, entry.1),
+            ensures ret.well_formed(), ret.constant() == I::cardinality() - 64 * entry.0,
+        )]
+        |entry: (usize, InnerPart)| {
+            let (index, word) = entry;
+            verus_exec_expr! {{
+                let tracked state = ();
+                AtomicInnerPart::new(Ghost(I::cardinality() - 64 * index), word, Tracked(state))
+            }}
+        };
+        let atomic_words = words.map(make_atomic);
+        proof! {
+            map_postcondition(words, make_atomic, atomic_words);
+            lemma_mapped_iterator_laws(atomic_words);
+        }
+        let bits: SmallVec<[AtomicInnerPart; NR_PARTS_NO_ALLOC]> = atomic_words.collect();
+        proof! {
+            lemma_collected_words(atomic_words, bits);
+            assert forall|i: int| 0 <= i < smallvec_view(&bits).len() implies {
+                let word = #[trigger] smallvec_view(&bits)[i];
+                word.well_formed() && word.constant() == I::cardinality() - 64 * i
+            } by {
+                assert(atomic_words.produces()[i]);
+                assert(make_atomic.ensures((words.remaining()[i],), atomic_words.remaining()[i]));
+            }
+        }
         Self {
             bits,
             phantom: PhantomData,
@@ -776,16 +855,57 @@ impl<I: Id> AtomicIdSet<I> {
     /// Note that load with [`Ordering::Release`] is a valid operation, which
     /// is different from the normal atomic operations. When coupled with
     /// [`Ordering::Release`], it actually performs `fetch_or(0, Release)`.
-    #[verus_spec(requires ordering != Ordering::AcqRel)]
-    pub fn load(&self, ordering: Ordering) -> IdSet<I> {
-        let bits = self
-            .bits
-            .iter()
-            .map(|part| match ordering {
-                Ordering::Release => part.fetch_or(0, ordering),
-                _ => part.load(ordering),
-            })
-            .collect();
+    /* TODO: Restore configurable ordering using the IRC11 atomic model.
+     * Origin Rust: pub fn load(&self, ordering: Ordering) -> IdSet<I> {
+     *     let bits = self
+     *         .bits
+     *         .iter()
+     *         .map(|part| match ordering {
+     *             Ordering::Release => part.fetch_or(0, ordering),
+     *             _ => part.load(ordering),
+     *         })
+     *         .collect();
+     *     IdSet {
+     *         bits,
+     *         phantom: PhantomData,
+     *     }
+     * }
+     */
+    #[verus_spec(ret =>
+        requires self.inv(),
+        ensures ret.inv(), ret.num_parts() == self.num_parts(),
+    )]
+    pub fn load(&self) -> IdSet<I> {
+        let parts = self.bits.iter();
+        let load_word = #[verus_spec(ret: InnerPart =>
+            requires part.well_formed(),
+            ensures word_padding_clear(part.constant(), ret),
+        )]
+        |part: &AtomicInnerPart| {
+            atomic_with_ghost!(
+                part => load();
+                returning loaded;
+                ghost state => { assert(word_padding_clear(part.constant(), loaded)); }
+            )
+        };
+        let loaded = parts.map(load_word);
+        proof! {
+            map_postcondition(parts, load_word, loaded);
+            lemma_mapped_iterator_laws(loaded);
+        }
+        let bits: SmallVec<[InnerPart; NR_PARTS_NO_ALLOC]> = loaded.collect();
+        proof! {
+            lemma_collected_words(loaded, bits);
+            let words = smallvec_view(&bits);
+            assert forall|i: int| I::cardinality() <= i < 64 * words.len()
+                implies !bit_at(words, i) by {
+                lemma_fundamental_div_mod(i, 64);
+                let index = i / 64;
+                assert(loaded.produces()[index]);
+                assert(load_word.ensures((parts.remaining()[index],), loaded.remaining()[index]));
+                assert(word_padding_clear(I::cardinality() - 64 * index, words[index]));
+            }
+        }
         IdSet {
             bits,
             phantom: PhantomData,
@@ -798,41 +918,118 @@ impl<I: Id> AtomicIdSet<I> {
     /// operation, that load may return a set that contains a portion of the
     /// new value and a portion of the old value. Load on each specific
     /// word is atomic, and follows the specified ordering.
-    #[verus_spec(requires ordering != Ordering::Acquire, ordering != Ordering::AcqRel)]
-    pub fn store(&self, value: &IdSet<I>, ordering: Ordering) {
-        #[verus_spec(invariant ordering != Ordering::Acquire, ordering != Ordering::AcqRel)]
+    /* TODO: Restore configurable ordering using the IRC11 atomic model.
+     * Origin Rust: pub fn store(&self, value: &IdSet<I>, ordering: Ordering) {
+     *     for (part, new_part) in self.bits.iter().zip(value.bits.iter()) {
+     *         part.store(*new_part, ordering);
+     *     }
+     * }
+     */
+    #[verus_spec(requires self.inv(), value.inv())]
+    pub fn store(&self, value: &IdSet<I>) {
+        #[verus_spec(it =>
+            invariant
+                self.inv(),
+                value.inv(),
+                it.seq() == smallvec_view(&self.bits).as_ref().zip_truncate(
+                    smallvec_view(&value.bits).as_ref(),
+                ),
+        )]
         for (part, new_part) in self.bits.iter().zip(value.bits.iter()) {
-            part.store(*new_part, ordering);
+            proof! {
+                let i = it.index();
+                assert((part, new_part) == it.seq()[i]);
+                lemma_id_word_padding(value, i);
+            }
+            atomic_with_ghost!(
+                part => store(*new_part);
+                ghost state => {}
+            );
         }
     }
 
     /// Atomically adds an ID with the given ordering.
-    pub fn add(&self, id: I, ordering: Ordering) {
+    /* TODO: Restore configurable ordering using the IRC11 atomic model.
+     * Origin Rust: pub fn add(&self, id: I, ordering: Ordering) {
+     *     let part_idx = part_idx(id);
+     *     let bit_idx = bit_idx(id);
+     *     if part_idx < self.bits.len() {
+     *         self.bits[part_idx].fetch_or(1 << bit_idx, ordering);
+     *     }
+     * }
+     */
+    #[verus_spec(requires self.inv())]
+    pub fn add(&self, id: I) {
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
         if part_idx < self.bits.len() {
-            self.bits[part_idx].fetch_or(1 << bit_idx, ordering);
+            let part = &self.bits[part_idx];
+            let mask = 1u64 << bit_idx;
+            atomic_with_ghost!(
+                part => fetch_or(mask);
+                update before -> after;
+                ghost state => {
+                    id.lemma_id_requirements();
+                    lemma_fundamental_div_mod(id.into_spec() as int, 64);
+                    assert forall|b: int| 0 <= b < 64 && I::cardinality() - 64 * part_idx <= b
+                        implies !u64_bit_is_set(after, b) by {
+                        assert(bit_idx != b);
+                        assert(!u64_bit_is_set(before, b));
+                    }
+                }
+            );
         }
     }
 
     /// Atomically removes an ID with the given ordering.
-    pub fn remove(&self, id: I, ordering: Ordering) {
+    /* TODO: Restore configurable ordering using the IRC11 atomic model.
+     * Origin Rust: pub fn remove(&self, id: I, ordering: Ordering) {
+     *     let part_idx = part_idx(id);
+     *     let bit_idx = bit_idx(id);
+     *     if part_idx < self.bits.len() {
+     *         self.bits[part_idx].fetch_and(!(1 << bit_idx), ordering);
+     *     }
+     * }
+     */
+    #[verus_spec(requires self.inv())]
+    pub fn remove(&self, id: I) {
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
         if part_idx < self.bits.len() {
-            self.bits[part_idx].fetch_and(!(1 << bit_idx), ordering);
+            let part = &self.bits[part_idx];
+            let mask = !(1u64 << bit_idx);
+            atomic_with_ghost!(
+                part => fetch_and(mask);
+                update before -> after;
+                ghost state => {
+                    id.lemma_id_requirements();
+                    lemma_fundamental_div_mod(id.into_spec() as int, 64);
+                    assert forall|b: int| 0 <= b < 64 && I::cardinality() - 64 * part_idx <= b
+                        implies !u64_bit_is_set(after, b) by {
+                        assert(bit_idx != b);
+                        assert(!u64_bit_is_set(before, b));
+                    }
+                }
+            );
         }
     }
 
     /// Atomically checks if the set contains the specified ID.
+    /* TODO: Restore configurable ordering using the IRC11 atomic model.
+     * Origin Rust: pub fn contains(&self, id: I, ordering: Ordering) -> bool {
+     *     let part_idx = part_idx(id);
+     *     let bit_idx = bit_idx(id);
+     *     part_idx < self.bits.len() && (self.bits[part_idx].load(ordering) & (1 << bit_idx)) != 0
+     * }
+     */
     #[verus_spec(ret =>
-        requires ordering != Ordering::Release, ordering != Ordering::AcqRel,
+        requires self.inv(),
         ensures id.into_spec() / 64 >= self.num_parts() ==> !ret,
     )]
-    pub fn contains(&self, id: I, ordering: Ordering) -> bool {
+    pub fn contains(&self, id: I) -> bool {
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
-        part_idx < self.bits.len() && (self.bits[part_idx].load(ordering) & (1 << bit_idx)) != 0
+        part_idx < self.bits.len() && (self.bits[part_idx].load() & (1 << bit_idx)) != 0
     }
 }
 
@@ -1358,6 +1555,10 @@ spec fn parts_for_ids_spec<I: Id>() -> usize {
     ((I::cardinality() as int + 63) / 64) as usize
 }
 
+spec fn word_padding_clear(valid_bits: int, word: u64) -> bool {
+    forall|b: int| 0 <= b < 64 && valid_bits <= b ==> !#[trigger] u64_bit_is_set(word, b)
+}
+
 spec fn full_word(num_ids: int, len: int, index: int) -> u64 {
     if index == len - 1 && num_ids % 64 != 0 {
         ((1u64 << ((num_ids % 64) as usize)) - 1) as u64
@@ -1493,6 +1694,51 @@ proof fn lemma_differing_bit(left: u64, right: u64) -> (bit: int)
     assert(((left ^ right) >> bit) & 1u64 == 1 ==> u64_bit_is_set(left, bit as int)
         != u64_bit_is_set(right, bit as int)) by (bit_vector);
     bit as int
+}
+
+proof fn lemma_mapped_iterator_laws<I: Iterator + IteratorSpec, U, F: FnMut(I::Item) -> U>(
+    mapped: core::iter::Map<I, F>,
+)
+    requires
+        map_iter(mapped).obeys_prophetic_iter_laws(),
+    ensures
+        IteratorSpec::obeys_prophetic_iter_laws(&mapped),
+{
+}
+
+proof fn lemma_collected_words<A: smallvec::Array, I: Iterator<Item = A::Item>>(
+    iter: I,
+    bits: SmallVec<A>,
+)
+    requires
+        iter.obeys_prophetic_iter_laws(),
+        obeys_smallvec_array::<A>(),
+        (I::collect::<SmallVec<A>>).ensures((iter,), bits),
+    ensures
+        smallvec_view(&bits) == iter.remaining(),
+        iter.produces().len() == iter.remaining().len(),
+        iter.produces().all(|produced: bool| produced),
+{
+    assert(FromIteratorSpec::from_iter_ensures(iter.remaining(), iter.produces(), bits));
+}
+
+proof fn lemma_id_word_padding<I: Id>(set: &IdSet<I>, index: int)
+    requires
+        set.inv(),
+        0 <= index < set.num_parts(),
+    ensures
+        word_padding_clear(I::cardinality() - 64 * index, smallvec_view(&set.bits)[index]),
+{
+    let words = smallvec_view(&set.bits);
+    assert forall|b: int|
+        0 <= b < 64 && I::cardinality() - 64 * index <= b implies !#[trigger] u64_bit_is_set(
+        words[index],
+        b,
+    ) by {
+        let i = 64 * index + b;
+        lemma_fundamental_div_mod_converse(i, 64, index, b);
+        assert(!bit_at(words, i));
+    }
 }
 
 } // verus!
