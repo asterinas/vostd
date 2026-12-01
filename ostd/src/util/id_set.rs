@@ -1019,28 +1019,70 @@ impl<I: Id> AtomicIdSet<I> {
     }
 }
 
-#[cfg(ktest)]
+// #[cfg(ktest)]
 mod id_set_tests {
-    use alloc::vec;
+    use vstd::std_specs::cmp::PartialEqSpecImpl;
+
+    // use alloc::vec;
 
     use super::*;
-    use crate::prelude::*;
+    // use crate::prelude::*;
 
     /// A mock ID type for testing `IdSet`.
     /// `C` is the cardinality of this ID type.
+    #[verus_verify]
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     struct MockId<const C: u32>(u32);
 
-    unsafe impl<const C: u32> Id for MockId<C> {
-        unsafe fn new_unchecked(raw_id: u32) -> Self {
-            MockId(raw_id)
-        }
+    // type definition inside functions is not supported
+    type TestId<const C: u32> = MockId<C>;
 
-        fn cardinality() -> u32 {
-            C
-        }
+    verus! {
+
+unsafe impl<const C: u32> Id for MockId<C> {
+    closed spec fn cardinality_spec() -> u32 {
+        C
     }
 
+    unsafe fn new_unchecked(raw_id: u32) -> Self {
+        MockId(raw_id)
+    }
+
+    fn cardinality() -> u32 {
+        proof {
+            // Trusted: The tests instantiate MockId only with nonzero cardinalities.
+            assume(C > 0);
+        }
+        C
+    }
+
+    proof fn lemma_id_requirements(self) {
+        assume(self.0 < C);
+    }
+}
+
+impl<const C: u32> FromSpecImpl<MockId<C>> for u32 {
+    closed spec fn obeys_from_spec() -> bool {
+        true
+    }
+
+    closed spec fn from_spec(id: MockId<C>) -> u32 {
+        id.0
+    }
+}
+
+impl<const C: u32> PartialEqSpecImpl for MockId<C> {
+    closed spec fn obeys_eq_spec() -> bool {
+        true
+    }
+
+    closed spec fn eq_spec(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+} // verus!
+    #[verus_verify]
     impl<const C: u32> From<MockId<C>> for u32 {
         fn from(id: MockId<C>) -> u32 {
             id.0
@@ -1049,111 +1091,125 @@ mod id_set_tests {
 
     // Test cases for `IdSet` with various cardinalities
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_empty() {
-        type TestId = MockId<10>; // Cardinality 10
-        let set: IdSet<TestId> = IdSet::new_empty();
+        // type TestId = MockId<10>; // Cardinality 10
+        let set: IdSet<TestId<10>> = IdSet::new_empty();
         assert!(set.is_empty());
         assert_eq!(set.count(), 0);
+        #[verus_spec(invariant set.inv(), set@ == Set::<int>::empty())]
         for i in 0..10 {
-            assert!(!set.contains(TestId::new(i)));
+            assert!(!set.contains(TestId::<10>::new(i)));
         }
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_full() {
-        type TestId = MockId<10>; // Cardinality 10
-        let set: IdSet<TestId> = IdSet::new_full();
+        // type TestId = MockId<10>; // Cardinality 10
+        let set: IdSet<TestId<10>> = IdSet::new_full();
         assert!(!set.is_empty());
         assert_eq!(set.count(), 10);
+        #[verus_spec(invariant set.inv(), set@ == IdSet::<TestId<10>>::full_spec())]
         for i in 0..10 {
-            assert!(set.contains(TestId::new(i)));
+            proof! { range_set_properties(0int, 10int); }
+            assert!(set.contains(TestId::<10>::new(i)));
         }
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_add_remove() {
-        type TestId = MockId<64>; // Cardinality 64 (one InnerPart)
-        let mut set: IdSet<TestId> = IdSet::new_empty();
+        // type TestId = MockId<64>; // Cardinality 64 (one InnerPart)
+        let mut set: IdSet<TestId<64>> = IdSet::new_empty();
 
         assert!(set.is_empty());
 
-        set.add(TestId::new(0));
-        assert!(set.contains(TestId::new(0)));
+        set.add(TestId::<64>::new(0));
+        assert!(set.contains(TestId::<64>::new(0)));
         assert_eq!(set.count(), 1);
         assert!(!set.is_empty());
 
-        set.add(TestId::new(63));
-        assert!(set.contains(TestId::new(63)));
+        set.add(TestId::<64>::new(63));
+        assert!(set.contains(TestId::<64>::new(63)));
         assert_eq!(set.count(), 2);
 
-        set.add(TestId::new(32));
-        assert!(set.contains(TestId::new(32)));
+        set.add(TestId::<64>::new(32));
+        assert!(set.contains(TestId::<64>::new(32)));
         assert_eq!(set.count(), 3);
 
-        set.remove(TestId::new(0));
-        assert!(!set.contains(TestId::new(0)));
+        set.remove(TestId::<64>::new(0));
+        assert!(!set.contains(TestId::<64>::new(0)));
         assert_eq!(set.count(), 2);
 
-        set.remove(TestId::new(63));
-        assert!(!set.contains(TestId::new(63)));
+        set.remove(TestId::<64>::new(63));
+        assert!(!set.contains(TestId::<64>::new(63)));
         assert_eq!(set.count(), 1);
 
-        set.remove(TestId::new(32));
-        assert!(!set.contains(TestId::new(32)));
+        set.remove(TestId::<64>::new(32));
+        assert!(!set.contains(TestId::<64>::new(32)));
         assert_eq!(set.count(), 0);
+        proof! { assert(set@ =~= Set::<int>::empty()); }
         assert!(set.is_empty());
 
         // Removing a non-existent ID should not panic or change the set
-        set.remove(TestId::new(1));
+        set.remove(TestId::<64>::new(1));
+        proof! { assert(set@ =~= Set::<int>::empty()); }
         assert!(set.is_empty());
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_add_remove_multi_part() {
-        type TestId = MockId<128>; // Cardinality 128 (two InnerParts)
-        let mut set: IdSet<TestId> = IdSet::new_empty();
+        // type TestId = MockId<128>; // Cardinality 128 (two InnerParts)
+        let mut set: IdSet<TestId<128>> = IdSet::new_empty();
 
-        set.add(TestId::new(0));
-        set.add(TestId::new(63)); // Last bit of first part
-        set.add(TestId::new(64)); // First bit of second part
-        set.add(TestId::new(127)); // Last bit of second part
+        set.add(TestId::<128>::new(0));
+        set.add(TestId::<128>::new(63)); // Last bit of first part
+        set.add(TestId::<128>::new(64)); // First bit of second part
+        set.add(TestId::<128>::new(127)); // Last bit of second part
 
         assert_eq!(set.count(), 4);
-        assert!(set.contains(TestId::new(0)));
-        assert!(set.contains(TestId::new(63)));
-        assert!(set.contains(TestId::new(64)));
-        assert!(set.contains(TestId::new(127)));
+        assert!(set.contains(TestId::<128>::new(0)));
+        assert!(set.contains(TestId::<128>::new(63)));
+        assert!(set.contains(TestId::<128>::new(64)));
+        assert!(set.contains(TestId::<128>::new(127)));
 
-        set.remove(TestId::new(63));
-        assert!(!set.contains(TestId::new(63)));
+        set.remove(TestId::<128>::new(63));
+        assert!(!set.contains(TestId::<128>::new(63)));
         assert_eq!(set.count(), 3);
 
-        set.remove(TestId::new(64));
-        assert!(!set.contains(TestId::new(64)));
+        set.remove(TestId::<128>::new(64));
+        assert!(!set.contains(TestId::<128>::new(64)));
         assert_eq!(set.count(), 2);
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_add_all_clear() {
-        type TestId = MockId<70>; // Cardinality 70 (spans two parts, second part not full)
-        let mut set: IdSet<TestId> = IdSet::new_empty();
+        // type TestId = MockId<70>; // Cardinality 70 (spans two parts, second part not full)
+        let mut set: IdSet<TestId<70>> = IdSet::new_empty();
 
         set.add_all();
         assert_eq!(set.count(), 70);
         assert!(set.is_full());
+        #[verus_spec(invariant set.inv(), set@ == IdSet::<TestId<70>>::full_spec())]
         for i in 0..70 {
-            assert!(set.contains(TestId::new(i)));
+            proof! { range_set_properties(0int, 70int); }
+            assert!(set.contains(TestId::<70>::new(i)));
         }
 
         set.clear();
         assert!(set.is_empty());
         assert_eq!(set.count(), 0);
+        #[verus_spec(invariant set.inv(), set@ == Set::<int>::empty())]
         for i in 0..70 {
-            assert!(!set.contains(TestId::new(i)));
+            assert!(!set.contains(TestId::<70>::new(i)));
         }
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn id_set_iter() {
         type TestId = MockId<5>; // Cardinality 5
@@ -1174,6 +1230,7 @@ mod id_set_tests {
         assert!(collected_ids.is_empty());
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn id_set_iter_full() {
         type TestId = MockId<3>; // Cardinality 3
@@ -1185,6 +1242,7 @@ mod id_set_tests {
         );
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn id_set_iter_multi_part() {
         type TestId = MockId<100>; // Cardinality 100
@@ -1208,100 +1266,116 @@ mod id_set_tests {
         );
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_from_id() {
-        type TestId = MockId<10>;
-        let id = TestId::new(5);
-        let set: IdSet<TestId> = id.into();
+        // type TestId = MockId<10>;
+        let id = TestId::<10>::new(5);
+        let set: IdSet<TestId<10>> = id.into();
         assert_eq!(set.count(), 1);
         assert!(set.contains(id));
-        assert!(!set.contains(TestId::new(0)));
+        assert!(!set.contains(TestId::<10>::new(0)));
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_cardinality_one() {
-        type TestId = MockId<1>; // Cardinality 1
-        let mut set: IdSet<TestId> = IdSet::new_empty();
+        // type TestId = MockId<1>; // Cardinality 1
+        let mut set: IdSet<TestId<1>> = IdSet::new_empty();
         assert!(set.is_empty());
         assert_eq!(set.count(), 0);
 
-        set.add(TestId::new(0));
-        assert!(set.contains(TestId::new(0)));
+        set.add(TestId::<1>::new(0));
+        assert!(set.contains(TestId::<1>::new(0)));
         assert_eq!(set.count(), 1);
+        proof! {
+            range_set_properties(0int, 1int);
+            assert(set@ =~= IdSet::<TestId<1>>::full_spec());
+        }
         assert!(set.is_full());
 
-        set.remove(TestId::new(0));
-        assert!(!set.contains(TestId::new(0)));
+        set.remove(TestId::<1>::new(0));
+        assert!(!set.contains(TestId::<1>::new(0)));
         assert_eq!(set.count(), 0);
+        proof! { assert(set@ =~= Set::<int>::empty()); }
         assert!(set.is_empty());
 
-        let full_set = IdSet::<TestId>::new_full();
-        assert!(full_set.contains(TestId::new(0)));
+        let full_set = IdSet::<TestId<1>>::new_full();
+        assert!(full_set.contains(TestId::<1>::new(0)));
         assert_eq!(full_set.count(), 1);
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_exact_part_boundary() {
-        type TestId = MockId<64>; // Cardinality exactly one full part
-        let mut set: IdSet<TestId> = IdSet::new_empty();
+        // type TestId = MockId<64>; // Cardinality exactly one full part
+        let mut set: IdSet<TestId<64>> = IdSet::new_empty();
 
-        set.add(TestId::new(0));
-        set.add(TestId::new(63));
+        set.add(TestId::<64>::new(0));
+        set.add(TestId::<64>::new(63));
         assert_eq!(set.count(), 2);
 
-        let full_set = IdSet::<TestId>::new_full();
+        let full_set = IdSet::<TestId<64>>::new_full();
         assert!(full_set.is_full());
         assert_eq!(full_set.count(), 64);
+        #[verus_spec(invariant full_set.inv(), full_set@ == IdSet::<TestId<64>>::full_spec())]
         for i in 0..64 {
-            assert!(full_set.contains(TestId::new(i)));
+            proof! { range_set_properties(0int, 64int); }
+            assert!(full_set.contains(TestId::<64>::new(i)));
         }
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_just_over_part_boundary() {
-        type TestId = MockId<65>; // Cardinality just over one part
-        let mut set: IdSet<TestId> = IdSet::new_empty();
+        // type TestId = MockId<65>; // Cardinality just over one part
+        let mut set: IdSet<TestId<65>> = IdSet::new_empty();
 
-        set.add(TestId::new(0));
-        set.add(TestId::new(63)); // End of first part
-        set.add(TestId::new(64)); // Start of second part
+        set.add(TestId::<65>::new(0));
+        set.add(TestId::<65>::new(63)); // End of first part
+        set.add(TestId::<65>::new(64)); // Start of second part
         assert_eq!(set.count(), 3);
 
-        let full_set = IdSet::<TestId>::new_full();
+        let full_set = IdSet::<TestId<65>>::new_full();
         assert!(full_set.is_full());
         assert_eq!(full_set.count(), 65);
+        #[verus_spec(invariant full_set.inv(), full_set@ == IdSet::<TestId<65>>::full_spec())]
         for i in 0..65 {
-            assert!(full_set.contains(TestId::new(i)));
+            proof! { range_set_properties(0int, 65int); }
+            assert!(full_set.contains(TestId::<65>::new(i)));
         }
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_is_full_with_less_than_full_last_part() {
-        type TestId = MockId<70>; // Cardinality 70 (64 in first part, 6 in second)
-        let mut set: IdSet<TestId> = IdSet::new_full();
+        // type TestId = MockId<70>; // Cardinality 70 (64 in first part, 6 in second)
+        let mut set: IdSet<TestId<70>> = IdSet::new_full();
 
         assert!(set.is_full());
         assert_eq!(set.count(), 70);
 
         // Remove one ID from the last part
-        set.remove(TestId::new(69));
+        set.remove(TestId::<70>::new(69));
         assert!(!set.is_full());
         assert_eq!(set.count(), 69);
 
         // Add it back
-        set.add(TestId::new(69));
+        set.add(TestId::<70>::new(69));
         assert!(set.is_full());
         assert_eq!(set.count(), 70);
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn id_set_default() {
-        type TestId = MockId<10>;
-        let set: IdSet<TestId> = Default::default();
+        // type TestId = MockId<10>;
+        let set: IdSet<TestId<10>> = Default::default();
         assert!(set.is_empty());
         assert_eq!(set.count(), 0);
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_range() {
         type TestId = MockId<7>;
@@ -1316,6 +1390,7 @@ mod id_set_tests {
         assert_eq!(collected_ids, vec![TestId::new(1), TestId::new(2)],);
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_range_to() {
         type TestId = MockId<7>;
@@ -1333,6 +1408,7 @@ mod id_set_tests {
         );
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_range_to_inclusive() {
         type TestId = MockId<7>;
@@ -1355,6 +1431,7 @@ mod id_set_tests {
         );
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_range_from() {
         type TestId = MockId<7>;
@@ -1372,6 +1449,7 @@ mod id_set_tests {
         );
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_range_full() {
         type TestId = MockId<7>;
@@ -1395,6 +1473,7 @@ mod id_set_tests {
         );
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_bound_tuple_inclusive_exclusive() {
         type TestId = MockId<7>;
@@ -1414,6 +1493,7 @@ mod id_set_tests {
         assert_eq!(collected_ids, vec![TestId::new(1), TestId::new(2)],);
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_bound_tuple_exclusive_inclusive() {
         type TestId = MockId<7>;
@@ -1433,6 +1513,7 @@ mod id_set_tests {
         assert_eq!(collected_ids, vec![TestId::new(2), TestId::new(5)],);
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_unbounded_bounds() {
         type TestId = MockId<7>;
@@ -1458,6 +1539,7 @@ mod id_set_tests {
         );
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_half_unbounded() {
         type TestId = MockId<7>;
@@ -1485,6 +1567,7 @@ mod id_set_tests {
         );
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_range_starts_after_last() {
         type TestId = MockId<7>;
@@ -1497,6 +1580,7 @@ mod id_set_tests {
         assert_eq!(collected_ids, vec![],);
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_range_ends_after_last() {
         type TestId = MockId<7>;
@@ -1512,6 +1596,7 @@ mod id_set_tests {
         );
     }
 
+    #[cfg(ktest)]
     #[ktest]
     fn iter_in_range_next_part() {
         type TestId = MockId<{ InnerPart::BITS }>;
