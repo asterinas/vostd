@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796042565570,
+  "lastUpdate": 1796119734857,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -16590,6 +16590,96 @@ window.BENCHMARK_DATA = {
             "value": 1172406,
             "unit": "rlimit",
             "extra": "smt-run=493ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "liudugang@szu.edu.cn",
+            "name": "DID-Lab-SZU",
+            "username": "DID-Lab-SZU"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "70aa54cc3bbb8b82bcfd17e49e506f8ab1f4b182",
+          "message": "prove: verify RangeCounter updates and ktests (#1020)\n\n* Verify RangeCounter updates and ktests\n\nSpecify pointwise counter changes and the ordered runs returned by add and remove. Model BTreeMap entries and range equality in vstd_extra so Verus can check the existing implementation and all five ktests.\n\n* Comment out ktest attributes for verified RangeCounter tests\n\n* Refine RangeCounter proofs and derive BTreeMap entry guarantees\n\n* Update the IRC11 Verus pin for RangeCounter verification\n\n* Move RangeCounter specifications to a separate Verus block\n\n* Refresh Cargo.lock for the current Verus toolchain\n\n---------\n\nCo-authored-by: uuu <3100141307@qq.com>",
+          "timestamp": "2026-12-01T17:38:59+08:00",
+          "tree_id": "573348244012b4e0a3a7aaabd30c78e63bf6d91a",
+          "url": "https://github.com/asterinas/vostd/commit/70aa54cc3bbb8b82bcfd17e49e506f8ab1f4b182"
+        },
+        "date": 1796119733870,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1069273078,
+            "unit": "rlimit",
+            "extra": "verified=4965 errors=0 smt-run=327,998ms wall=266,278ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 323168017,
+            "unit": "rlimit",
+            "extra": "smt-run=112,384ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 151741979,
+            "unit": "rlimit",
+            "extra": "smt-run=43,934ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 100009762,
+            "unit": "rlimit",
+            "extra": "smt-run=19,507ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25123617,
+            "unit": "rlimit",
+            "extra": "smt-run=3,817ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8696581,
+            "unit": "rlimit",
+            "extra": "smt-run=2,127ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 7914703,
+            "unit": "rlimit",
+            "extra": "smt-run=1,665ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3166116,
+            "unit": "rlimit",
+            "extra": "smt-run=937ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=693ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1910601,
+            "unit": "rlimit",
+            "extra": "smt-run=739ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1172105,
+            "unit": "rlimit",
+            "extra": "smt-run=341ms"
           }
         ]
       }
