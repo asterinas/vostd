@@ -39,8 +39,6 @@ pub uninterp spec fn iterator_sum_post<I, S>(iter: I, ret: S) -> bool;
 /// The latter folds from zero in `iter/traits/accum.rs`; `Map::fold` applies the
 /// closure once per slice element in order (`iter/adapters/map.rs`). For a
 /// nonoverflowing sum the result is identical with or without overflow checks.
-/// Like `Map::fold`, this specification uses the underlying slice iterator.
-/// Its prophetic sequence is lawful and every entry produces a value.
 pub axiom fn axiom_sum_mapped_slice<'a, T, F: FnMut(&'a T) -> usize>(
     iter: Map<Iter<'a, T>, F>,
     ret: usize,
