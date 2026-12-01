@@ -13,7 +13,7 @@ use crate::specs::task::cpu_local::CpuLocalAuth;
 
 use core::marker::PhantomData;
 
-use crate::cpu::{cpu_count, CpuId};
+use crate::cpu::{CpuId, cpu_count};
 
 verus! {
 
