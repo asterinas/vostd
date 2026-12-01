@@ -1,13 +1,66 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Specifications for iterator operations not yet modeled by `vstd`.
 use core::cmp::Ordering;
+use core::{
+    iter::{Map, Sum},
+    slice::Iter,
+};
 use vstd::{
     laws_cmp::obeys_cmp,
     prelude::*,
-    std_specs::{cmp::OrdSpec, iter::IteratorSpec},
+    std_specs::{
+        cmp::OrdSpec,
+        iter::{IteratorSpec, map_fun, map_iter},
+    },
 };
 
 verus! {
+
+#[verifier::external_trait_specification]
+pub trait ExSum<A>: Sized {
+    type ExternalTraitSpecificationFor: Sum<A>;
+}
+
+#[verifier::external_trait_specification]
+pub trait ExIteratorSum {
+    type ExternalTraitSpecificationFor: Iterator;
+
+    type Item;
+
+    fn sum<S>(self) -> (ret: S) where Self: Sized, S: Sum<Self::Item>
+        ensures
+            iterator_sum_post(self, ret),
+    ;
+}
+
+pub uninterp spec fn iterator_sum_post<I, S>(iter: I, ret: S) -> bool;
+
+/// Rust 1.100.0 (`0ef1bc386`): `Iterator::sum` delegates to `usize::sum`.
+/// The latter folds from zero in `iter/traits/accum.rs`; `Map::fold` applies the
+/// closure once per slice element in order (`iter/adapters/map.rs`). For a
+/// nonoverflowing sum the result is identical with or without overflow checks.
+pub axiom fn axiom_sum_mapped_slice<'a, T, F: FnMut(&'a T) -> usize>(
+    iter: Map<Iter<'a, T>, F>,
+    ret: usize,
+    value: spec_fn(&'a T) -> usize,
+)
+    requires
+        iterator_sum_post(iter, ret),
+        forall|index: int|
+            0 <= index < map_iter(iter).remaining().len() ==> {
+                let item = #[trigger] map_iter(iter).remaining()[index];
+                &&& map_fun(iter).requires((item,))
+                &&& forall|result: usize| #[trigger]
+                    map_fun(iter).ensures((item,), result) ==> result == value(item)
+            },
+        sum_usize_seq(map_iter(iter).remaining().map_values(value)) <= usize::MAX,
+    ensures
+        ret == sum_usize_seq(map_iter(iter).remaining().map_values(value)),
+;
+
+pub open spec fn sum_usize_seq(values: Seq<usize>) -> int {
+    values.fold_left(0int, |sum: int, value: usize| sum + value)
+}
 
 /// Consumes the iterator, returning its first minimum or `None` if empty.
 ///
