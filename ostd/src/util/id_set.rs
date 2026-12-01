@@ -403,32 +403,28 @@ impl<I: Id> IdSet<I> {
     /// Returns the number of IDs in the set.
     #[verus_spec(requires self.inv(), returns self@.len() as usize)]
     pub fn count(&self) -> usize {
-        /* Bind the iterator and result so the proof can apply the slice-map sum contract.
+        /* Bind the iterator so the proof can establish the slice-map sum precondition.
          * Origin Rust: self.bits.iter().map(|part| part.count_ones() as usize).sum()
          */
         let parts = self.bits.iter();
         let count_bits = #[verus_spec(ret: usize => ensures ret == part.count_ones())]
         |part: &u64| part.count_ones() as usize;
         let counts = parts.map(count_bits);
-        proof_decl! {
-            let ghost mapped = counts;
-            map_postcondition(parts, count_bits, mapped);
-        }
-        let count = counts.sum();
         proof! {
             broadcast use {range_set_properties, group_set_lemmas};
 
+            map_postcondition(parts, count_bits, counts);
             let words = smallvec_view(&self.bits);
-            let items = map_iter(mapped).remaining();
+            let items = map_iter(counts).remaining();
             let value = |part: &u64| part.count_ones() as usize;
             assert(items.map_values(value) =~= words.map_values(
                 |word: u64| word.count_ones() as usize,
             ));
             lemma_bitmap_cardinality(words);
             assert(self@ == bitmap_members(words));
-            axiom_sum_mapped_slice(mapped, count, value);
+            axiom_sum_mapped_slice(counts, value);
         }
-        count
+        counts.sum()
     }
 
     /// Returns true if the set is empty.

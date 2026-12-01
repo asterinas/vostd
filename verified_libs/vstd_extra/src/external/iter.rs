@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Specifications for iterator operations not yet modeled by `vstd`.
-use core::cmp::Ordering;
 use core::{
+    cmp::Ordering,
     iter::{Map, Sum},
     slice::Iter,
 };
@@ -28,10 +28,13 @@ pub trait ExIteratorSum {
     type Item;
 
     fn sum<S>(self) -> (ret: S) where Self: Sized, S: Sum<Self::Item>
+        requires
+            iterator_sum_requires::<Self, S>(self),
         ensures
             iterator_sum_post(self, ret),
     ;
 }
+
 
 pub uninterp spec fn iterator_sum_post<I, S>(iter: I, ret: S) -> bool;
 
@@ -39,14 +42,13 @@ pub uninterp spec fn iterator_sum_post<I, S>(iter: I, ret: S) -> bool;
 /// The latter folds from zero in `iter/traits/accum.rs`; `Map::fold` applies the
 /// closure once per slice element in order (`iter/adapters/map.rs`). For a
 /// nonoverflowing sum the result is identical with or without overflow checks.
+/// Every mapped value is a `usize`, so bounding the total bounds every prefix.
 pub axiom fn axiom_sum_mapped_slice<'a, T, F: FnMut(&'a T) -> usize>(
     iter: Map<Iter<'a, T>, F>,
-    ret: usize,
     value: spec_fn(&'a T) -> usize,
 )
     requires
         map_iter(iter).obeys_prophetic_iter_laws(),
-        iterator_sum_post(iter, ret),
         map_iter(iter).remaining().all(
             |item: &'a T|
                 map_fun(iter).requires((item,)) && forall|result: usize| #[trigger]
@@ -54,7 +56,11 @@ pub axiom fn axiom_sum_mapped_slice<'a, T, F: FnMut(&'a T) -> usize>(
         ),
         sum_usize_seq(map_iter(iter).remaining().map_values(value)) <= usize::MAX,
     ensures
-        ret == sum_usize_seq(map_iter(iter).remaining().map_values(value)),
+        iterator_sum_requires::<Map<Iter<'a, T>, F>, usize>(iter),
+        forall|ret: usize| #[trigger]
+            iterator_sum_post(iter, ret) ==> ret == sum_usize_seq(
+                map_iter(iter).remaining().map_values(value),
+            ),
 ;
 
 pub open spec fn sum_usize_seq(values: Seq<usize>) -> int {
