@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "verus_state_machines_macros"
-version = "0.0.0-2026-11-29-0413"
+version = "0.0.0-2026-11-22-0344"
 dependencies = [
  "indexmap",
  "proc-macro2",
@@ -764,7 +764,7 @@ checksum = "442887c63f2c839b346c192d047a7c87e73d0689c9157b00b53dcc27dd5ea793"
 
 [[package]]
 name = "vstd"
-version = "0.0.0-2026-11-29-0413"
+version = "0.0.0-2026-11-22-0344"
 dependencies = [
  "verus_builtin",
  "verus_builtin_macros",
