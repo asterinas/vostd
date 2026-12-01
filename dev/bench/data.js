@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796119734857,
+  "lastUpdate": 1796133155334,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -16680,6 +16680,96 @@ window.BENCHMARK_DATA = {
             "value": 1172105,
             "unit": "rlimit",
             "extra": "smt-run=341ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "64517311+rikosellic@users.noreply.github.com",
+            "name": "Xinyi Wan",
+            "username": "rikosellic"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8274dbb376ae3f75b5d2c6a2725a7886c9998ebe",
+          "message": "prove: id-set (#1021)\n\n* prove: id-set\n\n* Update iter.rs\n\n* Update iter.rs\n\n* fix some issues\n\n* fix iter::sum requirement\n\n* Update iter.rs\n\n* strengthen id requirements\n\n* use atomic_with_ghost\n\n* Update id_set.rs\n\n* minor\n\n* minor\n\n* prove id-set tests\n\n* fix clone\n\n* strip\n\n* minor\n\n* Update id_set.rs",
+          "timestamp": "2026-12-01T21:39:20+08:00",
+          "tree_id": "7d96eeda6893fd44b926dddba3e6c3793be39311",
+          "url": "https://github.com/asterinas/vostd/commit/8274dbb376ae3f75b5d2c6a2725a7886c9998ebe"
+        },
+        "date": 1796133154817,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1078666410,
+            "unit": "rlimit",
+            "extra": "verified=5038 errors=0 smt-run=311,530ms wall=243,502ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 323168017,
+            "unit": "rlimit",
+            "extra": "smt-run=110,780ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 151741979,
+            "unit": "rlimit",
+            "extra": "smt-run=41,131ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 100009762,
+            "unit": "rlimit",
+            "extra": "smt-run=17,605ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25123617,
+            "unit": "rlimit",
+            "extra": "smt-run=3,123ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8696581,
+            "unit": "rlimit",
+            "extra": "smt-run=1,784ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 7914703,
+            "unit": "rlimit",
+            "extra": "smt-run=1,249ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3166116,
+            "unit": "rlimit",
+            "extra": "smt-run=767ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=609ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1910601,
+            "unit": "rlimit",
+            "extra": "smt-run=644ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1172105,
+            "unit": "rlimit",
+            "extra": "smt-run=312ms"
           }
         ]
       }
