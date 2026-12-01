@@ -1,7 +1,4 @@
-extern crate self as ostd;
-mod support;
-use ostd_pod_derive::Pod;
-pub use support::Pod;
+use ostd_pod_macros::derive;
 
 #[derive(Clone, Copy, Pod)]
 #[repr(C)]

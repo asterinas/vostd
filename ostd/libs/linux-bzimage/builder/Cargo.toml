@@ -19,7 +19,7 @@ serde.workspace = true
 xmas-elf.workspace = true
 zerocopy.workspace = true
 # The PE headers use the zerocopy-based Pod derive from ostd-pod 0.4.
-ostd-pod = "0.4.0"
+ostd-pod.workspace = true
 
 [lints]
 workspace = true

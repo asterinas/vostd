@@ -27,11 +27,14 @@ mod io {
 
     use super::*;
 
+    vstd_extra::trusted_zerocopy_pod!(TestPodStruct);
+
     verus! {
 
 /// A dummy Pod struct for testing complex types.
 #[repr(C)]
-#[derive(Clone, Copy, PartialEq, Debug, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Clone, Copy, PartialEq, Debug, Pod)]
 pub struct TestPodStruct {
     pub a: u32,
     pub __pad1: [u8; 4],

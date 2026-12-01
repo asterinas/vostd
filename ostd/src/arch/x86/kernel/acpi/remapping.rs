@@ -47,7 +47,8 @@ impl Drhd {
 verus! {
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
 pub struct DrhdHeader {
     typ: u16,
     length: u16,
@@ -69,7 +70,8 @@ pub struct Rmrr {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
 pub struct RmrrHeader {
     typ: u16,
     length: u16,
@@ -90,7 +92,8 @@ pub struct Atsr {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
 pub struct AtsrHeader {
     typ: u16,
     length: u16,
@@ -106,7 +109,8 @@ pub struct AtsrHeader {
 /// This optional structure provides the association between each Remapping hardware unit (identified
 /// by its espective Base Address) and the proximity domain to which that hardware unit belongs.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
 pub struct Rhsa {
     typ: u16,
     length: u16,
@@ -134,7 +138,8 @@ impl Andd {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
 pub struct AnddHeader {
     typ: u16,
     length: u16,
@@ -153,7 +158,8 @@ pub struct Satc {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
 pub struct SatcHeader {
     typ: u16,
     length: u16,
@@ -174,7 +180,8 @@ pub struct Sidp {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
 pub struct SidpHeader {
     typ: u16,
     length: u16,
@@ -198,7 +205,8 @@ impl DeviceScope {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
 pub struct DeviceScopeHeader {
     typ: u8,
     length: u8,
@@ -298,7 +306,7 @@ macro_rules! impl_from_bytes {
                     ),
             )]
             pub fn from_bytes(bytes: &[u8]) -> Self {
-                let header = $header_struct::from_bytes(bytes);
+                let header = $header_struct::from_first_bytes(bytes);
                 debug_assert_eq!(header.length as usize, bytes.len());
 
                 let mut index = core::mem::size_of::<$header_struct>();
@@ -363,7 +371,7 @@ impl DeviceScope {
             ),
     )]
     fn from_bytes_prefix(bytes: &[u8]) -> Self {
-        let header = DeviceScopeHeader::from_bytes(bytes);
+        let header = DeviceScopeHeader::from_first_bytes(bytes);
         debug_assert!((header.length as usize) <= bytes.len());
 
         let mut index = size_of::<DeviceScopeHeader>();
@@ -423,7 +431,7 @@ impl Rhsa {
             decode_pod::<Self>(bytes@[..size_of::<Self>()]),
     )]
     pub fn from_bytes(bytes: &[u8]) -> Self {
-        let val = <Self as Pod>::from_bytes(bytes);
+        let val = <Self as Pod>::from_first_bytes(bytes);
         debug_assert_eq!(val.length as usize, bytes.len());
 
         val
@@ -449,7 +457,7 @@ impl Andd {
             encode_utf8(ret.acpi_object_name_spec()) =~= bytes@[size_of::<AnddHeader>()..],
     )]
     pub fn from_bytes(bytes: &[u8]) -> Self {
-        let header = AnddHeader::from_bytes(bytes);
+        let header = AnddHeader::from_first_bytes(bytes);
         debug_assert_eq!(header.length as usize, bytes.len());
 
         let header_len = size_of::<AnddHeader>();
@@ -503,3 +511,14 @@ proof fn lemma_path_pairs_step(bytes: Seq<u8>, start: int, end: int)
 }
 
 } // verus!
+// These padding-free headers use zerocopy's derived conversion methods.
+vstd_extra::trusted_zerocopy_pod!(
+    DrhdHeader,
+    RmrrHeader,
+    AtsrHeader,
+    Rhsa,
+    AnddHeader,
+    SatcHeader,
+    SidpHeader,
+    DeviceScopeHeader
+);

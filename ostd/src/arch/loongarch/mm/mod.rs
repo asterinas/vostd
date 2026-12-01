@@ -87,6 +87,8 @@ bitflags::bitflags! {
     #[derive(Clone, Copy, Debug)]
     #[repr(C)]
     /// Possible flags for a page table entry.
+    #[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+    #[ostd_pod::derive(Pod)]
     pub struct PageTableFlags: usize {
         /// Specifies whether the mapped frame is valid.
         const VALID = 1 << 0;
@@ -132,13 +134,6 @@ bitflags::bitflags! {
         const RPLV = 1 << 63;
     }
 }
-
-/* The flags macro's backing type does not implement `Pod`.
- * Origin Rust: #[derive(Pod)]
- * SAFETY: The C-layout struct contains a single transparent `usize` wrapper,
- * with no padding or invalid bit patterns.
- */
-unsafe impl Pod for PageTableFlags {}
 
 pub(crate) fn tlb_flush_addr(vaddr: Vaddr) {
     unsafe {
@@ -205,7 +200,8 @@ pub fn current_page_table_paddr() -> Paddr {
 }
 
 #[verus_verify]
-#[derive(Clone, Copy, Pod /*, Default*/)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Clone, Copy, Pod /*, Default*/)]
 #[repr(C)]
 pub struct PageTableEntry(usize);
 

@@ -7,7 +7,7 @@ use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};
 
 use cfg_if::cfg_if;
 use log::debug;
-use ostd_pod::Pod;
+use ostd_pod::{FromZeros, IntoBytes};
 use spin::Once;
 use x86::bits64::segmentation::wrfsbase;
 use x86_64::registers::{
@@ -550,7 +550,7 @@ impl FpuContext {
 
     /// Returns the FPU context as a mutable byte slice.
     pub fn as_bytes_mut(&mut self) -> &mut [u8] {
-        &mut self.xsave_area.as_bytes_mut()[..self.area_size]
+        &mut self.xsave_area.as_mut_bytes()[..self.area_size]
     }
 }
 
@@ -582,7 +582,8 @@ impl Clone for FpuContext {
 /// The modern FPU context format (as saved and restored by the `XSAVE` and `XRSTOR` instructions).
 #[repr(C)]
 #[repr(align(64))]
-#[derive(Clone, Copy, Debug, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Clone, Copy, Debug, Pod)]
 struct XSaveArea {
     fxsave_area: FxSaveArea,
     features: u64,
@@ -614,7 +615,8 @@ impl XSaveArea {
 /// The legacy SSE/MMX FPU context format (as saved and restored by the `FXSAVE` and `FXRSTOR` instructions).
 #[repr(C)]
 #[repr(align(16))]
-#[derive(Clone, Copy, Debug, Pod)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Clone, Copy, Debug, Pod)]
 struct FxSaveArea {
     control: u16,         // x87 FPU Control Word
     status: u16,          // x87 FPU Status Word

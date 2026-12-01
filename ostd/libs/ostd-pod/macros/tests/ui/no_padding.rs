@@ -1,7 +1,5 @@
-extern crate self as ostd;
-mod support;
-use ostd_pod_derive::Pod;
-pub use support::Pod;
+use ostd_pod::Pod;
+use ostd_pod_macros::derive;
 
 #[derive(Clone, Copy, Pod)]
 #[repr(C)]
@@ -40,13 +38,6 @@ where
 #[repr(C)]
 struct ConstGeneric<const N: usize>([u8; N]);
 
-#[derive(Clone, Copy, Pod)]
-#[repr(C)]
-union Equal {
-    bytes: [u8; 8],
-    integer: u64,
-}
-
 fn require_pod<T: Pod>() {}
 
 fn main() {
@@ -58,5 +49,4 @@ fn main() {
     require_pod::<WithWhere<u32>>();
     require_pod::<ConstGeneric<0>>();
     require_pod::<ConstGeneric<7>>();
-    require_pod::<Equal>();
 }

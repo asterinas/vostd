@@ -55,6 +55,8 @@ impl PagingConstsTrait for PagingConsts {
 bitflags::bitflags! {
     #[derive(Clone, Copy, Debug)]
     #[repr(C)]
+    #[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+    #[ostd_pod::derive(Pod)]
     pub struct PageTableFlags: u64 {
         /// Whether accesses to this page must snoop processor caches.
         const SNOOP =           1 << 11;
@@ -83,14 +85,8 @@ bitflags::bitflags! {
     }
 }
 
-/* The flags macro's backing type does not implement `Pod`.
- * Origin Rust: #[derive(Pod)]
- * SAFETY: The C-layout struct contains a single transparent `u64` wrapper,
- * with no padding or invalid bit patterns.
- */
-unsafe impl Pod for PageTableFlags {}
-
-#[derive(Debug, Clone, Copy, Pod, Default)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
+#[ostd_pod::derive(Debug, Clone, Copy, Pod, Default)]
 #[repr(C)]
 pub struct PageTableEntry(u64);
 

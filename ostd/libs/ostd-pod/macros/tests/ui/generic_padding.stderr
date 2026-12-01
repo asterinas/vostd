@@ -1,0 +1,201 @@
+error: must have a non-align #[repr(...)] attribute in order to guarantee this type's memory layout
+  --> tests/ui/generic_padding.rs:18:1
+   |
+18 | #[derive(Clone, Copy, Pod)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the derive macro `::zerocopy::IntoBytes` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: must have a non-align #[repr(...)] attribute in order to guarantee this type's memory layout
+  --> tests/ui/generic_padding.rs:23:1
+   |
+23 | #[derive(Clone, Copy, Pod)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the derive macro `::zerocopy::IntoBytes` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: unsupported on types with type parameters
+  --> tests/ui/generic_padding.rs:27:1
+   |
+27 | #[derive(Clone, Copy, Pod)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the derive macro `::zerocopy::IntoBytes` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `u32: zerocopy::Unaligned` is not satisfied
+  --> tests/ui/generic_padding.rs:11:1
+   |
+11 | #[derive(Clone, Copy, Pod)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `zerocopy::Unaligned` is not implemented for `u32`
+   |
+   = note: Consider adding `#[derive(Unaligned)]` to `u32`
+help: the following other types implement trait `zerocopy::Unaligned`
+  --> $CARGO/zerocopy-$VERSION/src/util/macros.rs
+   |
+   |         unsafe impl $trait for $ty {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `i8`
+   |         `u8`
+   |
+  ::: $CARGO/zerocopy-$VERSION/src/impls.rs
+   |
+   |     unsafe_impl!(u8: Immutable, TryFromBytes, FromZeros, FromBytes, IntoBytes, Unaligned);
+   |     ------------------------------------------------------------------------------------- in this macro invocation
+   |     unsafe_impl!(i8: Immutable, TryFromBytes, FromZeros, FromBytes, IntoBytes, Unaligned);
+   |     ------------------------------------------------------------------------------------- in this macro invocation
+   = note: this error originates in the derive macro `::zerocopy::IntoBytes` which comes from the expansion of the macro `unsafe_impl` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `u64: zerocopy::Unaligned` is not satisfied
+  --> tests/ui/generic_padding.rs:36:19
+   |
+36 |     require_pod::<Generic<u64>>();
+   |                   ^^^^^^^^^^^^ the trait `zerocopy::Unaligned` is not implemented for `u64`
+   |
+   = note: Consider adding `#[derive(Unaligned)]` to `u64`
+help: the following other types implement trait `zerocopy::Unaligned`
+  --> $CARGO/zerocopy-$VERSION/src/util/macros.rs
+   |
+   |         unsafe impl $trait for $ty {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `i8`
+   |         `u8`
+   |
+  ::: $CARGO/zerocopy-$VERSION/src/impls.rs
+   |
+   |     unsafe_impl!(u8: Immutable, TryFromBytes, FromZeros, FromBytes, IntoBytes, Unaligned);
+   |     ------------------------------------------------------------------------------------- in this macro invocation
+   |     unsafe_impl!(i8: Immutable, TryFromBytes, FromZeros, FromBytes, IntoBytes, Unaligned);
+   |     ------------------------------------------------------------------------------------- in this macro invocation
+note: required for `Generic<u64>` to implement `IntoBytes`
+  --> tests/ui/generic_padding.rs:4:1
+   |
+ 4 | #[derive(Clone, Copy, Pod)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ type parameter would need to implement `IntoBytes`
+   = note: required for `Generic<u64>` to implement `Pod`
+note: required by a bound in `require_pod`
+  --> tests/ui/generic_padding.rs:34:19
+   |
+34 | fn require_pod<T: Pod>() {}
+   |                   ^^^ required by this bound in `require_pod`
+   = note: this error originates in the macro `unsafe_impl` which comes from the expansion of the derive macro `::zerocopy::IntoBytes` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `u32: zerocopy::Unaligned` is not satisfied
+  --> tests/ui/generic_padding.rs:37:19
+   |
+37 |     require_pod::<ConstGeneric<1>>();
+   |                   ^^^^^^^^^^^^^^^ the trait `zerocopy::Unaligned` is not implemented for `u32`
+   |
+   = note: Consider adding `#[derive(Unaligned)]` to `u32`
+help: the following other types implement trait `zerocopy::Unaligned`
+  --> $CARGO/zerocopy-$VERSION/src/util/macros.rs
+   |
+   |         unsafe impl $trait for $ty {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `i8`
+   |         `u8`
+   |
+  ::: $CARGO/zerocopy-$VERSION/src/impls.rs
+   |
+   |     unsafe_impl!(u8: Immutable, TryFromBytes, FromZeros, FromBytes, IntoBytes, Unaligned);
+   |     ------------------------------------------------------------------------------------- in this macro invocation
+   |     unsafe_impl!(i8: Immutable, TryFromBytes, FromZeros, FromBytes, IntoBytes, Unaligned);
+   |     ------------------------------------------------------------------------------------- in this macro invocation
+note: required for `ConstGeneric<1>` to implement `IntoBytes`
+  --> tests/ui/generic_padding.rs:11:1
+   |
+11 | #[derive(Clone, Copy, Pod)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ type parameter would need to implement `IntoBytes`
+   = note: required for `ConstGeneric<1>` to implement `Pod`
+note: required by a bound in `require_pod`
+  --> tests/ui/generic_padding.rs:34:19
+   |
+34 | fn require_pod<T: Pod>() {}
+   |                   ^^^ required by this bound in `require_pod`
+   = note: this error originates in the macro `unsafe_impl` which comes from the expansion of the derive macro `::zerocopy::IntoBytes` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Aligned<u64>: Pod` is not satisfied
+  --> tests/ui/generic_padding.rs:38:19
+   |
+38 |     require_pod::<Aligned<u64>>();
+   |                   ^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `IntoBytes` is not implemented for `Aligned<u64>`
+  --> tests/ui/generic_padding.rs:21:1
+   |
+21 | struct Aligned<T: Copy>(T);
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `IntoBytes`:
+             ()
+             Atomic<bool>
+             Atomic<i16>
+             Atomic<i32>
+             Atomic<i64>
+             Atomic<i8>
+             Atomic<isize>
+             Atomic<u16>
+           and $N others
+   = note: required for `Aligned<u64>` to implement `Pod`
+note: required by a bound in `require_pod`
+  --> tests/ui/generic_padding.rs:34:19
+   |
+34 | fn require_pod<T: Pod>() {}
+   |                   ^^^ required by this bound in `require_pod`
+
+error[E0277]: the trait bound `AlignedConst<8>: Pod` is not satisfied
+  --> tests/ui/generic_padding.rs:39:19
+   |
+39 |     require_pod::<AlignedConst<8>>();
+   |                   ^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `IntoBytes` is not implemented for `AlignedConst<8>`
+  --> tests/ui/generic_padding.rs:25:1
+   |
+25 | struct AlignedConst<const N: usize>([u8; N]);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `IntoBytes`:
+             ()
+             Atomic<bool>
+             Atomic<i16>
+             Atomic<i32>
+             Atomic<i64>
+             Atomic<i8>
+             Atomic<isize>
+             Atomic<u16>
+           and $N others
+   = note: required for `AlignedConst<8>` to implement `Pod`
+note: required by a bound in `require_pod`
+  --> tests/ui/generic_padding.rs:34:19
+   |
+34 | fn require_pod<T: Pod>() {}
+   |                   ^^^ required by this bound in `require_pod`
+
+error[E0277]: the trait bound `GenericUnion<u32>: Pod` is not satisfied
+  --> tests/ui/generic_padding.rs:40:19
+   |
+40 |     require_pod::<GenericUnion<u32>>();
+   |                   ^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `IntoBytes` is not implemented for `GenericUnion<u32>`
+  --> tests/ui/generic_padding.rs:29:1
+   |
+29 | union GenericUnion<T: Copy> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `IntoBytes`:
+             ()
+             Atomic<bool>
+             Atomic<i16>
+             Atomic<i32>
+             Atomic<i64>
+             Atomic<i8>
+             Atomic<isize>
+             Atomic<u16>
+           and $N others
+   = note: required for `GenericUnion<u32>` to implement `Pod`
+note: required by a bound in `require_pod`
+  --> tests/ui/generic_padding.rs:34:19
+   |
+34 | fn require_pod<T: Pod>() {}
+   |                   ^^^ required by this bound in `require_pod`

@@ -38,6 +38,7 @@
 //! Note that data races on untyped memory are explicitly allowed (since pages can be mapped to
 //! user space, making it impossible to avoid data races). However, they may produce erroneous
 //! results, such as unexpected bytes being copied, but do not cause soundness problems.
+use ostd_pod::obeys_pod_model;
 use vstd::{arithmetic::power2::is_pow2, math::min, prelude::*};
 use vstd_extra::ownership::Inv;
 
@@ -314,6 +315,7 @@ impl<'a> VmWriter<'a, Infallible> {
         with
             Tracked(owner): Tracked<&mut VmIoOwner>,
         requires
+            obeys_pod_model::<T>(),
             old(self).inv(),
             old(self).wf(*old(owner)),
             old(owner).has_write_view(),
@@ -894,6 +896,7 @@ impl<'a> VmReader<'a, Infallible> {
         with
             Tracked(owner): Tracked<&mut VmIoOwner>,
         requires
+            obeys_pod_model::<T>(),
             old(self).inv(),
             old(self).wf(*old(owner)),
             old(owner).read_view_initialized(),
@@ -921,12 +924,12 @@ impl<'a> VmReader<'a, Infallible> {
         if self.remain() < len {
             Err(Error::InvalidArgs)
         } else {
-            let mut val = T::new_uninit();
+            let mut val = T::new_zeroed();
             proof_decl! {
                 let tracked mut writer_owner_inner: VmIoOwner;
             }
             #[verus_spec(with => Tracked(writer_owner_inner))]
-            let mut writer = VmWriter::from(val.as_bytes_mut());
+            let mut writer = VmWriter::from(val.as_mut_bytes());
             #[verus_spec(with Tracked(owner), Tracked(&mut writer_owner_inner))]
             let _ = self.read(&mut writer);
             Ok(val)
@@ -1096,6 +1099,7 @@ impl<'a> VmReader<'a, Fallible> {
     /// position.
     #[verus_spec(r =>
         requires
+            obeys_pod_model::<T>(),
             old(self).inv(),
         ensures
             final(self).inv(),
@@ -1117,12 +1121,12 @@ impl<'a> VmReader<'a, Fallible> {
         if self.remain() < len {
             Err(Error::InvalidArgs)
         } else {
-            let mut val = T::new_uninit();
+            let mut val = T::new_zeroed();
             proof_decl! {
                 let tracked mut writer_owner_inner: VmIoOwner;
             }
             #[verus_spec(with => Tracked(writer_owner_inner))]
-            let mut writer = VmWriter::from(val.as_bytes_mut());
+            let mut writer = VmWriter::from(val.as_mut_bytes());
 
             match self.read_fallible(&mut writer) {
                 Ok(_) => Ok(val),
@@ -1330,10 +1334,11 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
     /// Reads a value of a specified type at a specified offset.
     fn read_val<T: Pod>(&self, offset: usize, Tracked(owner): Tracked<&mut P>) -> (r: Result<T>)
         requires
+            obeys_pod_model::<T>(),
             !Self::obeys_vmio_read_requires(),
     {
-        let mut val = T::new_uninit();
-        match self.read_bytes(offset, val.as_bytes_mut(), Tracked(owner)) {
+        let mut val = T::new_zeroed();
+        match self.read_bytes(offset, val.as_mut_bytes(), Tracked(owner)) {
             Ok(_) => Ok(val),
             Err(e) => Err(e),
         }
@@ -1425,6 +1430,7 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
     fn write_val<T: Pod>(&self, offset: usize, new_val: &T, Tracked(owner): Tracked<&mut P>) -> (r:
         Result<()>)
         requires
+            obeys_pod_model::<T>(),
             !Self::obeys_vmio_write_requires(),
     {
         self.write_bytes(offset, new_val.as_bytes(), Tracked(owner))
@@ -1493,6 +1499,7 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
         usize,
     >)
         requires
+            obeys_pod_model::<T>(),
             !Self::obeys_vmio_write_requires(),
             align > 1 ==> {
                 &&& is_pow2(align as int)
@@ -1512,6 +1519,7 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
         let mut iter = iter;
         loop
             invariant
+                obeys_pod_model::<T>(),
                 !Self::obeys_vmio_write_requires(),
                 iter.obeys_prophetic_iter_laws(),
                 iter.decrease() is Some,
@@ -1907,6 +1915,7 @@ impl<'a> VmWriter<'a, Fallible> {
     /// - On error, the cursor is at its original position (writer state preserved).
     #[verus_spec(r =>
         requires
+            obeys_pod_model::<T>(),
             old(self).inv(),
         ensures
             final(self).inv(),

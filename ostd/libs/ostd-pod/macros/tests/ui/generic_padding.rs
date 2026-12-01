@@ -1,7 +1,5 @@
-extern crate self as ostd;
-mod support;
-use ostd_pod_derive::Pod;
-pub use support::Pod;
+use ostd_pod::Pod;
+use ostd_pod_macros::derive;
 
 #[derive(Clone, Copy, Pod)]
 #[repr(C)]
@@ -33,4 +31,11 @@ union GenericUnion<T: Copy> {
     value: T,
 }
 
-fn main() {}
+fn require_pod<T: Pod>() {}
+fn main() {
+    require_pod::<Generic<u64>>();
+    require_pod::<ConstGeneric<1>>();
+    require_pod::<Aligned<u64>>();
+    require_pod::<AlignedConst<8>>();
+    require_pod::<GenericUnion<u32>>();
+}
