@@ -14,12 +14,15 @@ irc11 = []
 std = ["vstd/std"]
 
 [dependencies]
-vstd.workspace = true
+vstd = { workspace = true, features = ["alloc"] }
 bitvec.workspace = true
 smallvec.workspace = true
 acpi.workspace = true
 xmas-elf.workspace = true
 uefi-raw.workspace = true
+miniz_oxide.workspace = true
+uefi = { workspace = true, optional = true }
+crc32fast = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 x86_64.workspace = true

@@ -10,7 +10,7 @@ edition.workspace = true
 
 [dependencies]
 vstd.workspace = true
-vstd_extra.workspace = true
+vstd_extra = { workspace = true, features = ["crc32fast"] }
 align_ext.workspace = true
 bitflags.workspace = true
 crc32fast.workspace = true

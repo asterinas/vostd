@@ -9,6 +9,14 @@ use vstd::prelude::*;
 
 verus! {
 
+/// Rust 1.100.0, library/alloc/src/slice.rs: preserves length and clones elements.
+/// Clone/allocation may panic.
+pub assume_specification<T: Clone>[ <[T]>::to_vec ](slice: &[T]) -> (result: Vec<T>)
+    ensures
+        result@.len() == slice@.len(),
+        forall|i: int| 0 <= i < result@.len() ==> cloned(slice@[i], #[trigger] result@[i]),
+;
+
 /// `Vec` delegates mutable indexing to its element slice. Reuse the slice
 /// index's contract, including its bounds and updates to the borrowed elements.
 pub assume_specification<T, I: SliceIndex<[T]>, A: Allocator>[ <Vec<T, A> as IndexMut<

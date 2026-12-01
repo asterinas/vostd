@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MPL-2.0
+//! External contracts for the miniz_oxide payload codecs.
+use alloc::vec::Vec;
+use vstd::{bytes::spec_u32_to_le_bytes, prelude::*};
+
+verus! {
+
+#[verifier::external_type_specification]
+pub struct ExInflateStatus(::miniz_oxide::inflate::TINFLStatus);
+
+#[verifier::external_type_specification]
+pub struct ExDecompressError(::miniz_oxide::inflate::DecompressError);
+
+pub uninterp spec fn raw_decoded(stream: Seq<u8>) -> Option<Seq<u8>>;
+
+pub uninterp spec fn zlib_decoded(stream: Seq<u8>) -> Option<Seq<u8>>;
+
+pub uninterp spec fn crc32(plain: Seq<u8>) -> u32;
+
+pub open spec fn gzip_header() -> Seq<u8> {
+    seq![0x1fu8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff]
+}
+
+pub open spec fn gzip_footer(plain: Seq<u8>) -> Seq<u8> {
+    spec_u32_to_le_bytes(crc32(plain)) + spec_u32_to_le_bytes(plain.len() as u32)
+}
+
+pub open spec fn has_gzip_prefix(s: Seq<u8>) -> bool {
+    s.len() >= 2 && s[..2] == seq![0x1fu8, 0x8bu8]
+}
+
+pub open spec fn has_zlib_prefix(s: Seq<u8>) -> bool {
+    s.len() >= 2 && s[..2] == seq![0x78u8, 0x9cu8]
+}
+
+pub open spec fn gzip_encoding(plain: Seq<u8>, s: Seq<u8>) -> bool {
+    &&& s.len() >= 18
+    &&& s[..10] == gzip_header()
+    &&& s[s.len() - 8..] == gzip_footer(plain)
+    &&& raw_decoded(s[10..s.len() - 8]) == Some(plain)
+    &&& raw_decoded(s[10..]) == Some(plain)
+}
+
+pub open spec fn zlib_encoding(plain: Seq<u8>, s: Seq<u8>) -> bool {
+    has_zlib_prefix(s) && zlib_decoded(s) == Some(plain)
+}
+
+/// Raw inflation stops at the end of the DEFLATE stream, before any trailing bytes.
+pub assume_specification[ ::miniz_oxide::deflate::compress_to_vec ](
+    input: &[u8],
+    level: u8,
+) -> (out: Vec<u8>)
+    ensures
+        forall|tail: Seq<u8>| #[trigger] raw_decoded(out@ + tail) == Some(input@),
+;
+
+pub assume_specification[ ::miniz_oxide::deflate::compress_to_vec_zlib ](
+    input: &[u8],
+    level: u8,
+) -> (out: Vec<u8>)
+    ensures
+        zlib_decoded(out@) == Some(input@),
+        level == 6 ==> has_zlib_prefix(out@),
+;
+
+#[cfg(feature = "crc32fast")]
+pub assume_specification[ ::crc32fast::hash ](input: &[u8]) -> u32
+    returns
+        crc32(input@),
+;
+
+/// Sufficient byte-capacity bounds for a successful inflate in miniz_oxide 0.8.9.
+/// The initial buffer is twice the complete input length. Each resize doubles a
+/// full buffer, whose length at that point is at most the final output length.
+pub open spec fn inflate_capacity_fits(input_len: nat, output_len: nat) -> bool {
+    &&& 2 * input_len <= isize::MAX
+    &&& output_len < 2 * input_len || 2 * output_len <= isize::MAX
+}
+
+/// These result contracts describe normal returns. Available heap space depends on the caller.
+pub assume_specification[ ::miniz_oxide::inflate::decompress_to_vec ](input: &[u8]) -> (r: Result<
+    Vec<u8>,
+    ::miniz_oxide::inflate::DecompressError,
+>)
+    ensures
+        match r {
+            Ok(v) => raw_decoded(input@) == Some(v@),
+            Err(e) => raw_decoded(input@) is None && e.status
+                != ::miniz_oxide::inflate::TINFLStatus::Done,
+        },
+;
+
+pub assume_specification[ ::miniz_oxide::inflate::decompress_to_vec_zlib ](input: &[u8]) -> (r:
+    Result<Vec<u8>, ::miniz_oxide::inflate::DecompressError>)
+    ensures
+        match r {
+            Ok(v) => zlib_decoded(input@) == Some(v@),
+            Err(e) => zlib_decoded(input@) is None && e.status
+                != ::miniz_oxide::inflate::TINFLStatus::Done,
+        },
+;
+
+} // verus!

@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Trusted specifications for xmas-elf 0.10.0's parsing and header access.
-use vstd::{prelude::*, std_specs::iter::IteratorSpec};
+use vstd::{
+    layout::{align_of, size_of},
+    prelude::*,
+    std_specs::iter::IteratorSpec,
+};
 use xmas_elf::{
     ElfFile,
+    dynamic::Dynamic,
     header::{Class, Header, HeaderPt1, HeaderPt2, HeaderPt2_, Machine_, Type_ as HeaderType},
     program::{
         Flags, ProgramHeader, ProgramHeader32, ProgramHeader64, SegmentData, TYPE_GNU_RELRO,
         TYPE_HIOS, TYPE_HIPROC, TYPE_LOOS, TYPE_LOPROC, Type, Type_,
     },
+    sections::NoteHeader,
 };
 
 use super::slice::as_ptr_spec;
@@ -43,10 +49,18 @@ global layout HeaderPt1 is size == 16, align == 1;
 
 global layout ElfHeader32 is size == 36, align == 4;
 
+#[cfg(all(target_arch = "x86", target_os = "none"))]
+global layout ElfHeader64 is size == 48, align == 4;
+
+#[cfg(not(all(target_arch = "x86", target_os = "none")))]
 global layout ElfHeader64 is size == 48, align == 8;
 
 global layout ProgramHeader32 is size == 32, align == 4;
 
+#[cfg(all(target_arch = "x86", target_os = "none"))]
+global layout ProgramHeader64 is size == 56, align == 4;
+
+#[cfg(not(all(target_arch = "x86", target_os = "none")))]
 global layout ProgramHeader64 is size == 56, align == 8;
 
 #[verifier::external_type_specification]
@@ -67,8 +81,8 @@ pub open spec fn elf_parse_no_unwind(input: &[u8]) -> bool {
     } else {
         let addr_pt2 = as_ptr_spec(input).addr() + 16;
         match input@[4] {
-            1 => input@.len() < 52 || addr_pt2 % 4 == 0,
-            2 => input@.len() < 64 || addr_pt2 % 8 == 0,
+            1 => input@.len() < 52 || addr_pt2 % (align_of::<ElfHeader32>() as int) == 0,
+            2 => input@.len() < 64 || addr_pt2 % (align_of::<ElfHeader64>() as int) == 0,
             _ => true,
         }
     }
@@ -93,8 +107,14 @@ pub open spec fn elf_program_headers_readable(elf: &ElfFile<'_>) -> bool {
         true
     } else {
         let (size, align): (int, int) = match elf.header.pt1.class() {
-            Class::ThirtyTwo => (32, 4),
-            Class::SixtyFour => (56, 8),
+            Class::ThirtyTwo => (
+                size_of::<ProgramHeader32>() as int,
+                align_of::<ProgramHeader32>() as int,
+            ),
+            Class::SixtyFour => (
+                size_of::<ProgramHeader64>() as int,
+                align_of::<ProgramHeader64>() as int,
+            ),
             _ => (0, 0),
         };
         // parse_program_header casts ph_offset to usize before adding each index.
@@ -202,9 +222,7 @@ pub struct ExSegmentData<'a>(SegmentData<'a>);
 #[verifier::external_type_specification]
 #[verifier::external_body]
 #[verifier::reject_recursive_types(P)]
-pub struct ExDynamic<P>(xmas_elf::dynamic::Dynamic<P>) where
-    xmas_elf::dynamic::Tag_<P>: core::fmt::Debug,
-;
+pub struct ExDynamic<P>(Dynamic<P>) where xmas_elf::dynamic::Tag_<P>: core::fmt::Debug;
 
 #[verifier::external_type_specification]
 #[verifier::external_body]
@@ -213,7 +231,7 @@ pub struct ExDynamicTag<P>(xmas_elf::dynamic::Tag_<P>);
 
 #[verifier::external_type_specification]
 #[verifier::external_body]
-pub struct ExNoteHeader(xmas_elf::sections::NoteHeader);
+pub struct ExNoteHeader(NoteHeader);
 
 /// The private u32 stored by Type_. Only its representation remains opaque;
 /// decoding below follows xmas-elf 0.10.0's Type_::as_type.
@@ -278,10 +296,14 @@ pub assume_specification[ <Type_ as Default>::default ]() -> (ret: Type_)
         program_type_raw(ret) == 0,
 ;
 
+pub open spec fn program_header64_type(header: &ProgramHeader64) -> Result<Type, &'static str> {
+    program_type_result(header.type_)
+}
+
 pub open spec fn program_header_type(header: &ProgramHeader<'_>) -> Result<Type, &'static str> {
     match *header {
         ProgramHeader::Ph32(h) => program_type_result(h.type_),
-        ProgramHeader::Ph64(h) => program_type_result(h.type_),
+        ProgramHeader::Ph64(h) => h.get_type(),
     }
 }
 
@@ -323,6 +345,18 @@ pub open spec fn program_load_bytes(header: &ProgramHeader<'_>, input: Seq<u8>) 
     }
 }
 
+/// xmas-elf 0.10.0's ph_impl! delegates directly to Type_::as_type.
+#[verifier::when_used_as_spec(program_header64_type)]
+pub assume_specification[ ProgramHeader64::get_type ](header: &ProgramHeader64) -> Result<
+    Type,
+    &'static str,
+>
+    returns
+        program_header64_type(header),
+    opens_invariants none
+    no_unwind
+;
+
 #[verifier::when_used_as_spec(program_header_type)]
 pub assume_specification<'a>[ ProgramHeader::<'a>::get_type ](header: &ProgramHeader<'a>) -> Result<
     Type,
@@ -350,24 +384,88 @@ pub assume_specification<'a>[ ProgramHeader::<'a>::offset ](header: &ProgramHead
     no_unwind
 ;
 
-/// Audited only for Load: get_data delegates to raw_data and returns Undefined.
-/// Other segment types include dynamic/note parsing and receive no guarantees.
+/// Sufficient conditions for the reads in xmas-elf 0.10.0's ph_impl!::get_data.
+pub open spec fn program_get_data_no_unwind(header: &ProgramHeader<'_>, elf: &ElfFile<'_>) -> bool {
+    match header.get_type() {
+        Err(_) | Ok(Type::Null) => true,
+        Ok(typ) => {
+            let len = header.file_size() as nat;
+            let addr = (as_ptr_spec(elf.input).addr() + header.offset()) as nat;
+            &&& program_load_data_readable(header, elf.input@)
+            &&& match typ {
+                Type::Dynamic => {
+                    // raw_data returns &[] for zero size, with no guaranteed entry alignment.
+                    &&& len > 0
+                    &&& match elf.header.pt1.class() {
+                        Class::ThirtyTwo => {
+                            &&& len % size_of::<Dynamic<u32>>() == 0
+                            &&& addr % align_of::<Dynamic<u32>>() == 0
+                        },
+                        Class::SixtyFour => {
+                            &&& len % size_of::<Dynamic<u64>>() == 0
+                            &&& addr % align_of::<Dynamic<u64>>() == 0
+                        },
+                        _ => false,
+                    }
+                },
+                Type::Note => {
+                    &&& elf.header.pt1.class() == Class::SixtyFour
+                    &&& len >= 12
+                    &&& addr % align_of::<NoteHeader>() == 0
+                },
+                _ => true,
+            }
+        },
+    }
+}
+
+pub open spec fn program_data_result(
+    header: &ProgramHeader<'_>,
+    elf: &ElfFile<'_>,
+    result: Result<SegmentData<'_>, &'static str>,
+) -> bool {
+    match header.get_type() {
+        Err(e) => result == Err(e),
+        Ok(Type::Null) => result matches Ok(SegmentData::Empty),
+        Ok(Type::Dynamic) => match elf.header.pt1.class() {
+            Class::ThirtyTwo => result matches Ok(SegmentData::Dynamic32(entries)) && entries@.len()
+                * size_of::<Dynamic<u32>>() == header.file_size(),
+            Class::SixtyFour => result matches Ok(SegmentData::Dynamic64(entries)) && entries@.len()
+                * size_of::<Dynamic<u64>>() == header.file_size(),
+            _ => false,
+        },
+        Ok(Type::Note) => result matches Ok(SegmentData::Note64(_, tail)) && tail@
+            == program_load_bytes(header, elf.input@)[12..],
+        Ok(_) => result matches Ok(SegmentData::Undefined(bytes)) && bytes@ == program_load_bytes(
+            header,
+            elf.input@,
+        ),
+    }
+}
+
+pub assume_specification<'a>[ ProgramHeader64::get_data ](
+    header: &ProgramHeader64,
+    elf: &ElfFile<'a>,
+) -> (ret: Result<SegmentData<'a>, &'static str>)
+    requires
+        program_get_data_no_unwind(&ProgramHeader::Ph64(header), elf),
+    ensures
+        program_data_result(&ProgramHeader::Ph64(header), elf, ret),
+    opens_invariants none
+    no_unwind when program_get_data_no_unwind(&ProgramHeader::Ph64(header), elf)
+;
+
+/// The enum wrapper dispatches to the corresponding program header's get_data.
 pub assume_specification<'a>[ ProgramHeader::<'a>::get_data ](
     header: &ProgramHeader<'a>,
     elf: &ElfFile<'a>,
 ) -> (ret: Result<SegmentData<'a>, &'static str>)
+    requires
+        program_get_data_no_unwind(header, elf),
     ensures
-        header.get_type() == Ok(Type::Load) && program_load_data_readable(header, elf.input@) ==> {
-            ret matches Ok(SegmentData::Undefined(bytes)) && bytes@ == program_load_bytes(
-                header,
-                elf.input@,
-            )
-        },
+        program_data_result(header, elf, ret),
     opens_invariants none
-    no_unwind when header.get_type() == Ok(Type::Load) && program_load_data_readable(
-    header,
-    elf.input@,
-)
+    no_unwind when program_get_data_no_unwind(header, elf)
 ;
 
 /// The virtual address stored in either ELF program-header representation.

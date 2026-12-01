@@ -15,19 +15,16 @@ path = "src/main.rs"
 [dependencies]
 linux-boot-params.workspace = true
 log.workspace = true
-miniz_oxide.workspace = true
 uart_16550.workspace = true
+uefi-raw.workspace = true
 vstd.workspace = true
-vstd_extra.workspace = true
 xmas-elf.workspace = true
 
 [target.x86_64-unknown-none.dependencies]
+miniz_oxide.workspace = true
+vstd_extra = { workspace = true, features = ["uefi"] }
 tdx-guest = { workspace = true, optional = true }
-uefi-raw.workspace = true
-uefi.workspace = true
-
-[target.x86_64-i386_pm-none.dependencies]
-uefi-raw.workspace = true
+uefi = { workspace = true, features = ["global_allocator", "panic_handler", "logger", "qemu"] }
 
 [features]
 default = ["cvm_guest"]

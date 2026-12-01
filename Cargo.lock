@@ -777,8 +777,11 @@ version = "0.1.0"
 dependencies = [
  "acpi",
  "bitvec",
+ "crc32fast",
+ "miniz_oxide",
  "smallvec",
  "tdx-guest",
+ "uefi",
  "uefi-raw",
  "vstd",
  "x86",

@@ -14,6 +14,10 @@ global layout u16 is size == 2, align == 2;
 
 global layout u32 is size == 4, align == 4;
 
+#[cfg(all(target_arch = "x86", target_os = "none"))]
+global layout u64 is size == 8, align == 4;
+
+#[cfg(not(all(target_arch = "x86", target_os = "none")))]
 global layout u64 is size == 8, align == 8;
 
 global layout AtomicU64 is size == 8, align == 8;
@@ -28,7 +32,11 @@ pub proof fn lemma_primitive_layout()
         size_of::<u32>() == 4,
         align_of::<u32>() == 4,
         size_of::<u64>() == 8,
-        align_of::<u64>() == 8,
+        align_of::<u64>() == if cfg!(all(target_arch = "x86", target_os = "none")) {
+            4nat
+        } else {
+            8nat
+        },
         core::mem::size_of::<u8>() == 1,
         core::mem::size_of::<u16>() == 2,
         core::mem::size_of::<u32>() == 4,

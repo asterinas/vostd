@@ -38,6 +38,10 @@ type U64Array2 = [u64; 2];
 
 type AtomicU64Array2 = [AtomicU64; 2];
 
+#[cfg(all(target_arch = "x86", target_os = "none"))]
+global layout U64Array2 is size == 16, align == 4;
+
+#[cfg(not(all(target_arch = "x86", target_os = "none")))]
 global layout U64Array2 is size == 16, align == 8;
 
 global layout AtomicU64Array2 is size == 16, align == 8;

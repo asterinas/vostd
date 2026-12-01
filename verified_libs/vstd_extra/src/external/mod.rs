@@ -13,6 +13,8 @@ pub mod int_specs;
 #[cfg(target_arch = "x86_64")]
 pub mod io_port;
 pub mod iter;
+pub mod maybe_uninit;
+pub mod miniz_oxide;
 pub mod nonnull;
 pub mod ptr;
 pub mod range;
@@ -23,6 +25,8 @@ pub mod str;
 #[cfg(target_arch = "x86_64")]
 pub mod tdx_guest;
 pub mod time;
+#[cfg(all(verus_keep_ghost, feature = "uefi"))]
+pub mod uefi;
 pub mod uefi_raw;
 pub mod vec;
 #[cfg(target_arch = "x86_64")]
