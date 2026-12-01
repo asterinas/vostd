@@ -7,7 +7,7 @@ use vstd_extra::prelude::*;
 use crate::{
     mm::MAX_NR_LEVELS,
     specs::{
-        arch::{ArchAddressSpaceModel, CurrentArch},
+        arch::{valid_arch_paddr, ArchAddressSpaceModel, CurrentArch},
         mm::tlb::{FlushSet, TlbModel},
         task::cpu_core::CpuExecContext,
     },
@@ -166,6 +166,9 @@ bitflags::bitflags! {
  */
 unsafe impl Pod for PageTableFlags {}
 
+/* Isolates `tlb::flush` so `#[verus_spec]` can attach `TlbModel` and `CpuExecContext` parameters.
+ * Origin Rust: <none; new executable code>
+ */
 /// Trusted hardware primitive for `invlpg`: flushes TLB entries for `addr` on
 /// the current CPU and updates [`TlbModel`].
 #[verus_verify]
@@ -174,7 +177,6 @@ unsafe impl Pod for PageTableFlags {}
     with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        exec.inv(),
     ensures
         final(model).inv(),
         old(model).cpu_updated(
@@ -201,7 +203,6 @@ fn tlb_flush_virt_addr(addr: VirtAddr) {
     with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        exec.inv(),
         is_canonical_vaddr(vaddr as u64),
     ensures
         final(model).inv(),
@@ -214,6 +215,9 @@ fn tlb_flush_virt_addr(addr: VirtAddr) {
     no_unwind
 )]
 pub(crate) fn tlb_flush_addr(vaddr: Vaddr) {
+    /* Calls the local wrapper so `#[verus_spec]` can thread `TlbModel` and `CpuExecContext`.
+     * Origin Rust: tlb::flush(VirtAddr::new(vaddr as u64));
+     */
     #[verus_spec(with Tracked(model), Tracked(exec))]
     tlb_flush_virt_addr(VirtAddr::new(vaddr as u64));
 }
@@ -224,7 +228,6 @@ pub(crate) fn tlb_flush_addr(vaddr: Vaddr) {
     with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        exec.inv(),
         range.start < range.end ==> (range.end <= X86_CANONICAL_LOWER_END as usize
             || range.start >= X86_CANONICAL_UPPER_START as usize),
         range.start < range.end ==> range.start % PAGE_SIZE == 0,
@@ -255,7 +258,6 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
     #[verus_spec(iter =>
         invariant
             model.inv(),
-            exec.inv(),
             iter.iter.obeys_prophetic_iter_laws(),
             iter.iter.decrease() is Some,
             iter.seq().len() == total_steps,
@@ -293,7 +295,6 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
     with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        exec.inv(),
     ensures
         final(model).inv(),
         old(model).cpu_updated(
@@ -369,6 +370,9 @@ impl Default for PageTableEntry {
 
 } // verus!
 
+/* Isolates `Cr3::write` so `#[verus_spec]` can attach `TlbModel` and `CpuExecContext` parameters.
+ * Origin Rust: <none; new executable code>
+ */
 /// Trusted hardware primitive for CR3 writes: with `CR4.PCIDE == 0` and only
 /// `PWT`/`PCD` flag bits set, writing CR3 installs `frame`'s start address as
 /// the active root and invalidates all non-global TLB entries on the current CPU.
@@ -378,7 +382,6 @@ impl Default for PageTableEntry {
     with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        exec.inv(),
         cr3_flags_bits(flags) == 0u64 || cr3_flags_bits(flags) == 0x8u64 || cr3_flags_bits(flags)
             == 0x10u64,
     ensures
@@ -411,9 +414,7 @@ unsafe fn write_cr3(frame: PhysFrame, flags: x86_64::registers::control::Cr3Flag
     with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        exec.inv(),
-        is_valid_x86_paddr(root_paddr as u64),
-        root_paddr % PAGE_SIZE == 0,
+        valid_arch_paddr(root_paddr),
         root_pt_cache is Writeback || root_pt_cache is Writethrough || root_pt_cache is Uncacheable,
     ensures
         final(model).inv(),
@@ -434,6 +435,9 @@ pub unsafe fn activate_page_table(root_paddr: Paddr, root_pt_cache: CachePolicy)
         _ => panic!("unsupported cache policy for the root page table"),
     };
 
+    /* Calls the local wrapper so `#[verus_spec]` can thread `TlbModel` and `CpuExecContext`.
+     * Origin Rust: unsafe { x86_64::registers::control::Cr3::write(addr, flags) };
+     */
     // SAFETY: The safety is upheld by the caller.
     unsafe {
         #[verus_spec(with Tracked(model), Tracked(exec))]

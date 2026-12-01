@@ -7,13 +7,13 @@
 //! opens the owner into a linear [`CpuCoreOwnerHandle`] and its typed local
 //! state, then restores that state before returning the owner to the scheduler.
 use vstd::{prelude::*, resource::Loc};
-use vstd_extra::{ownership::Inv, resource::ghost_resource::excl::ExclusiveGhost};
+use vstd_extra::resource::ghost_resource::excl::ExclusiveGhost;
 
 use crate::specs::task::cpu_local::CpuLocalAuth;
 
 use core::marker::PhantomData;
 
-use crate::cpu::{CpuId, cpu_count};
+use crate::cpu::{cpu_count, CpuId};
 
 verus! {
 
@@ -89,10 +89,12 @@ pub tracked struct CpuCoreOwner<L: CpuCoreLocalState> {
 ///
 /// Its state is private with no public proof constructor, so proofs cannot
 /// forge a witness for another CPU; only the trusted execution boundary
-/// supplies one matching the executing core's [`CpuCoreOwnerView`]. Borrowing
-/// `&CpuExecContext` fixes [`Self::cpu`] for the borrow's lifetime.
+/// supplies one matching the executing core's [`CpuCoreOwnerView`]. The
+/// `!Send + !Sync` marker prevents transferring a witness across CPUs, and
+/// borrowing `&CpuExecContext` fixes [`Self::cpu`] for the borrow's lifetime.
 pub tracked struct CpuExecContext {
     ghost state: CpuCoreOwnerView,
+    _not_send_sync: PhantomData<*const ()>,
 }
 
 impl View for CpuExecContext {
@@ -103,17 +105,27 @@ impl View for CpuExecContext {
     }
 }
 
-impl Inv for CpuExecContext {
-    open spec fn inv(self) -> bool {
+impl CpuExecContext {
+    /// The executing CPU index is always within `0..cpu_count()`.
+    #[verifier::type_invariant]
+    pub closed spec fn type_inv(self) -> bool {
         0 <= self.cpu()@ < cpu_count()
     }
-}
 
-impl CpuExecContext {
     /// Stable logical CPU executing the current operation.
     pub open spec fn cpu(&self) -> CpuId {
         self@.cpu
     }
+}
+
+/// Re-exposes the CPU range bound of [`CpuExecContext::type_inv`] to callers.
+pub broadcast proof fn lemma_exec_context_cpu_range(exec: CpuExecContext)
+    requires
+        CpuExecContext::type_inv(exec),
+    ensures
+        #![trigger exec.cpu()@]
+        0 <= exec.cpu()@ < cpu_count(),
+{
 }
 
 impl<L: CpuCoreLocalState> View for CpuCoreOwnerHandle<L> {

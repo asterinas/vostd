@@ -17,12 +17,15 @@
 //!
 //! The request bookkeeping of `OpsStack` and `TlbFlusher::issue_tlb_flush[_with]`
 //! is verified against [`FlushSet`]. `OpsStack::new`, the hardware flushes, and
-//! dispatching and synchronizing flush requests remain trusted. Which CPU runs
-//! the code is not modelled yet.
+//! dispatching and synchronizing flush requests remain trusted. X86 hardware
+//! flushes and CR3 activation bind the executing CPU via
+//! [`CpuExecContext`](crate::specs::task::cpu_core::CpuExecContext);
+//! `TlbFlusher` does not yet thread which CPU runs the code.
 //!
 //! TODO: Page-table updates do not add entries to `stale` yet, and
 //! `TlbFlusher::dispatch_tlb_flush`, `sync_tlb_flush`, and non-x86 arch flushes
-//! do not update [`TlbModel`] yet, so [`TlbModel::coherent`] is not yet tied to
+//! do not thread [`CpuExecContext`](crate::specs::task::cpu_core::CpuExecContext)
+//! or update [`TlbModel`] yet, so [`TlbModel::coherent`] is not yet tied to
 //! the page table or maintained by `CursorMut::map` and `CursorMut::unmap`.
 //!
 //! Frames are not kept alive until their TLB entries are flushed: the
