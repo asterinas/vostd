@@ -81,7 +81,7 @@ impl RangeCounter {
     }
 
     /// Returns the counter at the index.
-    #[cfg(any(ktest, verus_keep_ghost))]
+    /* #[cfg(ktest)] */
     #[verus_spec(ret => requires self.wf(), ensures ret == self.count(index))]
     pub(crate) fn get(&self, index: usize) -> usize {
         self.counters.get(&index).cloned().unwrap_or(0)
@@ -217,17 +217,11 @@ impl RangeCounter {
     }
 }
 
-#[cfg(any(ktest, verus_keep_ghost))]
+/* #[cfg(ktest)] */
 mod test {
-    #[cfg(verus_keep_ghost)]
-    use vstd::laws_eq::obeys_concrete_eq;
-    #[cfg(verus_keep_ghost)]
-    use vstd_extra::external::range::axiom_range_obeys_concrete_eq;
-
     use alloc::vec;
 
     use super::*;
-    use crate::prelude::*;
 
     /// A macro to check counter values for multiple ranges.
     ///
@@ -251,12 +245,12 @@ mod test {
         };
     }
 
-    #[cfg_attr(ktest, ktest)]
+    /* #[ktest] */
     #[verus_verify]
     fn add_remove_range() {
         proof! {
-            axiom_range_obeys_concrete_eq::<usize>();
-            reveal(obeys_concrete_eq);
+            vstd_extra::external::range::axiom_range_obeys_concrete_eq::<usize>();
+            reveal(vstd::laws_eq::obeys_concrete_eq);
             reveal_with_fuel(scan_runs, 6);
         }
         let mut counter = RangeCounter::new();
@@ -272,12 +266,12 @@ mod test {
         check_counter_values!(counter, [range, 0]);
     }
 
-    #[cfg_attr(ktest, ktest)]
+    /* #[ktest] */
     #[verus_verify]
     fn add_remove_overlapping_beginning() {
         proof! {
-            axiom_range_obeys_concrete_eq::<usize>();
-            reveal(obeys_concrete_eq);
+            vstd_extra::external::range::axiom_range_obeys_concrete_eq::<usize>();
+            reveal(vstd::laws_eq::obeys_concrete_eq);
             reveal_with_fuel(scan_runs, 11);
         }
         let mut counter = RangeCounter::new();
@@ -297,12 +291,12 @@ mod test {
         check_counter_values!(counter, [3..10, 0], [10..13, 1], [13..15, 1]);
     }
 
-    #[cfg_attr(ktest, ktest)]
+    /* #[ktest] */
     #[verus_verify]
     fn add_remove_overlapping_end() {
         proof! {
-            axiom_range_obeys_concrete_eq::<usize>();
-            reveal(obeys_concrete_eq);
+            vstd_extra::external::range::axiom_range_obeys_concrete_eq::<usize>();
+            reveal(vstd::laws_eq::obeys_concrete_eq);
             reveal_with_fuel(scan_runs, 7);
         }
         let mut counter = RangeCounter::new();
@@ -322,12 +316,12 @@ mod test {
         check_counter_values!(counter, [10..12, 1], [12..15, 1], [15..18, 0]);
     }
 
-    #[cfg_attr(ktest, ktest)]
+    /* #[ktest] */
     #[verus_verify]
     fn add_remove_covering() {
         proof! {
-            axiom_range_obeys_concrete_eq::<usize>();
-            reveal(obeys_concrete_eq);
+            vstd_extra::external::range::axiom_range_obeys_concrete_eq::<usize>();
+            reveal(vstd::laws_eq::obeys_concrete_eq);
             reveal_with_fuel(scan_runs, 21);
         }
         let mut counter = RangeCounter::new();
@@ -353,12 +347,12 @@ mod test {
         check_counter_values!(counter, [15..20, 0], [20..30, 1], [30..35, 0]);
     }
 
-    #[cfg_attr(ktest, ktest)]
+    /* #[ktest] */
     #[verus_verify]
     fn add_remove_partial_overlap() {
         proof! {
-            axiom_range_obeys_concrete_eq::<usize>();
-            reveal(obeys_concrete_eq);
+            vstd_extra::external::range::axiom_range_obeys_concrete_eq::<usize>();
+            reveal(vstd::laws_eq::obeys_concrete_eq);
             reveal_with_fuel(scan_runs, 11);
         }
         let mut counter = RangeCounter::new();
