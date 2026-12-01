@@ -803,42 +803,31 @@ impl<I: Id> AtomicIdSet<I> {
         proof_decl! {
             let ghost source = value;
         }
-        let words = value.bits.into_iter().enumerate();
-        proof! {
-            assert forall|i: int| 0 <= i < words.remaining().len()
-                implies word_padding_clear(
-                    I::cardinality() - 64 * (#[trigger] words.remaining()[i]).0,
-                    words.remaining()[i].1,
-                ) by {
-                lemma_id_word_padding(&source, i);
-            }
-        }
-        let make_atomic = #[verus_spec(ret: AtomicInnerPart =>
-            requires word_padding_clear(I::cardinality() - 64 * entry.0, entry.1),
-            ensures ret.well_formed(), ret.constant() == I::cardinality() - 64 * entry.0,
+        let mut bits: SmallVec<[AtomicInnerPart; NR_PARTS_NO_ALLOC]> =
+            SmallVec::with_capacity(value.bits.len());
+        #[verus_spec(it =>
+            invariant
+                source.inv(),
+                it.seq() == smallvec_view(&source.bits),
+                it.iter.obeys_prophetic_iter_laws(),
+                smallvec_view(&bits).len() == it.index(),
+                forall|i: int| 0 <= i < smallvec_view(&bits).len() ==> {
+                    let part = #[trigger] smallvec_view(&bits)[i];
+                    part.well_formed() && part.constant() == I::cardinality() - 64 * i
+                },
         )]
-        |entry: (usize, InnerPart)| {
-            let (index, word) = entry;
-            verus_exec_expr! {{
-                let tracked state = ();
-                AtomicInnerPart::new(Ghost(I::cardinality() - 64 * index), word, Tracked(state))
-            }}
-        };
-        let atomic_words = words.map(make_atomic);
-        proof! {
-            map_postcondition(words, make_atomic, atomic_words);
-            lemma_mapped_iterator_laws(atomic_words);
-        }
-        let bits: SmallVec<[AtomicInnerPart; NR_PARTS_NO_ALLOC]> = atomic_words.collect();
-        proof! {
-            lemma_collected_words(atomic_words, bits);
-            assert forall|i: int| 0 <= i < smallvec_view(&bits).len() implies {
-                let word = #[trigger] smallvec_view(&bits)[i];
-                word.well_formed() && word.constant() == I::cardinality() - 64 * i
-            } by {
-                assert(atomic_words.produces()[i]);
-                assert(make_atomic.ensures((words.remaining()[i],), atomic_words.remaining()[i]));
+        for word in value.bits {
+            proof_decl! {
+                let ghost index = it.index();
             }
+            proof! {
+                assert(word == it.seq()[index]);
+                lemma_id_word_padding(&source, index);
+            }
+            let part = verus_exec_expr! {
+                AtomicInnerPart::new(Ghost(I::cardinality() - 64 * index), word, Tracked(()))
+            };
+            bits.push(part);
         }
         Self {
             bits,
