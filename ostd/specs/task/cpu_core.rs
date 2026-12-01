@@ -7,13 +7,13 @@
 //! opens the owner into a linear [`CpuCoreOwnerHandle`] and its typed local
 //! state, then restores that state before returning the owner to the scheduler.
 use vstd::{prelude::*, resource::Loc};
-use vstd_extra::resource::ghost_resource::excl::ExclusiveGhost;
+use vstd_extra::{ownership::Inv, resource::ghost_resource::excl::ExclusiveGhost};
 
 use crate::specs::task::cpu_local::CpuLocalAuth;
 
 use core::marker::PhantomData;
 
-use crate::cpu::CpuId;
+use crate::cpu::{CpuId, cpu_count};
 
 verus! {
 
@@ -83,6 +83,37 @@ pub tracked struct CpuCoreOwnerHandle<L: CpuCoreLocalState> {
 pub tracked struct CpuCoreOwner<L: CpuCoreLocalState> {
     handle: CpuCoreOwnerHandle<L>,
     locals: L,
+}
+
+/// Execution-context witness for the physically executing, pinned CPU.
+///
+/// Its state is private with no public proof constructor, so proofs cannot
+/// forge a witness for another CPU; only the trusted execution boundary
+/// supplies one matching the executing core's [`CpuCoreOwnerView`]. Borrowing
+/// `&CpuExecContext` fixes [`Self::cpu`] for the borrow's lifetime.
+pub tracked struct CpuExecContext {
+    ghost state: CpuCoreOwnerView,
+}
+
+impl View for CpuExecContext {
+    type V = CpuCoreOwnerView;
+
+    closed spec fn view(&self) -> Self::V {
+        self.state
+    }
+}
+
+impl Inv for CpuExecContext {
+    open spec fn inv(self) -> bool {
+        0 <= self.cpu()@ < cpu_count()
+    }
+}
+
+impl CpuExecContext {
+    /// Stable logical CPU executing the current operation.
+    pub open spec fn cpu(&self) -> CpuId {
+        self@.cpu
+    }
 }
 
 impl<L: CpuCoreLocalState> View for CpuCoreOwnerHandle<L> {

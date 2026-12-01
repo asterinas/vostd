@@ -5,11 +5,11 @@ use vstd::{arithmetic::power2::*, prelude::*, std_specs::iter::IteratorSpec};
 use vstd_extra::prelude::*;
 
 use crate::{
-    cpu::cpu_count,
     mm::MAX_NR_LEVELS,
     specs::{
         arch::{ArchAddressSpaceModel, CurrentArch},
-        mm::tlb::{CpuIdx, FlushSet, TlbModel},
+        mm::tlb::{FlushSet, TlbModel},
+        task::cpu_core::CpuExecContext,
     },
 };
 
@@ -171,16 +171,18 @@ unsafe impl Pod for PageTableFlags {}
 #[verus_verify]
 #[verifier::external_body]
 #[verus_spec(
-    with Tracked(model): Tracked<&mut TlbModel>, Ghost(cpu): Ghost<CpuIdx>
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        0 <= cpu < cpu_count(),
+        exec.inv(),
     ensures
         final(model).inv(),
         old(model).cpu_updated(
             *final(model),
-            cpu,
-            old(model).cpu_state(cpu).apply_flush(FlushSet::addr(virt_addr_as_u64(addr) as Vaddr)),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).apply_flush(
+                FlushSet::addr(virt_addr_as_u64(addr) as Vaddr),
+            ),
         ),
     opens_invariants none
     no_unwind
@@ -196,33 +198,33 @@ fn tlb_flush_virt_addr(addr: VirtAddr) {
 /// and non-global entries.
 #[verus_verify]
 #[verus_spec(
-    with Tracked(model): Tracked<&mut TlbModel>, Ghost(cpu): Ghost<CpuIdx>
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        0 <= cpu < cpu_count(),
+        exec.inv(),
         is_canonical_vaddr(vaddr as u64),
     ensures
         final(model).inv(),
         old(model).cpu_updated(
             *final(model),
-            cpu,
-            old(model).cpu_state(cpu).apply_flush(FlushSet::addr(vaddr)),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).apply_flush(FlushSet::addr(vaddr)),
         ),
     opens_invariants none
     no_unwind
 )]
 pub(crate) fn tlb_flush_addr(vaddr: Vaddr) {
-    #[verus_spec(with Tracked(model), Ghost(cpu))]
+    #[verus_spec(with Tracked(model), Tracked(exec))]
     tlb_flush_virt_addr(VirtAddr::new(vaddr as u64));
 }
 
 /// Flush any TLB entry that intersects with the given address range.
 #[verus_verify]
 #[verus_spec(
-    with Tracked(model): Tracked<&mut TlbModel>, Ghost(cpu): Ghost<CpuIdx>
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        0 <= cpu < cpu_count(),
+        exec.inv(),
         range.start < range.end ==> (range.end <= X86_CANONICAL_LOWER_END as usize
             || range.start >= X86_CANONICAL_UPPER_START as usize),
         range.start < range.end ==> range.start % PAGE_SIZE == 0,
@@ -230,18 +232,18 @@ pub(crate) fn tlb_flush_addr(vaddr: Vaddr) {
         final(model).inv(),
         old(model).cpu_updated(
             *final(model),
-            cpu,
-            old(model).cpu_state(cpu).apply_flush(FlushSet::range(*range)),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).apply_flush(FlushSet::range(*range)),
         ),
 )]
 pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
     proof! {
         broadcast use axiom_range_step_by_postcondition;
-        old(model).cpu_state(cpu).lemma_apply_flush_empty();
+        old(model).cpu_state(exec.cpu()@).lemma_apply_flush_empty();
     }
     proof_decl! {
         let ghost init_model = *old(model);
-        let ghost init_state = init_model.cpu_state(cpu);
+        let ghost init_state = init_model.cpu_state(exec.cpu()@);
         let ghost mut flushed = FlushSet::empty();
         let ghost total_steps: int = if range.start < range.end {
             (range.end - range.start + PAGE_SIZE - 1) / (PAGE_SIZE as int)
@@ -253,7 +255,7 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
     #[verus_spec(iter =>
         invariant
             model.inv(),
-            0 <= cpu < cpu_count(),
+            exec.inv(),
             iter.iter.obeys_prophetic_iter_laws(),
             iter.iter.decrease() is Some,
             iter.seq().len() == total_steps,
@@ -267,44 +269,17 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
                     range.start <= va < range.end && (va - range.start) % PAGE_SIZE as int == 0
                         && va < range.start + iter.index() * PAGE_SIZE,
             ),
-            init_model.cpu_updated(*model, cpu, init_state.apply_flush(flushed)),
+            init_model.cpu_updated(*model, exec.cpu()@, init_state.apply_flush(flushed)),
     )]
     for vaddr in range.clone().step_by(PAGE_SIZE) {
-        proof! {
-            assert(vaddr == iter.seq()[iter.index()]);
-            assert(vaddr == range.start + iter.index() * PAGE_SIZE);
-        }
-        #[verus_spec(with Tracked(model), Ghost(cpu))]
+        #[verus_spec(with Tracked(model), Tracked(exec))]
         tlb_flush_addr(vaddr);
         proof! {
             init_state.lemma_apply_flush_join(flushed, FlushSet::addr(vaddr));
             flushed = flushed.join(FlushSet::addr(vaddr));
-            let next_bound = range.start + (iter.index() + 1) * PAGE_SIZE;
-            assert((vaddr - range.start) % PAGE_SIZE as int == 0) by (nonlinear_arith)
-                requires
-                    vaddr == range.start + iter.index() * PAGE_SIZE,
-                    PAGE_SIZE == 4096usize,
-            ;
-            assert(flushed.vas =~= Set::from_finite_type(
-                |va: Vaddr|
-                    range.start <= va < range.end && (va - range.start) % PAGE_SIZE as int == 0
-                        && va < next_bound,
-            )) by {
-                assert forall|va: Vaddr| #[trigger]
-                    flushed.vas.contains(va) <==> (range.start <= va < range.end && (va
-                        - range.start) % PAGE_SIZE as int == 0 && va < next_bound) by {
-                    if range.start <= va < range.end && (va - range.start) % PAGE_SIZE as int == 0
-                        && vaddr <= va < next_bound
-                    {
-                        assert((va - vaddr) % PAGE_SIZE as int == 0);
-                        assert(va == vaddr);
-                    }
-                };
-            };
         }
     }
     proof! {
-        assert(range.start < range.end ==> range.end <= range.start + total_steps * PAGE_SIZE);
         assert(flushed == FlushSet::range(*range)) by {
             assert(flushed.vas =~= FlushSet::range(*range).vas);
         };
@@ -315,16 +290,16 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
 #[verus_verify]
 #[verifier::external_body]
 #[verus_spec(
-    with Tracked(model): Tracked<&mut TlbModel>, Ghost(cpu): Ghost<CpuIdx>
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        0 <= cpu < cpu_count(),
+        exec.inv(),
     ensures
         final(model).inv(),
         old(model).cpu_updated(
             *final(model),
-            cpu,
-            old(model).cpu_state(cpu).apply_flush(FlushSet::all_user()),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).apply_flush(FlushSet::all_user()),
         ),
     opens_invariants none
     no_unwind
@@ -400,18 +375,18 @@ impl Default for PageTableEntry {
 #[verus_verify]
 #[verifier::external_body]
 #[verus_spec(
-    with Tracked(model): Tracked<&mut TlbModel>, Ghost(cpu): Ghost<CpuIdx>
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        0 <= cpu < cpu_count(),
+        exec.inv(),
         cr3_flags_bits(flags) == 0u64 || cr3_flags_bits(flags) == 0x8u64 || cr3_flags_bits(flags)
             == 0x10u64,
     ensures
         final(model).inv(),
         old(model).cpu_updated(
             *final(model),
-            cpu,
-            old(model).cpu_state(cpu).activate(
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).activate(
                 phys_addr_as_u64(phys_frame_start_address(frame)) as Paddr,
             ).apply_flush(FlushSet::all_user()),
         ),
@@ -433,10 +408,10 @@ unsafe fn write_cr3(frame: PhysFrame, flags: x86_64::registers::control::Cr3Flag
 /// changing the page mapping.
 #[verus_verify]
 #[verus_spec(
-    with Tracked(model): Tracked<&mut TlbModel>, Ghost(cpu): Ghost<CpuIdx>
+    with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        0 <= cpu < cpu_count(),
+        exec.inv(),
         is_valid_x86_paddr(root_paddr as u64),
         root_paddr % PAGE_SIZE == 0,
         root_pt_cache is Writeback || root_pt_cache is Writethrough || root_pt_cache is Uncacheable,
@@ -444,8 +419,10 @@ unsafe fn write_cr3(frame: PhysFrame, flags: x86_64::registers::control::Cr3Flag
         final(model).inv(),
         old(model).cpu_updated(
             *final(model),
-            cpu,
-            old(model).cpu_state(cpu).activate(root_paddr).apply_flush(FlushSet::all_user()),
+            exec.cpu()@,
+            old(model).cpu_state(exec.cpu()@).activate(root_paddr).apply_flush(
+                FlushSet::all_user(),
+            ),
         ),
 )]
 pub unsafe fn activate_page_table(root_paddr: Paddr, root_pt_cache: CachePolicy) {
@@ -459,7 +436,7 @@ pub unsafe fn activate_page_table(root_paddr: Paddr, root_pt_cache: CachePolicy)
 
     // SAFETY: The safety is upheld by the caller.
     unsafe {
-        #[verus_spec(with Tracked(model), Ghost(cpu))]
+        #[verus_spec(with Tracked(model), Tracked(exec))]
         write_cr3(addr, flags);
     }
 }
