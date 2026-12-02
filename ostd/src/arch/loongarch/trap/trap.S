@@ -13,20 +13,21 @@
 .equ SAVE_SCRATCH,                  0x37    /* Save 7 */
 
 .text
+
 .balign 4096
-.globl trap_entry
+.global trap_entry
 trap_entry:
     # If coming from userspace, preserve the user stack pointer and load
     # the kernel stack pointer. If we came from the kernel, SAVE_SCRATCH
     # will contain 0, and we should continue on the current stack.
     csrwr   $sp, SAVE_SCRATCH
-    bnez    $sp, trap_from_user
+    bnez    $sp, _trap_from_user
 
-trap_from_kernel:
+_trap_from_kernel:
     csrrd   $sp, SAVE_SCRATCH
     addi.d  $sp, $sp, -35 * XLENB
 
-trap_from_user:
+_trap_from_user:
     # save general registers except $sp($r3)
     STORE_SP $r1, 1
     STORE_SP $r2, 2
@@ -62,7 +63,7 @@ trap_from_user:
     # save sp, prmd, era, euen
     csrrd   $t0, SAVE_SCRATCH
     csrwr   $zero, SAVE_SCRATCH     # SAVE_SCRATCH = 0 (kernel)
-    csrrd	$t1, LOONGARCH_CSR_PRMD
+    csrrd   $t1, LOONGARCH_CSR_PRMD
     csrrd   $t2, LOONGARCH_CSR_ERA
     csrrd   $t3, LOONGARCH_CSR_EUEN
     STORE_SP $t0, 3          # save sp
@@ -71,16 +72,16 @@ trap_from_user:
     STORE_SP $t3, 34         # save euen
 
     andi    $t1, $t1, 0x3
-    bnez    $t1, end_trap_from_user
+    bnez    $t1, _end_trap_from_user
 
-end_trap_from_kernel:
-    move $a0, $sp           # first arg is TrapFrame
+_end_trap_from_kernel:
+    move    $a0, $sp           # first arg is TrapFrame
+    la.local   $ra, _trap_return
 .extern trap_handler
-    la.local    $ra, trap_return
-    la.global   $t0, trap_handler
+    la.local   $t0, trap_handler
     jr      $t0
 
-end_trap_from_user:
+_end_trap_from_user:
     # load kernel-sp in UserContext.general.zero
     LOAD_SP $sp, 0
     # load callee-saved registers
@@ -103,8 +104,8 @@ end_trap_from_user:
 
     ret
 
-.globl run_user
-run_user:
+.global run_user
+run_user: # (regs: &mut RawUserContext)
     # save callee-saved registers in kernel stack
     addi.d  $sp, $sp, -13 * XLENB
     STORE_SP $s0, 0
@@ -126,9 +127,9 @@ run_user:
     move    $sp, $a0
     STORE_SP $t0, 0         # save kernel-sp in UserContext.general.zero
     move    $t0, $sp
-    csrwr   $t0, SAVE_SCRATCH   # SAVE_SCRATCH = bottom of TrapFrame/UserContext       
+    csrwr   $t0, SAVE_SCRATCH   # SAVE_SCRATCH = bottom of TrapFrame/UserContext
 
-trap_return:
+_trap_return:
     LOAD_SP $t0, 32         # t0 = prmd
     LOAD_SP $t1, 33         # t1 = era
     LOAD_SP $t2, 34         # t2 = euen

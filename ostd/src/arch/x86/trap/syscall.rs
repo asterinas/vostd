@@ -18,75 +18,83 @@
 
 use core::arch::global_asm;
 
-use x86::cpuid::CpuId;
 use x86_64::{
+    VirtAddr,
     registers::{
-        control::{Cr4, Cr4Flags},
-        model_specific::{Efer, EferFlags, LStar, SFMask},
+        model_specific::{Efer, EferFlags, LStar, SFMask, Star},
         rflags::RFlags,
     },
-    VirtAddr,
 };
 
-use super::RawUserContext;
-use crate::mm::PagingConstsTrait;
+use super::{RawUserContext, gdt};
+use crate::{irq::DisabledLocalIrqGuard, mm::PagingConstsTrait};
 
 global_asm!(
     include_str!("syscall.S"),
-    USER_CS = const super::gdt::USER_CS.0,
-    USER_SS = const super::gdt::USER_SS.0,
-    ADDRESS_WIDTH = const crate::mm::kspace::KernelPtConfig::ADDRESS_WIDTH,
+    USER_CS = const gdt::USER_CS.0,
+    USER_SS = const gdt::USER_SS.0,
+    ADDRESS_WIDTH = const crate::arch::mm::PagingConsts::ADDRESS_WIDTH,
 );
 
 /// # Safety
 ///
-/// The caller needs to ensure that `gdt::init` has been called before, so the segment selectors
-/// used in the `syscall` and `sysret` instructions have been properly initialized.
-pub(super) unsafe fn init() {
-    let cpuid = CpuId::new();
+/// The caller must ensure that:
+/// 1. No preemption can occur during the method.
+/// 2. `gdt::init_on_cpu` has been called before.
+pub(super) unsafe fn init_on_cpu() {
+    // We now assume that all x86-64 CPUs should support the `syscall` and `sysret` instructions.
+    // Otherwise, we should check `has_extensions(IsaExtensions::SYSCALL)` here.
 
-    assert!(cpuid
-        .get_extended_processor_and_feature_identifiers()
-        .unwrap()
-        .has_syscall_sysret());
-    assert!(cpuid.get_extended_feature_info().unwrap().has_fsgsbase());
+    // No races because the caller guarantees that no preemption can occur.
+    configure_msrs_racy();
 
+    // SAFETY: Enabling the `syscall` and `sysret` instructions is safe because:
+    //  - `configure_msrs_racy` has configured the related MSRs.
+    //  - `gdt::init_on_cpu` has configured the kernel's GDT.
+    unsafe {
+        Efer::update(|efer| {
+            efer.insert(EferFlags::SYSTEM_CALL_EXTENSIONS);
+        });
+    }
+}
+
+/// Configures the kernel's syscall selectors, entry point, and flags mask.
+pub(in crate::arch) fn configure_msrs(_irq_guard: &DisabledLocalIrqGuard) {
+    // No races due to `_irq_guard`.
+    configure_msrs_racy();
+}
+
+fn configure_msrs_racy() {
     // Flags to clear on syscall.
     //
     // Linux 5.0 uses TF|DF|IF|IOPL|AC|NT. Reference:
     // <https://github.com/torvalds/linux/blob/v5.0/arch/x86/kernel/cpu/common.c#L1559-L1562>
     const RFLAGS_MASK: u64 = 0x47700;
 
-    // SAFETY: The segment selectors are correctly initialized (as upheld by the caller), and the
-    // entry point and flags to clear are also correctly set, so enabling the `syscall` and
-    // `sysret` instructions is safe.
+    // SAFETY: The syscall selectors, entry point, and flags mask are set
+    // correctly according to the kernel implementation.
     unsafe {
-        LStar::write(VirtAddr::new(syscall_entry as usize as u64));
+        Star::write_raw(gdt::SYSRET_SEL.0, gdt::SYSCALL_SEL.0);
+        LStar::write(VirtAddr::new(syscall_entry as *const () as usize as u64));
         SFMask::write(RFlags::from_bits(RFLAGS_MASK).unwrap());
-
-        // Enable the `syscall` and `sysret` instructions.
-        Efer::update(|efer| {
-            efer.insert(EferFlags::SYSTEM_CALL_EXTENSIONS);
-        });
     }
-
-    // SAFETY: Enabling the `rdfsbase`, `wrfsbase`, `rdgsbase`, and `wrgsbase` instructions is safe
-    // as long as the kernel properly deals with the arbitrary base values set by the userspace
-    // program. (FIXME: Do we really need to unconditionally enable them?)
-    unsafe {
-        Cr4::update(|cr4| {
-            cr4.insert(Cr4Flags::FSGSBASE);
-        })
-    };
 }
 
-extern "sysv64" {
-    fn syscall_entry();
-    fn syscall_return(regs: &mut RawUserContext);
+unsafe extern "C" {
+    unsafe fn syscall_entry();
+    unsafe fn syscall_return(regs: &mut RawUserContext);
 }
 
 impl RawUserContext {
     /// Goes to user space with the context, and comes back when a trap occurs.
+    ///
+    /// The IRQ guard ensures that local IRQs are disabled on entry.
+    /// They remain disabled throughout the _kernel-side_ execution of this method.
+    /// However, the _user-space_ execution part is still interruptible,
+    /// even while the IRQ guard is alive.
+    /// The underlying mechanism depends on the CPU architecture.
+    /// On x86, `iret` or `sysret` restores the saved user RFLAGS,
+    /// whose interrupt flag (IF) is always set.
     ///
     /// On return, the context will be reset to the status before the trap.
     /// Trap reason and error code will be placed at `trap_num` and `error_code`.
@@ -95,9 +103,10 @@ impl RawUserContext {
     ///
     /// If `trap_num` is `0x100`, it will go user by `sysret` (`rcx` and `r11` are dropped),
     /// otherwise it will use `iret`.
-    pub(in crate::arch) fn run(&mut self) {
-        unsafe {
-            syscall_return(self);
-        }
+    pub(in crate::arch) fn run(&mut self, _guard: &DisabledLocalIrqGuard) {
+        // Return to userspace with interrupts disabled. Otherwise, interrupts
+        // after executing `swapgs` will mess up the CPU state.
+
+        unsafe { syscall_return(self) };
     }
 }

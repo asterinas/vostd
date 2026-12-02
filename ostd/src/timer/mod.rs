@@ -9,7 +9,16 @@ use core::cell::RefCell;
 
 pub use jiffies::Jiffies;
 
-use crate::{cpu_local, trap};
+use crate::{cpu_local, irq};
+
+/// The timer frequency in Hz.
+///
+/// Here we choose 1000Hz since 1000Hz is easier for unit conversion and convenient for timer.
+/// What's more, the frequency cannot be set too high or too low, 1000Hz is a modest choice.
+///
+/// For system performance reasons, this rate cannot be set too high, otherwise most of the time is
+/// spent in executing timer code.
+pub const TIMER_FREQ: u64 = 1000;
 
 type InterruptCallback = Box<dyn Fn() + Sync + Send>;
 
@@ -22,7 +31,7 @@ pub fn register_callback<F>(func: F)
 where
     F: Fn() + Sync + Send + 'static,
 {
-    let irq_guard = trap::irq::disable_local();
+    let irq_guard = irq::disable_local();
     INTERRUPT_CALLBACKS
         .get_with(&irq_guard)
         .borrow_mut()

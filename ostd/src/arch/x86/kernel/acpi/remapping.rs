@@ -18,21 +18,21 @@ use ostd_pod::Pod;
 ///
 /// A DRHD structure uniquely represents a remapping hardware unit present in the platform.
 /// There must be at least one instance of this structure for each PCI segment in the platform.
-#[derive(Debug, Clone)]
-pub struct Drhd {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Drhd {
     header: DrhdHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 impl Drhd {
-    pub fn register_base_addr(&self) -> u64 {
+    pub(in crate::arch) fn register_base_addr(&self) -> u64 {
         self.header.register_base_addr
     }
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct DrhdHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+struct DrhdHeader {
     typ: u16,
     length: u16,
     flags: u8,
@@ -46,15 +46,15 @@ pub struct DrhdHeader {
 /// BIOS allocated reserved memory ranges that may be DMA targets.
 /// It may report each such reserved memory region through the RMRR structures, along
 /// with the devices that requires access to the specified reserved memory region.
-#[derive(Debug, Clone)]
-pub struct Rmrr {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Rmrr {
     header: RmrrHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct RmrrHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+struct RmrrHeader {
     typ: u16,
     length: u16,
     reserved: u16,
@@ -67,15 +67,15 @@ pub struct RmrrHeader {
 ///
 /// This structure is applicable only for platforms supporting Device-TLBs as reported through the
 /// Extended Capability Register.
-#[derive(Debug, Clone)]
-pub struct Atsr {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Atsr {
     header: AtsrHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct AtsrHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+struct AtsrHeader {
     typ: u16,
     length: u16,
     flags: u8,
@@ -83,18 +83,18 @@ pub struct AtsrHeader {
     segment_num: u16,
 }
 
-/// Remapping Hardware Status Affinity (RHSA).
+/// Remapping Hardware Static Affinity (RHSA).
 ///
 /// It is applicable for platforms supporting non-uniform memory (NUMA),
 /// where Remapping hardware units spans across nodes.
 /// This optional structure provides the association between each Remapping hardware unit (identified
-/// by its espective Base Address) and the proximity domain to which that hardware unit belongs.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct Rhsa {
+/// by its respective Base Address) and the proximity domain to which that hardware unit belongs.
+#[repr(C, packed)]
+#[derive(Clone, Copy, Debug, Pod)]
+pub(in crate::arch) struct Rhsa {
     typ: u16,
     length: u16,
-    flags: u32,
+    reserved: u32,
     register_base_addr: u64,
     proximity_domain: u32,
 }
@@ -103,15 +103,15 @@ pub struct Rhsa {
 ///
 /// An ANDD structure uniquely represents an ACPI name-space
 /// enumerated device capable of issuing DMA requests in the platform.
-#[derive(Debug, Clone)]
-pub struct Andd {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Andd {
     header: AnddHeader,
     acpi_object_name: String,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct AnddHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+struct AnddHeader {
     typ: u16,
     length: u16,
     reserved: [u8; 3],
@@ -122,15 +122,15 @@ pub struct AnddHeader {
 ///
 /// The SATC reporting structure identifies devices that have address translation cache (ATC),
 /// as defined by the PCI Express Base Specification.
-#[derive(Debug, Clone)]
-pub struct Satc {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Satc {
     header: SatcHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct SatcHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+struct SatcHeader {
     typ: u16,
     length: u16,
     flags: u8,
@@ -143,15 +143,15 @@ pub struct SatcHeader {
 /// The (SIDP) reporting structure identifies devices that have special
 /// properties and that may put restrictions on how system software must configure remapping
 /// structures that govern such devices in a platform where remapping hardware is enabled.
-#[derive(Debug, Clone)]
-pub struct Sidp {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Sidp {
     header: SidpHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct SidpHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+struct SidpHeader {
     typ: u16,
     length: u16,
     reserved: u16,
@@ -160,15 +160,15 @@ pub struct SidpHeader {
 
 /// The Device Scope Structure is made up of Device Scope Entries. Each Device Scope Entry may be
 /// used to indicate a PCI endpoint device
-#[derive(Debug, Clone)]
-pub struct DeviceScope {
+#[derive(Clone, Debug)]
+struct DeviceScope {
     header: DeviceScopeHeader,
     path: Vec<(u8, u8)>,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct DeviceScopeHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+struct DeviceScopeHeader {
     typ: u8,
     length: u8,
     flags: u8,
@@ -189,11 +189,11 @@ macro_rules! impl_from_bytes {
                 stringify!($struct),
                 "`].",
             )]
-            pub fn from_bytes(bytes: &[u8]) -> Self {
-                let header = $header_struct::from_bytes(bytes);
+            pub(super) fn from_bytes(bytes: &[u8]) -> Self {
+                let header = $header_struct::from_first_bytes(bytes);
                 debug_assert_eq!(header.length as usize, bytes.len());
 
-                let mut index = core::mem::size_of::<$header_struct>();
+                let mut index = size_of::<$header_struct>();
                 let mut device_scopes = Vec::new();
                 while index != (header.length as usize) {
                     let val = DeviceScope::from_bytes_prefix(&bytes[index..]);
@@ -225,10 +225,10 @@ impl DeviceScope {
     ///
     /// This method may panic if the byte prefix does not represent a valid [`DeviceScope`].
     fn from_bytes_prefix(bytes: &[u8]) -> Self {
-        let header = DeviceScopeHeader::from_bytes(bytes);
+        let header = DeviceScopeHeader::from_first_bytes(bytes);
         debug_assert!((header.length as usize) <= bytes.len());
 
-        let mut index = core::mem::size_of::<DeviceScopeHeader>();
+        let mut index = size_of::<DeviceScopeHeader>();
         debug_assert!((header.length as usize) >= index);
 
         let mut path = Vec::new();
@@ -248,8 +248,8 @@ impl Rhsa {
     /// # Panics
     ///
     /// This method may panic if the bytes do not represent a valid [`Rhsa`].
-    pub fn from_bytes(bytes: &[u8]) -> Self {
-        let val = <Self as Pod>::from_bytes(bytes);
+    pub(super) fn from_bytes(bytes: &[u8]) -> Self {
+        let val = <Self as Pod>::from_first_bytes(bytes);
         debug_assert_eq!(val.length as usize, bytes.len());
 
         val
@@ -262,11 +262,11 @@ impl Andd {
     /// # Panics
     ///
     /// This method may panic if the bytes do not represent a valid [`Andd`].
-    pub fn from_bytes(bytes: &[u8]) -> Self {
-        let header = AnddHeader::from_bytes(bytes);
+    pub(super) fn from_bytes(bytes: &[u8]) -> Self {
+        let header = AnddHeader::from_first_bytes(bytes);
         debug_assert_eq!(header.length as usize, bytes.len());
 
-        let header_len = core::mem::size_of::<AnddHeader>();
+        let header_len = size_of::<AnddHeader>();
         let acpi_object_name = core::str::from_utf8(&bytes[header_len..])
             .unwrap()
             .to_owned();

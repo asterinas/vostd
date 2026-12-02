@@ -3,41 +3,37 @@
 #![expect(dead_code)]
 
 use alloc::collections::BTreeMap;
-use core::mem::size_of;
-
-use log::trace;
-use ostd_pod::Pod;
 
 use super::second_stage::IommuPtConfig;
 use crate::{
-    bus::pci::PciDeviceLocation,
+    arch::iommu::dma_remapping::PciDeviceLocation,
+    debug,
     mm::{
-        dma::Daddr,
+        Daddr, Frame, FrameAllocOptions, HasPaddr, PAGE_SIZE, Paddr, PageFlags, PageTable, VmIo,
         page_prop::{CachePolicy, PageProperty, PrivilegedPageFlags as PrivFlags},
         page_table::PageTableError,
-        Frame, FrameAllocOptions, Paddr, PageFlags, PageTable, VmIo, PAGE_SIZE,
     },
     task::disable_preempt,
 };
 
 /// Bit 0 is `Present` bit, indicating whether this entry is present.
 /// Bit 63:12 is the context-table pointer pointing to this bus's context-table.
-#[derive(Pod, Clone, Copy)]
 #[repr(C)]
-pub struct RootEntry(u128);
+#[derive(Clone, Copy, Pod)]
+struct RootEntry(u128);
 
 impl RootEntry {
-    pub const fn is_present(&self) -> bool {
+    const fn is_present(&self) -> bool {
         // Bit 0
         (self.0 & 0b1) != 0
     }
 
-    pub const fn addr(&self) -> u64 {
+    const fn addr(&self) -> u64 {
         (self.0 & 0xFFFF_FFFF_FFFF_F000) as u64
     }
 }
 
-pub struct RootTable {
+pub(in crate::arch::iommu) struct RootTable {
     /// Total 256 bus, each entry is 128 bits.
     root_frame: Frame<()>,
     // TODO: Use radix tree instead.
@@ -45,15 +41,15 @@ pub struct RootTable {
 }
 
 #[derive(Debug)]
-pub enum ContextTableError {
+pub(super) enum ContextTableError {
     InvalidDeviceId,
     /// Error when modifying the page table
     ModificationError(PageTableError),
 }
 
 impl RootTable {
-    pub fn root_paddr(&self) -> Paddr {
-        self.root_frame.start_paddr()
+    pub(in crate::arch::iommu) fn root_paddr(&self) -> Paddr {
+        self.root_frame.paddr()
     }
 
     pub(super) fn new() -> Self {
@@ -176,19 +172,19 @@ impl RootTable {
 /// 0-----0: Present
 /// ```
 ///
-#[derive(Pod, Clone, Copy)]
 #[repr(C)]
-pub struct ContextEntry(u128);
+#[derive(Clone, Copy, Pod)]
+pub(super) struct ContextEntry(u128);
 
 impl ContextEntry {
     /// Identifier for the domain to which this context-entry maps. Hardware may use the domain
     /// identifier to tag its internal caches
-    pub const fn domain_identifier(&self) -> u64 {
+    pub(super) const fn domain_identifier(&self) -> u64 {
         // Bit 87-72
         ((self.0 & 0xFF_FF00_0000_0000_0000_0000) >> 72) as u64
     }
 
-    pub const fn address_width(&self) -> AddressWidth {
+    pub(super) const fn address_width(&self) -> AddressWidth {
         // Bit 66-64
         let value = ((self.0 & 0x7_0000_0000_0000_0000) >> 64) as u64;
         match value {
@@ -202,32 +198,32 @@ impl ContextEntry {
     /// Gets the second stage page translation pointer.
     ///
     /// This function will not right shift the value after the `and` operation.
-    pub const fn second_stage_pointer(&self) -> u64 {
+    pub(super) const fn second_stage_pointer(&self) -> u64 {
         // Bit 63~12
         (self.0 & 0xFFFF_FFFF_FFFF_F000) as u64
     }
 
     /// This field is applicable only for requests-without-PASID, as hardware blocks all requests-with
     /// PASID in legacy mode before they can use context table
-    pub const fn translation_type(&self) -> u64 {
+    pub(super) const fn translation_type(&self) -> u64 {
         // Bit 3~2
         ((self.0 & 0b1100) >> 2) as u64
     }
 
     /// Whether need to record/report qualified non-recoverable faults.
-    pub const fn need_fault_process(&self) -> bool {
+    pub(super) const fn need_fault_process(&self) -> bool {
         // Bit 1
         (self.0 & 0b10) == 0
     }
 
-    pub const fn is_present(&self) -> bool {
+    pub(super) const fn is_present(&self) -> bool {
         // Bit 0
         (self.0 & 0b1) != 0
     }
 }
 
 #[derive(Debug)]
-pub enum AddressWidth {
+pub(super) enum AddressWidth {
     /// 000b, 100b~111b
     Reserved,
     /// 001b
@@ -238,7 +234,7 @@ pub enum AddressWidth {
     Level5PageTable,
 }
 
-pub struct ContextTable {
+pub(super) struct ContextTable {
     /// Total 32 devices, each device has 8 functions.
     entries_frame: Frame<()>,
     page_tables: BTreeMap<Paddr, PageTable<IommuPtConfig>>,
@@ -253,7 +249,7 @@ impl ContextTable {
     }
 
     fn paddr(&self) -> Paddr {
-        self.entries_frame.start_paddr()
+        self.entries_frame.paddr()
     }
 
     fn get_or_create_page_table(
@@ -300,11 +296,9 @@ impl ContextTable {
             return Err(ContextTableError::InvalidDeviceId);
         }
 
-        trace!(
+        debug!(
             "Mapping Daddr: {:x?} to Paddr: {:x?} for device: {:x?}",
-            daddr,
-            paddr,
-            device
+            daddr, paddr, device
         );
 
         let from = daddr..daddr + PAGE_SIZE;
@@ -319,7 +313,7 @@ impl ContextTable {
         let mut cursor = pt.cursor_mut(&preempt_guard, &from).unwrap();
 
         // SAFETY: The safety is upheld by the caller.
-        unsafe { cursor.map((paddr, 1, prop)).unwrap() };
+        unsafe { cursor.map((paddr, 1, prop)) };
 
         Ok(())
     }
@@ -329,7 +323,7 @@ impl ContextTable {
             return Err(ContextTableError::InvalidDeviceId);
         }
 
-        trace!("Unmapping Daddr: {:x?} for device: {:x?}", daddr, device);
+        debug!("Unmapping Daddr: {:x?} for device: {:x?}", daddr, device);
 
         let pt = self.get_or_create_page_table(device);
         let preempt_guard = disable_preempt();

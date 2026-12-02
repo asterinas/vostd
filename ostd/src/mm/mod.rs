@@ -9,6 +9,7 @@ pub type Vaddr = usize;
 pub type Paddr = usize;
 
 pub(crate) mod dma;
+pub mod fault;
 pub mod frame;
 pub mod heap;
 pub mod io;
