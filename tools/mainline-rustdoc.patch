@@ -1,5 +1,5 @@
 diff --git a/ostd/Cargo.toml b/ostd/Cargo.toml
-index 2523e77a6..d0994049a 100644
+index 2523e77a6..37d1e1610 100644
 --- a/ostd/Cargo.toml
 +++ b/ostd/Cargo.toml
 @@ -1,12 +1,12 @@
@@ -20,7 +20,7 @@ index 2523e77a6..d0994049a 100644
  
  # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
  
-@@ -16,21 +16,28 @@ default-target = "x86_64-unknown-none"
+@@ -16,21 +16,29 @@ default-target = "x86_64-unknown-none"
  targets = ["x86_64-unknown-none"]
  
  [dependencies]
@@ -43,6 +43,7 @@ index 2523e77a6..d0994049a 100644
 +bit_field = "0.10.1"
 +buddy_system_allocator = { version = "0.10", default-features = false, features = ["alloc"] }
 +bitflags = "1.3"
++bitflags2 = { package = "bitflags", version = "2.9" }
 +cfg-if = "1.0"
 +gimli = { version = "0.28", default-features = false, features = ["read-core"] }
 +id-alloc = { path = "libs/id-alloc", version = "0.1.0" }
@@ -64,7 +65,7 @@ index 2523e77a6..d0994049a 100644
  
  # The targets are chosen to prevent the generated machine code from using any
  # vector or floating-point registers.
-@@ -42,41 +49,51 @@ zerocopy.workspace = true
+@@ -42,41 +50,51 @@ zerocopy.workspace = true
  # - `loongarch64-unknown-none-softfloat` is rather self-explaining.
  
  [target.x86_64-unknown-none.dependencies]
@@ -358,10 +359,18 @@ index ebd3208b7..2ca267df8 100644
 
  /// The CPU privilege level: user mode or kernel mode.
 diff --git a/ostd/src/lib.rs b/ostd/src/lib.rs
-index a20a2b769..ff39a4057 100644
+index a20a2b769..0fefc11a6 100644
 --- a/ostd/src/lib.rs
 +++ b/ostd/src/lib.rs
-@@ -65,6 +65,7 @@ pub use ostd_macros::{
+@@ -22,6 +22,7 @@
+ #![feature(unbounded_shifts)]
+ #![expect(internal_features)]
+ #![no_std]
++#![feature(macro_metavar_expr)]
+ #![warn(missing_docs)]
+
+ extern crate alloc;
+@@ -65,6 +66,7 @@
  pub use ostd_pod::Pod;
 
  pub use self::{error::Error, prelude::Result};
@@ -481,3 +490,219 @@ index bc574178a..46cd46b15 100644
 
          // SAFETY: The pointer is set by `switch_to_task` and is guaranteed to
          // be built with `Arc::into_raw`. We couldn't do it twice since we set
+diff --git a/ostd/src/arch/x86/cpu/context/mod.rs b/ostd/src/arch/x86/cpu/context/mod.rs
+index ba577f1bb..072f8ee12 100644
+--- a/ostd/src/arch/x86/cpu/context/mod.rs
++++ b/ostd/src/arch/x86/cpu/context/mod.rs
+@@ -5,8 +5,9 @@
+ use alloc::boxed::Box;
+ use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};
+
+-use bitflags::bitflags;
+-use ostd_pod::{FromZeros, IntoBytes};
++use bitflags2::bitflags;
++use log::debug;
++use ostd_pod::Pod;
+ use spin::Once;
+ use x86::bits64::segmentation::{rdfsbase, rdgsbase, swapgs, wrfsbase, wrgsbase};
+ use x86_64::registers::{
+@@ -16,24 +17,17 @@
+ };
+
+ use crate::{
+-    arch::{
+-        irq::HwIrqLine,
+-        trap::{RawUserContext, TrapFrame},
+-    },
+-    cpu::PrivilegeLevel,
+-    debug,
+-    irq::{DisabledLocalIrqGuard, call_irq_callback_functions},
++    arch::trap::{RawUserContext, TrapFrame},
++    irq::DisabledLocalIrqGuard,
+     mm::Vaddr,
+-    user::{ReturnReason, UserContextApi, UserContextApiInternal, UserModeHooks},
++    trap::call_irq_callback_functions,
++    user::{ReturnReason, UserContextApi, UserContextApiInternal},
+ };
+
+-cfg_select! {
+-    feature = "cvm_guest" => {
+-        mod tdx;
+-
+-        use tdx::VirtualizationExceptionHandler;
+-    }
+-}
++#[cfg(feature = "cvm_guest")]
++mod tdx;
++#[cfg(feature = "cvm_guest")]
++use tdx::VirtualizationExceptionHandler;
+
+ /// RFLAGS bits that non-privileged code may modify.
+ ///
+@@ -360,7 +354,10 @@
+ }
+
+ impl UserContextApiInternal for UserContext {
+-    fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
++    fn execute<F>(&mut self, mut has_kernel_event: F) -> ReturnReason
++    where
++        F: FnMut() -> bool,
++    {
+         const SYSCALL_TRAPNUM: usize = 0x100;
+
+         // Return when it is syscall or cpu exception type is Fault or Trap.
+@@ -368,7 +365,6 @@
+             crate::task::scheduler::might_preempt();
+
+             let irq_guard = crate::irq::disable_local();
+-            hooks.pre_user_run(&irq_guard);
+             self.user_context.run(&irq_guard);
+
+             let exception =
+@@ -401,14 +397,13 @@
+                 None => {
+                     call_irq_callback_functions(
+                         &self.as_trap_frame(),
+-                        &HwIrqLine::new(self.as_trap_frame().trap_num as u8),
+-                        PrivilegeLevel::User,
++                        self.user_context.trap_num,
+                     );
+                     drop(irq_guard);
+                 }
+             }
+
+-            if hooks.has_kernel_event() {
++            if has_kernel_event() {
+                 break ReturnReason::KernelEvent;
+             }
+         }
+@@ -519,6 +514,14 @@
+ }
+
+ impl UserContextApi for UserContext {
++    fn trap_number(&self) -> usize {
++        self.user_context.trap_num
++    }
++
++    fn trap_error_code(&self) -> usize {
++        self.user_context.error_code
++    }
++
+     fn set_instruction_pointer(&mut self, ip: usize) {
+         self.set_rip(ip);
+     }
+@@ -634,7 +637,7 @@
+
+     /// Returns the FPU context as a mutable byte slice.
+     pub fn as_bytes_mut(&mut self) -> &mut [u8] {
+-        &mut self.xsave_area.as_mut_bytes()[..self.area_size]
++        &mut self.xsave_area.as_bytes_mut()[..self.area_size]
+     }
+
+     /// Returns the legacy x87/SSE state area.
+@@ -754,7 +757,7 @@
+ /// XSAVE state-component flags (`XSTATE_BV`).
+ ///
+ /// Reference: <https://elixir.bootlin.com/linux/v6.16.5/source/arch/x86/include/asm/fpu/types.h#L133-L134>.
+-#[repr(transparent)]
++#[repr(C)]
+ #[derive(Clone, Copy, Debug, Pod)]
+ pub struct XStateFeatures(u64);
+
+diff --git a/ostd/src/arch/x86/cpu/extension.rs b/ostd/src/arch/x86/cpu/extension.rs
+index f5410c266..3c31f0cb5 100644
+--- a/ostd/src/arch/x86/cpu/extension.rs
++++ b/ostd/src/arch/x86/cpu/extension.rs
+@@ -4,7 +4,7 @@
+
+ use core::arch::x86_64::CpuidResult;
+
+-use bitflags::bitflags;
++use bitflags2::bitflags;
+ use spin::Once;
+
+ use super::cpuid::cpuid;
+@@ -30,7 +30,7 @@
+         }
+     }
+
+-    crate::info!("Detected ISA extensions: {:?}", global_isa_extensions);
++    log::info!("Detected ISA extensions: {:?}", global_isa_extensions);
+
+     GLOBAL_ISA_EXTENSIONS.call_once(|| global_isa_extensions);
+ }
+diff --git a/ostd/src/arch/x86/trap/mod.rs b/ostd/src/arch/x86/trap/mod.rs
+index c9f2fc643..474b4fb5a 100644
+--- a/ostd/src/arch/x86/trap/mod.rs
++++ b/ostd/src/arch/x86/trap/mod.rs
+@@ -24,20 +24,16 @@
+ use crate::{
+     arch::{
+         cpu::context::CpuException,
+-        irq::{HwIrqLine, disable_local, enable_local},
++        irq::{disable_local, enable_local},
+     },
+-    cpu::PrivilegeLevel,
+-    irq::call_irq_callback_functions,
+-    mm::fault::TrapFrameApi,
++    trap::call_irq_callback_functions,
+ };
+
+-cfg_select! {
+-    feature = "cvm_guest" => {
+-        use tdx_guest::{handle_virtual_exception, tdcall};
++#[cfg(feature = "cvm_guest")]
++use tdx_guest::{handle_virtual_exception, tdcall};
+
+-        use crate::arch::tdx_guest::TrapFrameWrapper;
+-    }
+-}
++#[cfg(feature = "cvm_guest")]
++use crate::arch::tdx_guest::TrapFrameWrapper;
+
+ /// Trap frame of kernel interrupt
+ ///
+@@ -97,17 +93,7 @@
+ // boundary for exceptions and interrupts ("In IA-32e mode, the RSP is aligned
+ // to a 16-byte boundary before pushing the stack frame"), so we only need to
+ // ensure the size of a `TrapFrame` is also aligned.
+-crate::const_assert!(size_of::<TrapFrame>().is_multiple_of(16));
+-
+-impl TrapFrameApi for TrapFrame {
+-    fn set_instruction_pointer(&mut self, ip: usize) {
+-        self.rip = ip;
+-    }
+-
+-    fn instruction_pointer(&self) -> usize {
+-        self.rip
+-    }
+-}
++crate::const_assert!(size_of::<TrapFrame>() % 16 == 0);
+
+ /// Initializes interrupt handling on x86_64.
+ ///
+@@ -183,11 +169,6 @@
+             *f = *trapframe_wrapper.0;
+             disable_local_if(was_irq_enabled);
+         }
+-        Some(page_fault @ CpuException::PageFault(raw_page_fault_info)) => {
+-            enable_local_if(was_irq_enabled);
+-            crate::mm::fault::handle_user_page_fault(f, &page_fault, raw_page_fault_info.addr);
+-            disable_local_if(was_irq_enabled);
+-        }
+         Some(exception) => {
+             enable_local_if(was_irq_enabled);
+             panic!(
+@@ -196,11 +177,7 @@
+             );
+         }
+         None => {
+-            call_irq_callback_functions(
+-                f,
+-                &HwIrqLine::new(f.trap_num as u8),
+-                PrivilegeLevel::Kernel,
+-            );
++            call_irq_callback_functions(f, f.trap_num);
+         }
+     }
+ }
