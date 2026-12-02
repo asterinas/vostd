@@ -2,8 +2,8 @@
 
 //! Platform-specific code for the x86 platform.
 
-pub mod boot;
-pub(crate) mod cpu;
+pub(crate) mod boot;
+pub mod cpu;
 pub mod device;
 pub(crate) mod ex_table;
 pub(crate) mod io;
