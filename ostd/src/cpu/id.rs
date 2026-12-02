@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! CPU identification numbers.
-
 use vstd::{
     prelude::*,
     std_specs::{
@@ -11,7 +9,7 @@ use vstd::{
     },
 };
 
-// pub use current::PinCurrentCpu;
+pub use current::PinCurrentCpu;
 pub use set::{AtomicCpuSet, CpuSet};
 
 use crate::util::id_set::Id;
@@ -24,6 +22,7 @@ use crate::util::id_set::Id;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CpuId(u32);
 
+#[verus_verify]
 impl CpuId {
     /// Creates a new instance.
     ///
@@ -31,7 +30,12 @@ impl CpuId {
     ///
     /// The given number must be smaller than the total number of CPUs
     /// (`ostd::cpu::num_cpus()`).
+    #[verus_spec(ret =>
+        requires raw_id < cpu_count(),
+        ensures ret@ == raw_id,
+    )]
     pub fn new(raw_id: u32) -> Self {
+        proof! { broadcast use axiom_cpu_count_bounds; }
         assert!(raw_id < num_cpus() as u32);
         // SAFETY: The raw ID is smaller than `num_cpus()`.
         unsafe { Self::new_unchecked(raw_id) }
@@ -40,7 +44,11 @@ impl CpuId {
     /// Returns the CPU ID of the bootstrap processor (BSP).
     ///
     /// The number for the BSP is always zero.
+    #[verus_spec(ret =>
+        ensures ret@ == 0,
+    )]
     pub const fn bsp() -> Self {
+        proof! { broadcast use axiom_cpu_count_bounds; }
         // BSP's `CURRENT_CPU` is assigned a value of 0.
         let bsp_raw_cpu_id = 0;
         // SAFETY: There is at least one CPU.
@@ -141,41 +149,37 @@ mod set {
     pub type AtomicCpuSet = AtomicIdSet<CpuId>;
 
     verus! {
-    // SAFETY: `CpuId`s and the integers within 0 to `num_cpus` (exclusive)
-    // have 1:1 mapping.
-    unsafe impl Id for CpuId {
-        open spec fn cardinality_spec() -> u32 {
-            cpu_count() as u32
-        }
 
-        unsafe fn new_unchecked(raw_id: u32) -> Self {
-            proof {
-                broadcast use axiom_cpu_count_bounds;
-            }
-            Self(raw_id)
-        }
+broadcast use axiom_cpu_count_bounds;
+// SAFETY: `CpuId`s and the integers within 0 to `num_cpus` (exclusive)
+// have 1:1 mapping.
 
-        fn cardinality() -> u32 {
-            proof {
-                broadcast use axiom_cpu_count_bounds;
-            }
-            num_cpus() as u32
-        }
-
-        proof fn lemma_id_laws(tracked &self) {
-            broadcast use axiom_cpu_count_bounds;
-            use_type_invariant(self);
-        }
+unsafe impl Id for CpuId {
+    open spec fn cardinality_spec() -> u32 {
+        cpu_count() as u32
     }
+
+    unsafe fn new_unchecked(raw_id: u32) -> Self {
+        Self(raw_id)
+    }
+
+    fn cardinality() -> u32 {
+        num_cpus() as u32
+    }
+
+    proof fn lemma_id_laws(tracked &self) {
+        use_type_invariant(self);
     }
 }
 
-/* 
+} // verus!
+}
+
 mod current {
     //! The current CPU ID.
 
     use super::CpuId;
-    use crate::{cpu_local_cell, task::atomic_mode::InAtomicMode, util::id_set::Id};
+    // use crate::{cpu_local_cell, task::atomic_mode::InAtomicMode, util::id_set::Id};
 
     /// A marker trait for guard types that can "pin" the current task to the
     /// current CPU.
@@ -194,11 +198,14 @@ mod current {
     /// [`DisabledPreemptGuard`]: crate::task::DisabledPreemptGuard
     pub unsafe trait PinCurrentCpu {
         /// Returns the ID of the current CPU.
-        fn current_cpu(&self) -> CpuId {
+        /* fn current_cpu(&self) -> CpuId {
             CpuId::current_racy()
         }
+        */
+        fn current_cpu(&self) -> CpuId;
     }
 
+    /*
     // SAFETY: A guard that enforces the atomic mode requires disabling any
     // context switching. So naturally, the current task is pinned on the CPU.
     unsafe impl<T: InAtomicMode> PinCurrentCpu for T {}
@@ -248,8 +255,10 @@ mod current {
         #[cfg(debug_assertions)]
         pub(super) static IS_CURRENT_CPU_INITED: bool = false;
     }
+    */
 }
 
+/*
 /// Initializes the CPU ID module (the BSP part).
 ///
 /// Note that this method will use the BSP's CPU-local storage.
@@ -404,4 +413,4 @@ impl PartialEqSpecImpl for CpuId {
     }
 }
 
-}
+} // verus!

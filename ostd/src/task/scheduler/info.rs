@@ -5,8 +5,8 @@ use vstd::{
     prelude::*,
 };
 
-use crate::util::id_set::Id;
 use crate::cpu::{axiom_cpu_count_bounds, cpu_count, lemma_cpu_id_model, lemma_type_inv_range};
+use crate::util::id_set::Id;
 
 // use core::sync::atomic::{AtomicU32, Ordering};
 

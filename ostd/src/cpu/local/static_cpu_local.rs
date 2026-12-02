@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Statically-allocated CPU-local objects.
-
 #![cfg_attr(
     any(
         target_arch = "riscv64",

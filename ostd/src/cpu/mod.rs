@@ -5,13 +5,14 @@ use vstd::prelude::*;
 mod id;
 // pub mod local;
 
-pub use id::{AtomicCpuSet, CpuId, CpuIdFromIntError, CpuSet, /*PinCurrentCpu,*/ all_cpus, num_cpus};
+pub use id::{AtomicCpuSet, CpuId, CpuIdFromIntError, CpuSet, PinCurrentCpu, all_cpus, num_cpus};
 
-pub use id::{cpu_count, axiom_cpu_count_bounds, lemma_cpu_id_model, lemma_type_inv_range};
+pub use id::{axiom_cpu_count_bounds, cpu_count, lemma_cpu_id_model, lemma_type_inv_range};
 
 /// The CPU privilege level: user mode or kernel mode.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[verus_verify]
 pub enum PrivilegeLevel {
     /// User mode.
     User = 0,
