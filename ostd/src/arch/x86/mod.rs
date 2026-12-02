@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Platform-specific code for the x86 platform.
-use core::sync::atomic::Ordering;
-
 use vstd::prelude::*;
 
 use crate::specs::context::cpu_feature_model;
+
+use core::sync::atomic::Ordering;
 
 // pub(crate) mod boot;
 pub mod cpu;

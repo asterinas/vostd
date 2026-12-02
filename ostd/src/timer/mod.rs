@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The timer support.
+use vstd::prelude::*;
+
 pub(crate) mod jiffies;
 
 /* use alloc::{boxed::Box, vec::Vec};
 use core::cell::RefCell; */
 
 pub use jiffies::Jiffies;
-use vstd::prelude::*;
 
 /// The timer frequency in Hz.
 ///

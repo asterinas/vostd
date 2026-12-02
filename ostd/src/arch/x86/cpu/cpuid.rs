@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU information from the CPUID instruction.
-use core::arch::x86_64::{__cpuid_count, CpuidResult};
 use vstd::prelude::*;
 
 use crate::specs::context::{CpuFeatureModel, cpu_feature_model};
+
+use core::arch::x86_64::{__cpuid_count, CpuidResult};
 
 /*
 use spin::Once;
