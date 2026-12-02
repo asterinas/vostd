@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Types that represent guest-visible x86 CPU state.
-
 /// Guest general-purpose registers, instruction pointer, and flags.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

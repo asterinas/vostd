@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Configure the Interrupt Descriptor Table (IDT).
-
 use core::arch::global_asm;
 
 use spin::Once;

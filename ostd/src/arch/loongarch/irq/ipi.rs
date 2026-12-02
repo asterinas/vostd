@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Inter-processor interrupts.
-
 use crate::{cpu::PinCurrentCpu, prelude::Result};
 
 /// Hardware-specific, architecture-dependent CPU ID.

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Intel VMX platform lifecycle management.
-
 pub(super) mod context_switch;
 mod instructions;
 pub(super) mod invept;

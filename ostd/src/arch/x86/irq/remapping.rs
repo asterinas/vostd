@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use spin::once::Once;
 
 use crate::arch::iommu::{IrtEntryHandle, alloc_irt_entry, has_interrupt_remapping};

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Interrupts.
-
 mod plic;
 
 use alloc::boxed::Box;

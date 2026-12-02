@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Configure the Global Descriptor Table (GDT).
-
 use core::{
     cell::UnsafeCell,
     mem::offset_of,

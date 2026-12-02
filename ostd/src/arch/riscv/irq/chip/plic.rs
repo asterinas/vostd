@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Platform-Level Interrupt Controller (PLIC) for RISC-V.
-
 use alloc::{boxed::Box, collections::btree_map::BTreeMap, vec::Vec};
 
 use bit_field::BitField;

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Multiprocessor Boot Support
-
 use core::arch::global_asm;
 
 use crate::{

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Power management.
-
 mod qemu_isa_debug {
     //! The isa-debug-exit device in QEMU.
     //!

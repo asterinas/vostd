@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use crate::mm::{Paddr, paddr_to_vaddr};
 
 macro_rules! efi_guid {

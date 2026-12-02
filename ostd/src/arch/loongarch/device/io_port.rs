@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! I/O port access.
-
 /// An access marker type indicating that a port is only allowed to write values.
 pub struct WriteOnlyAccess;
 /// An access marker type indicating that a port is allowed to read or write values.

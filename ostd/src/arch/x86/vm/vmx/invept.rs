@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use x86::{
     msr::{IA32_VMX_EPT_VPID_CAP, IA32_VMX_PROCBASED_CTLS, IA32_VMX_PROCBASED_CTLS2, rdmsr},
     vmx::vmcs::control::{PrimaryControls, SecondaryControls},

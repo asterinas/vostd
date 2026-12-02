@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use x86::{
     msr,
     vmx::vmcs::{control, guest},

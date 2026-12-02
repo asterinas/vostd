@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! VMCS execution controls and host/guest state synchronization.
-
 use ::x86::{
     msr, segmentation,
     vmx::vmcs::{

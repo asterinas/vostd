@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Inter-processor interrupts.
-
 use spin::Once;
 
 use crate::{cpu::PinCurrentCpu, irq::IrqLine, prelude::Result, smp};

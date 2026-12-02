@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Architecture-specific guest physical memory support.
-
 mod ept;
 
 pub(crate) use ept::{PageTableEntry, PagingConsts};

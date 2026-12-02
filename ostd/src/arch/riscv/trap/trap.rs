@@ -15,7 +15,6 @@
 // These changes are released under the following license:
 //
 // SPDX-License-Identifier: MPL-2.0
-
 use core::arch::{asm, global_asm};
 
 use crate::{

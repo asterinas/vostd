@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 pub(super) use context_table::RootTable;
 pub(crate) use second_stage::IommuPtConfig;
 use spin::Once;

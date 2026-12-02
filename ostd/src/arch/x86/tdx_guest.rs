@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use tdx_guest::{
     TdxTrapFrame, shared_mask,
     tdcall::{TdCallError, accept_page},

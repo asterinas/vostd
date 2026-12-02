@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use crate::{
     arch::device::io_port::{ReadWriteAccess, WriteOnlyAccess},
     info,

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use x86::msr::{IA32_FMASK, IA32_LSTAR, IA32_STAR, wrmsr};
 use x86_64::{VirtAddr, registers::control::Cr2};
 

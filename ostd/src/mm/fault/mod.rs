@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Page fault handling.
 //!
 //! This module manages a handler that can address page faults occurring in the kernel due to
@@ -12,7 +11,6 @@
 //!
 //! [`FallibleVmRead::read_fallible`]: super::FallibleVmRead::read_fallible
 //! [`FallibleVmWrite::write_fallible`]: super::FallibleVmWrite::write_fallible
-
 mod ex_table;
 
 /* Enable with the user-space page fault path, which needs

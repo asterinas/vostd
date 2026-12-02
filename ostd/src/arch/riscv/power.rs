@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Power management.
-
 use crate::power::ExitCode;
 
 /// Attempts to power off the system using an architecture-specific mechanism.

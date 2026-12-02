@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use crate::{Error, irq::DisabledLocalIrqGuard, prelude::*};
 
 /// Enters VMX operation using the supplied VMXON region.

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! The IOMMU support.
-
 // Set this module's log prefix for `ostd::log`.
 macro_rules! __log_prefix {
     () => {

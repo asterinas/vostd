@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Power management.
-
 use fdt::{Fdt, node::FdtNode};
 use int_to_c_enum::TryFromInt;
 use spin::Once;

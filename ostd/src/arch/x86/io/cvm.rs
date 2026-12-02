@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! I/O memory utilities for confidential VMs.
-
 use super::io_mem::read_once;
 use crate::{
     arch::mm::__memcpy_fallible,

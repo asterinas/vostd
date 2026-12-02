@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! CPU execution context control.
-
 use alloc::boxed::Box;
 use core::{arch::global_asm, fmt::Debug};
 

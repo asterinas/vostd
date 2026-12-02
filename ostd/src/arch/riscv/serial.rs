@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! The console I/O.
-
 use core::fmt;
 
 use spin::Once;

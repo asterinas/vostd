@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Four-level Intel extended page tables with tracked 4-KiB backing frames.
-
 use crate::mm::{
     Paddr, PageProperty, PagingConstsTrait, PagingLevel, PodOnce,
     page_prop::{CachePolicy, PageFlags, PageTableFlags, PrivilegedPageFlags as PrivFlags},

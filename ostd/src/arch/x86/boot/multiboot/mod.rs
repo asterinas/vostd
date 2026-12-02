@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use super::ToEarlyBootInfo;
 use crate::{
     boot::{

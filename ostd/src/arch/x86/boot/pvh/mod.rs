@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! The PVH boot protocol supporting module.
 //!
 //! PVH is the direct boot protocol implemented by most modern virtual machine
@@ -11,7 +10,6 @@
 //! Reference:
 //! <https://xenbits.xen.org/docs/unstable/misc/pvh.html>
 //! <https://github.com/xen-project/xen/blob/staging-4.19/xen/include/public/arch-x86/hvm/start_info.h>
-
 use core::ffi::CStr;
 
 use int_to_c_enum::TryFromInt;

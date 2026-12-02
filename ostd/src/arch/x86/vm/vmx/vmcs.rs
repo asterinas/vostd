@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 use alloc::collections::BTreeMap;
 use core::{
     cell::{RefCell, RefMut},
