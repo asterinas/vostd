@@ -1,21 +1,29 @@
 // SPDX-License-Identifier: MPL-2.0
 //! External contracts for the miniz_oxide payload codecs.
+use ::miniz_oxide::inflate::{DecompressError, TINFLStatus};
 use alloc::vec::Vec;
 use vstd::{bytes::spec_u32_to_le_bytes, prelude::*};
 
 verus! {
 
 #[verifier::external_type_specification]
-pub struct ExInflateStatus(::miniz_oxide::inflate::TINFLStatus);
+pub struct ExInflateStatus(TINFLStatus);
 
 #[verifier::external_type_specification]
-pub struct ExDecompressError(::miniz_oxide::inflate::DecompressError);
+pub struct ExDecompressError(DecompressError);
 
 pub uninterp spec fn raw_decoded(stream: Seq<u8>) -> Option<Seq<u8>>;
 
 pub uninterp spec fn zlib_decoded(stream: Seq<u8>) -> Option<Seq<u8>>;
 
 pub uninterp spec fn crc32(plain: Seq<u8>) -> u32;
+
+pub open spec fn deflate_capacity_fits(input_len: nat) -> bool {
+    let max_blocks = input_len / (31 * 1024 + 1) + 1;
+    let max_output_len = max_blocks * ((64 * 1024 * 13) / 10);
+    &&& max_blocks <= u32::MAX
+    &&& 2 * (max_output_len + 29) <= isize::MAX
+}
 
 pub open spec fn gzip_header() -> Seq<u8> {
     seq![0x1fu8, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff]
@@ -50,6 +58,8 @@ pub assume_specification[ ::miniz_oxide::deflate::compress_to_vec ](
     input: &[u8],
     level: u8,
 ) -> (out: Vec<u8>)
+    requires
+        deflate_capacity_fits(input@.len()),
     ensures
         forall|tail: Seq<u8>| #[trigger] raw_decoded(out@ + tail) == Some(input@),
 ;
@@ -58,6 +68,8 @@ pub assume_specification[ ::miniz_oxide::deflate::compress_to_vec_zlib ](
     input: &[u8],
     level: u8,
 ) -> (out: Vec<u8>)
+    requires
+        deflate_capacity_fits(input@.len()),
     ensures
         zlib_decoded(out@) == Some(input@),
         level == 6 ==> has_zlib_prefix(out@),
@@ -80,23 +92,29 @@ pub open spec fn inflate_capacity_fits(input_len: nat, output_len: nat) -> bool 
 /// These result contracts describe normal returns. Available heap space depends on the caller.
 pub assume_specification[ ::miniz_oxide::inflate::decompress_to_vec ](input: &[u8]) -> (r: Result<
     Vec<u8>,
-    ::miniz_oxide::inflate::DecompressError,
+    DecompressError,
 >)
+    requires
+        inflate_capacity_fits(input@.len(), 8 * 258 * input@.len()) || (raw_decoded(
+            input@,
+        ) matches Some(plain) && inflate_capacity_fits(input@.len(), plain.len())),
     ensures
         match r {
             Ok(v) => raw_decoded(input@) == Some(v@),
-            Err(e) => raw_decoded(input@) is None && e.status
-                != ::miniz_oxide::inflate::TINFLStatus::Done,
+            Err(e) => raw_decoded(input@) is None && e.status != TINFLStatus::Done,
         },
 ;
 
 pub assume_specification[ ::miniz_oxide::inflate::decompress_to_vec_zlib ](input: &[u8]) -> (r:
-    Result<Vec<u8>, ::miniz_oxide::inflate::DecompressError>)
+    Result<Vec<u8>, DecompressError>)
+    requires
+        inflate_capacity_fits(input@.len(), 8 * 258 * input@.len()) || (zlib_decoded(
+            input@,
+        ) matches Some(plain) && inflate_capacity_fits(input@.len(), plain.len())),
     ensures
         match r {
             Ok(v) => zlib_decoded(input@) == Some(v@),
-            Err(e) => zlib_decoded(input@) is None && e.status
-                != ::miniz_oxide::inflate::TINFLStatus::Done,
+            Err(e) => zlib_decoded(input@) is None && e.status != TINFLStatus::Done,
         },
 ;
 

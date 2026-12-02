@@ -2,7 +2,7 @@
 //! This module is used to compress kernel ELF.
 use vstd::{prelude::*, string::is_ascii_spec_bytes};
 use vstd_extra::external::miniz_oxide::{
-    gzip_encoding, gzip_footer, gzip_header, raw_decoded, zlib_encoding,
+    deflate_capacity_fits, gzip_encoding, gzip_footer, gzip_header, raw_decoded, zlib_encoding,
 };
 
 use std::{
@@ -90,6 +90,8 @@ impl From<&OsStr> for PayloadEncoding {
 
 /// Encoding the kernel ELF using the provided format.
 #[verus_spec(result =>
+    requires
+        !(encoding is Raw) ==> deflate_capacity_fits(kernel@.len()),
     ensures
         match encoding {
             PayloadEncoding::Raw => result@ == kernel@,
@@ -106,7 +108,10 @@ pub fn encode_kernel(kernel: Vec<u8>, encoding: PayloadEncoding) -> Vec<u8> {
 }
 
 /// Compress the input data to a vector, using the specified compression level (0-10), and with a gzip wrapper.
-#[verus_spec(out => ensures gzip_encoding(input@, out@))]
+#[verus_spec(out =>
+    requires deflate_capacity_fits(input@.len()),
+    ensures gzip_encoding(input@, out@),
+)]
 fn compress_to_vec_gzip(input: &[u8], level: u8) -> Vec<u8> {
     // `miniz_oxide` does not produce the gzip wrapper, so build it manually:
     // the fixed 10-byte header, the raw DEFLATE body, then the CRC32 and the
