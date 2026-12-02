@@ -4,7 +4,11 @@
 
 use vstd::{
     prelude::*,
-    std_specs::{convert::TryFromSpecImpl, iter::IteratorSpec},
+    std_specs::{
+        cmp::PartialEqSpecImpl,
+        convert::{FromSpecImpl, TryFromSpecImpl},
+        iter::{IteratorSpec, group_iter_axioms},
+    },
 };
 
 // pub use current::PinCurrentCpu;
@@ -44,6 +48,7 @@ impl CpuId {
     }
 }
 
+#[verus_verify]
 impl From<CpuId> for u32 {
     fn from(cpu_id: CpuId) -> Self {
         cpu_id.0
@@ -59,7 +64,7 @@ pub struct CpuIdFromIntError;
 impl TryFrom<usize> for CpuId {
     type Error = CpuIdFromIntError;
 
-     #[verus_spec(ret =>
+    #[verus_spec(ret =>
         ensures
             ret matches Ok(id) ==> id@ == raw_id && cpu_count() > raw_id,
             cpu_count() > raw_id ==> ret is Ok,
@@ -108,14 +113,25 @@ static mut NUM_CPUS: u32 = 1;
             #[trigger] IteratorSpec::remaining(&ret)[i]@ == i,
 )]
 pub fn all_cpus() -> impl Iterator<Item = CpuId> {
-    (0..num_cpus()).map(|raw_id| {
-        // SAFETY: The raw ID is smaller than `num_cpus()`.
-        unsafe { CpuId::new_unchecked(raw_id as u32) }
-    })
+    proof! {
+        broadcast use { axiom_cpu_count_bounds, group_iter_axioms };
+    }
+    (0..num_cpus()).map(
+        #[verus_spec(ret: CpuId =>
+            requires raw_id < cpu_count(),
+            ensures ret@ == raw_id,
+        )]
+        |raw_id| {
+            // SAFETY: The raw ID is smaller than `num_cpus()`.
+            unsafe { CpuId::new_unchecked(raw_id as u32) }
+        },
+    )
 }
 
 mod set {
-    use super::{CpuId, num_cpus};
+    use vstd::prelude::*;
+
+    use super::{CpuId, axiom_cpu_count_bounds, cpu_count, num_cpus};
     use crate::util::id_set::{AtomicIdSet, Id, IdSet};
 
     /// A set of CPU IDs.
@@ -124,16 +140,33 @@ mod set {
     /// A set of CPU IDs, with support for concurrent access.
     pub type AtomicCpuSet = AtomicIdSet<CpuId>;
 
+    verus! {
     // SAFETY: `CpuId`s and the integers within 0 to `num_cpus` (exclusive)
     // have 1:1 mapping.
     unsafe impl Id for CpuId {
+        open spec fn cardinality_spec() -> u32 {
+            cpu_count() as u32
+        }
+
         unsafe fn new_unchecked(raw_id: u32) -> Self {
+            proof {
+                broadcast use axiom_cpu_count_bounds;
+            }
             Self(raw_id)
         }
 
         fn cardinality() -> u32 {
+            proof {
+                broadcast use axiom_cpu_count_bounds;
+            }
             num_cpus() as u32
         }
+
+        proof fn lemma_id_requirements(tracked &self) {
+            broadcast use axiom_cpu_count_bounds;
+            use_type_invariant(self);
+        }
+    }
     }
 }
 
@@ -348,6 +381,26 @@ impl TryFromSpecImpl<usize> for CpuId {
         } else {
             Err(arbitrary())
         }
+    }
+}
+
+impl FromSpecImpl<CpuId> for u32 {
+    closed spec fn obeys_from_spec() -> bool {
+        true
+    }
+
+    closed spec fn from_spec(cpu_id: CpuId) -> u32 {
+        cpu_id.0
+    }
+}
+
+impl PartialEqSpecImpl for CpuId {
+    closed spec fn obeys_eq_spec() -> bool {
+        true
+    }
+
+    closed spec fn eq_spec(&self, other: &Self) -> bool {
+        self == other
     }
 }
 

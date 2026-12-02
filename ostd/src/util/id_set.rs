@@ -124,6 +124,7 @@ pub unsafe trait Id: Copy + Clone + Debug + Eq + Into<u32> + PartialEq {
     ;
 
     /// Returns an [`usize`] from the [`Id`]'s corresponding [`u32`].
+    #[verifier::when_used_as_spec(as_usize_spec)]
     fn as_usize(self) -> usize
         returns
             self.into_spec() as usize,
@@ -134,14 +135,19 @@ pub unsafe trait Id: Copy + Clone + Debug + Eq + Into<u32> + PartialEq {
         Into::<u32>::into(self) as usize
     }
 
+    open spec fn as_usize_spec(self) -> usize {
+        self.into_spec() as usize
+    }
+
     /// Establishes the raw-number bounds and equality requirements for this ID.
-    proof fn lemma_id_requirements(self)
+    /// The tracked borrow lets implementations use the ID's type invariant.
+    proof fn lemma_id_requirements(tracked &self)
         ensures
             Self::obeys_into_spec(),
-            self.into_spec() < Self::cardinality(),
+            (*self).into_spec() < Self::cardinality(),
             Self::obeys_eq_spec(),
             forall|other: Self|
-                self.into_spec() == other.into_spec() <==> #[trigger] self.eq_spec(&other),
+                (*self).into_spec() == other.into_spec() <==> #[trigger] self.eq_spec(&other),
     ;
 }
 
@@ -988,7 +994,7 @@ unsafe impl<const C: u32> Id for MockId<C> {
         C
     }
 
-    proof fn lemma_id_requirements(self) {
+    proof fn lemma_id_requirements(tracked &self) {
         assume(self.0 < C);
     }
 }
