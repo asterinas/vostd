@@ -4,14 +4,15 @@
 
 use core::{marker::PhantomData, mem::ManuallyDrop, ptr::NonNull};
 
-use bitvec::prelude::{bitvec, BitVec};
+use bitvec::prelude::{BitVec, bitvec};
 
 use super::{AnyStorage, CpuLocal};
 use crate::{
-    cpu::{all_cpus, num_cpus, CpuId, PinCurrentCpu},
-    mm::{paddr_to_vaddr, FrameAllocOptions, Segment, Vaddr, PAGE_SIZE},
-    trap::irq::DisabledLocalIrqGuard,
     Result,
+    cpu::{CpuId, PinCurrentCpu, all_cpus, num_cpus},
+    irq::DisabledLocalIrqGuard,
+    mm::{FrameAllocOptions, HasPaddr, PAGE_SIZE, Segment, Vaddr, paddr_to_vaddr},
+    util::id_set::Id,
 };
 
 /// A dynamically-allocated storage for a CPU-local variable of type `T`.
@@ -41,7 +42,12 @@ unsafe impl<T> AnyStorage<T> for DynamicStorage<T> {
         let va = bsp_va + cpu_id.as_usize() * CHUNK_SIZE;
         va as *mut T
     }
+}
 
+impl<T> DynamicStorage<T> {
+    /// Gets the `mut` pointer for the object on a target CPU.
+    ///
+    /// This method is intended for use when initializing or dropping the storage.
     fn get_mut_ptr_on_target(&mut self, cpu: CpuId) -> *mut T {
         self.get_ptr_on_target(cpu).cast_mut()
     }
@@ -112,7 +118,7 @@ impl<T> CpuLocal<T, DynamicStorage<T>> {
 const CHUNK_SIZE: usize = PAGE_SIZE;
 
 /// Footer metadata to describe a `SSTable`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct DynCpuLocalMeta;
 crate::impl_frame_meta_for!(DynCpuLocalMeta);
 
@@ -135,7 +141,7 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
             .alloc_segment_with(total_chunk_size.div_ceil(PAGE_SIZE), |_| DynCpuLocalMeta)?;
 
         let num_items = CHUNK_SIZE / ITEM_SIZE;
-        const { assert!(CHUNK_SIZE % ITEM_SIZE == 0) };
+        const { assert!(CHUNK_SIZE.is_multiple_of(ITEM_SIZE)) };
 
         Ok(Self {
             segment: ManuallyDrop::new(segment),
@@ -145,7 +151,7 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
 
     /// Returns a pointer to the local chunk owned by the BSP.
     fn start_vaddr(&self) -> Vaddr {
-        paddr_to_vaddr(self.segment.start_paddr())
+        paddr_to_vaddr(self.segment.paddr())
     }
 
     /// Allocates a CPU-local object from the chunk, and
@@ -156,11 +162,9 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
         &mut self,
         init_values: &mut impl FnMut(CpuId) -> T,
     ) -> Option<CpuLocal<T, DynamicStorage<T>>> {
-        const {
-            assert!(ITEM_SIZE.is_power_of_two());
-            assert!(core::mem::size_of::<T>() <= ITEM_SIZE);
-            assert!(core::mem::align_of::<T>() <= ITEM_SIZE);
-        }
+        assert!(ITEM_SIZE.is_power_of_two());
+        assert!(size_of::<T>() <= ITEM_SIZE);
+        assert!(align_of::<T>() <= ITEM_SIZE);
 
         let index = self.bitmap.first_zero()?;
         self.bitmap.set(index, true);
@@ -199,7 +203,7 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
     pub fn try_dealloc<T>(
         &mut self,
         mut cpu_local: CpuLocal<T, DynamicStorage<T>>,
-    ) -> core::result::Result<(), CpuLocal<T, DynamicStorage<T>>> {
+    ) -> Result<(), CpuLocal<T, DynamicStorage<T>>> {
         let Some(index) = self.get_item_index(&cpu_local) else {
             return Err(cpu_local);
         };

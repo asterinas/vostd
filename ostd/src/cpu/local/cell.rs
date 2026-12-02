@@ -2,10 +2,10 @@
 
 //! The implementation of CPU-local variables that have inner mutability.
 
-use core::cell::UnsafeCell;
+use core::{cell::UnsafeCell, fmt};
 
 use super::{__cpu_local_end, __cpu_local_start, single_instr::*};
-use crate::arch;
+use crate::{arch, mm::PAGE_SIZE};
 
 /// Defines an inner-mutable CPU-local variable.
 ///
@@ -15,6 +15,10 @@ use crate::arch;
 /// operations on the same CPU-local cell variable may access different objects
 /// since the task may live on different CPUs.
 ///
+/// The alignment of the type of each variable must not exceed
+/// [`PAGE_SIZE`](crate::mm::PAGE_SIZE). Otherwise, the definition does not
+/// compile.
+///
 /// # Example
 ///
 /// ```rust
@@ -22,28 +26,28 @@ use crate::arch;
 ///
 /// cpu_local_cell! {
 ///     static FOO: u32 = 1;
-///     pub static BAR: *const usize = core::ptr::null();
+///     pub static BAR: usize = 0;
 /// }
 ///
 /// fn not_an_atomic_function() {
-///     let bar_var: usize = 1;
-///     BAR.store(&bar_var as *const _);
-///     // Note that the value of `BAR` here doesn't nessarily equal to the address
-///     // of `bar_var`, since the task may be preempted and moved to another CPU.
+///     BAR.store(1);
+///     // Note that the value of `BAR` here doesn't necessarily equal to `1`,
+///     // since the task may be preempted and moved to another CPU.
 ///     // You can avoid this by disabling interrupts (and preemption, if needed).
 ///     println!("BAR VAL: {:?}", BAR.load());
 ///
-///     let _irq_guard = ostd::trap::irq::disable_local_irq();
-///     println!("1st FOO VAL: {:?}", FOO.load());
+///     let _irq_guard = ostd::irq::disable_local();
+///     let first_foo = FOO.load();
 ///     // No surprises here, the two accesses must result in the same value.
-///     println!("2nd FOO VAL: {:?}", FOO.load());
+///     assert_eq!(FOO.load(), first_foo);
 /// }
 /// ```
 #[macro_export]
 macro_rules! cpu_local_cell {
     ($( $(#[$attr:meta])* $vis:vis static $name:ident: $t:ty = $init:expr; )*) => {
         $(
-            #[link_section = ".cpu_local"]
+            // SAFETY: This is properly handled in the linker script.
+            #[unsafe(link_section = ".cpu_local")]
             $(#[$attr])* $vis static $name: $crate::cpu::local::CpuLocalCell<$t> = {
                 let val = $init;
                 // SAFETY: The CPU local variable instantiated is statically
@@ -91,6 +95,10 @@ impl<T: 'static> CpuLocalCell<T> {
     /// behavior is undefined.
     #[doc(hidden)]
     pub const unsafe fn __new(val: T) -> Self {
+        // The copies of the `.cpu_local` section for the APs are only
+        // page-aligned (see `copy_bsp_for_ap`), so an object keeps its
+        // alignment on the APs only if the alignment is at most `PAGE_SIZE`.
+        const { assert!(align_of::<T>() <= PAGE_SIZE) };
         Self(UnsafeCell::new(val))
     }
 
@@ -114,26 +122,28 @@ impl<T: 'static> CpuLocalCell<T> {
 
         let offset = {
             let bsp_va = self as *const _ as usize;
-            let bsp_base = __cpu_local_start as usize;
+            let bsp_base = __cpu_local_start as *const () as usize;
             // The implementation should ensure that the CPU-local object resides in the `.cpu_local`.
-            debug_assert!(bsp_va + core::mem::size_of::<T>() <= __cpu_local_end as usize);
+            debug_assert!(bsp_va + size_of::<T>() <= __cpu_local_end as *const () as usize);
 
-            bsp_va - bsp_base as usize
+            bsp_va - bsp_base
         };
 
         let local_base = arch::cpu::local::get_base() as usize;
         let local_va = local_base + offset;
 
         // A sanity check about the alignment.
-        debug_assert_eq!(local_va % core::mem::align_of::<T>(), 0);
+        debug_assert_eq!(local_va % align_of::<T>(), 0);
 
         local_va as *mut T
     }
 }
 
-// SAFETY: At any given time, only one task can access the inner value T
-// of a cpu-local variable even if `T` is not `Sync`.
-unsafe impl<T: 'static> Sync for CpuLocalCell<T> {}
+// SAFETY: At any given time, only one task can access the inner value `T` of a
+// CPU-local variable, so `T` does not have to be `Sync`. However, a value stored
+// by one task can be obtained by another task, which may run on a different CPU.
+// Therefore, `T` must be `Send`.
+unsafe impl<T: Send + 'static> Sync for CpuLocalCell<T> {}
 
 // Prevent valid instances of CpuLocalCell from being copied to any memory
 // area outside the `.cpu_local` section.
@@ -155,11 +165,11 @@ impl<T: 'static + SingleInstructionAddAssign<T>> CpuLocalCell<T> {
     /// Note that this memory operation will not be elided or reordered by the
     /// compiler since it is a black-box.
     pub fn add_assign(&'static self, rhs: T) {
-        let offset = self as *const _ as usize - __cpu_local_start as usize;
+        let offset = self as *const _ as usize - __cpu_local_start as *const () as usize;
         // SAFETY: The CPU-local object is defined in the `.cpu_local` section,
         // so the pointer to the object is valid. And the reference is never shared.
         unsafe {
-            T::add_assign(offset as *mut T, rhs);
+            T::add_assign(offset, rhs);
         }
     }
 }
@@ -172,11 +182,11 @@ impl<T: 'static + SingleInstructionSubAssign<T>> CpuLocalCell<T> {
     /// Note that this memory operation will not be elided or reordered by the
     /// compiler since it is a black-box.
     pub fn sub_assign(&'static self, rhs: T) {
-        let offset = self as *const _ as usize - __cpu_local_start as usize;
+        let offset = self as *const _ as usize - __cpu_local_start as *const () as usize;
         // SAFETY: The CPU-local object is defined in the `.cpu_local` section,
         // so the pointer to the object is valid. And the reference is never shared.
         unsafe {
-            T::sub_assign(offset as *mut T, rhs);
+            T::sub_assign(offset, rhs);
         }
     }
 }
@@ -187,11 +197,11 @@ impl<T: 'static + SingleInstructionBitAndAssign<T>> CpuLocalCell<T> {
     /// Note that this memory operation will not be elided or reordered by the
     /// compiler since it is a black-box.
     pub fn bitand_assign(&'static self, rhs: T) {
-        let offset = self as *const _ as usize - __cpu_local_start as usize;
+        let offset = self as *const _ as usize - __cpu_local_start as *const () as usize;
         // SAFETY: The CPU-local object is defined in the `.cpu_local` section,
         // so the pointer to the object is valid. And the reference is never shared.
         unsafe {
-            T::bitand_assign(offset as *mut T, rhs);
+            T::bitand_assign(offset, rhs);
         }
     }
 }
@@ -202,11 +212,11 @@ impl<T: 'static + SingleInstructionBitOrAssign<T>> CpuLocalCell<T> {
     /// Note that this memory operation will not be elided or reordered by the
     /// compiler since it is a black-box.
     pub fn bitor_assign(&'static self, rhs: T) {
-        let offset = self as *const _ as usize - __cpu_local_start as usize;
+        let offset = self as *const _ as usize - __cpu_local_start as *const () as usize;
         // SAFETY: The CPU-local object is defined in the `.cpu_local` section,
         // so the pointer to the object is valid. And the reference is never shared.
         unsafe {
-            T::bitor_assign(offset as *mut T, rhs);
+            T::bitor_assign(offset, rhs);
         }
     }
 }
@@ -217,11 +227,11 @@ impl<T: 'static + SingleInstructionBitXorAssign<T>> CpuLocalCell<T> {
     /// Note that this memory operation will not be elided or reordered by the
     /// compiler since it is a black-box.
     pub fn bitxor_assign(&'static self, rhs: T) {
-        let offset = self as *const _ as usize - __cpu_local_start as usize;
+        let offset = self as *const _ as usize - __cpu_local_start as *const () as usize;
         // SAFETY: The CPU-local object is defined in the `.cpu_local` section,
         // so the pointer to the object is valid. And the reference is never shared.
         unsafe {
-            T::bitxor_assign(offset as *mut T, rhs);
+            T::bitxor_assign(offset, rhs);
         }
     }
 }
@@ -232,10 +242,10 @@ impl<T: 'static + SingleInstructionLoad> CpuLocalCell<T> {
     /// Note that this memory operation will not be elided or reordered by the
     /// compiler since it is a black-box.
     pub fn load(&'static self) -> T {
-        let offset = self as *const _ as usize - __cpu_local_start as usize;
+        let offset = self as *const _ as usize - __cpu_local_start as *const () as usize;
         // SAFETY: The CPU-local object is defined in the `.cpu_local` section,
         // so the pointer to the object is valid.
-        unsafe { T::load(offset as *const T) }
+        unsafe { T::load(offset) }
     }
 }
 
@@ -245,11 +255,71 @@ impl<T: 'static + SingleInstructionStore> CpuLocalCell<T> {
     /// Note that this memory operation will not be elided or reordered by the
     /// compiler since it is a black-box.
     pub fn store(&'static self, val: T) {
-        let offset = self as *const _ as usize - __cpu_local_start as usize;
+        let offset = self as *const _ as usize - __cpu_local_start as *const () as usize;
         // SAFETY: The CPU-local object is defined in the `.cpu_local` section,
         // so the pointer to the object is valid. And the reference is never shared.
         unsafe {
-            T::store(offset as *mut T, val);
+            T::store(offset, val);
         }
+    }
+}
+
+/// A raw pointer that can be stored in a [`CpuLocalCell`].
+///
+/// Raw pointers are not `Send`, so they cannot be the inner value of a
+/// [`CpuLocalCell`] directly. This wrapper retains their single-instruction
+/// load and store operations.
+#[repr(transparent)]
+pub(crate) struct CpuLocalPtr<T>(*const T);
+
+impl<T> CpuLocalPtr<T> {
+    /// Creates a new instance from a raw pointer.
+    pub(crate) const fn new(ptr: *const T) -> Self {
+        Self(ptr)
+    }
+
+    /// Creates a new instance with a null pointer.
+    pub(crate) const fn null() -> Self {
+        Self(core::ptr::null())
+    }
+
+    /// Returns the raw pointer.
+    pub(crate) const fn as_ptr(self) -> *const T {
+        self.0
+    }
+}
+
+impl<T> Clone for CpuLocalPtr<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for CpuLocalPtr<T> {}
+
+impl<T> fmt::Debug for CpuLocalPtr<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("CpuLocalPtr").field(&self.0).finish()
+    }
+}
+
+// SAFETY: Transferring a raw pointer between tasks is harmless by itself.
+// Dereferencing it requires `unsafe`, whose caller must ensure that the access
+// is free of data races.
+unsafe impl<T> Send for CpuLocalPtr<T> {}
+
+impl<T> SingleInstructionLoad for CpuLocalPtr<T> {
+    unsafe fn load(offset: usize) -> Self {
+        // SAFETY: `CpuLocalPtr<T>` has the same layout as `*const T`, and the
+        // caller upholds the safety requirements.
+        Self(unsafe { <*const T as SingleInstructionLoad>::load(offset) })
+    }
+}
+
+impl<T> SingleInstructionStore for CpuLocalPtr<T> {
+    unsafe fn store(offset: usize, val: Self) {
+        // SAFETY: `CpuLocalPtr<T>` has the same layout as `*const T`, and the
+        // caller upholds the safety requirements.
+        unsafe { <*const T as SingleInstructionStore>::store(offset, val.0) };
     }
 }
