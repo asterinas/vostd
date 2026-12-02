@@ -426,7 +426,7 @@ impl<T: TreeNodeValue<L>, const N: usize, const L: usize> TreeNode<T, N, L> {
             final(self).children() == old(self).children().update(i, Some(*final(ret))),
     {
         match self.children.tracked_borrow_mut(i) {
-            Some(ref mut node) => node,
+            Some(node) => node,
             None => proof_from_false(),
         }
     }

@@ -39,7 +39,7 @@ use core::{ops::Range, sync::atomic::Ordering};
 use crate::{
     Error,
     arch::mm::{PageTableEntry, PagingConsts, current_page_table_paddr},
-    cpu::{AtomicCpuSet, CpuSet, PinCurrentCpu},
+    cpu::{AtomicCpuSet, CpuSet /*PinCurrentCpu*/},
     // cpu_local_cell,
     mm::{
         AnyUFrameMeta, Frame, MAX_USERSPACE_VADDR, PageProperty, PagingLevel, UFrame, VmReader,
@@ -570,7 +570,6 @@ impl<'rcu> Cursor<'rcu> {
         self.0.find_next(len)
     }
 
-    // [FIXED] BUG FOUND BY FV: missing panic documentation. https://github.com/asterinas/asterinas/pull/3007
     /// Jumps to the virtual address.
     ///
     /// If the target address is out of the range, this method will return `Err`.
@@ -736,7 +735,6 @@ impl<'a> CursorMut<'a> {
         self.pt_cursor.find_next(len)
     }
 
-    // [FIXED] BUG FOUND BY FV: missing panic documentation. https://github.com/asterinas/asterinas/pull/3007
     /// Jump to the virtual address.
     ///
     /// This is the same as [`Cursor::jump`].

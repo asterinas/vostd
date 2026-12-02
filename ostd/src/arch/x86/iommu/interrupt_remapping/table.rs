@@ -228,6 +228,7 @@ impl Debug for IrtEntry {
 }
 
 bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug)]
     /// Interrupt Remapping Table Entry Flags for Remapped Interrupts.
     pub struct IrtEntryFlags: u32{
         /// Present bit
