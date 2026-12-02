@@ -63,12 +63,13 @@
 //! Violating this invariant—e.g., running the same task on two CPUs concurrently—
 //! can have catastrophic consequences,
 //! as the task's stack and internal state may be corrupted by concurrent modifications.
-// mod fifo_scheduler;
+mod fifo_scheduler;
 pub mod info;
 #[cfg(feature = "irc11")]
 mod thread_view;
-use spin::Once;
+use vstd::prelude::{Seq, SpecOrd, old, verus, verus_verify};
 
+use spin::Once;
 // use super::{preempt::cpu_local, processor, Task};
 use super::Task;
 // use crate::{
@@ -117,6 +118,8 @@ pub trait Scheduler<T = Task>: Sync + Send {
     /// Gets a mutable access to the local runqueue of the current CPU.
     fn mut_local_rq_with(&self, f: &mut dyn FnMut(&mut dyn LocalRunQueue<T>));
 }
+
+verus! {
 
 /// A per-CPU, local runqueue.
 ///
@@ -318,8 +321,22 @@ pub trait Scheduler<T = Task>: Sync + Send {
 /// }
 /// ```
 pub trait LocalRunQueue<T = Task> {
+    spec fn current_spec(&self) -> Option<Arc<T>>;
+
+    spec fn queue_spec(&self) -> Seq<Arc<T>>;
+
+    spec fn pick_next_spec(&self) -> Option<(Arc<T>, Seq<Arc<T>>)>;
+
+    spec fn has_next_task(&self) -> bool;
+
     /// Gets the current runnable task.
-    fn current(&self) -> Option<&Arc<T>>;
+    fn current(&self) -> (ret: Option<&Arc<T>>)
+        ensures
+            self.current_spec() == match ret {
+                Some(task) => Some(*task),
+                None => None,
+            },
+    ;
 
     /// Updates the current runnable task's scheduling statistics and
     /// potentially its position in the runqueue.
@@ -327,7 +344,14 @@ pub trait LocalRunQueue<T = Task> {
     /// The return value of this method indicates whether an invocation of `pick_next` should be followed
     /// to find another task to replace the current one.
     #[must_use]
-    fn update_current(&mut self, flags: UpdateFlags) -> bool;
+    fn update_current(&mut self, flags: UpdateFlags) -> (ret: bool)
+        ensures
+            ret ==> final(self).has_next_task(),
+            old(self).queue_spec().len() == 0 ==> !ret,
+            old(self).queue_spec().len() > 0 && (flags is Wait || (!(flags is Tick) && old(
+                self,
+            ).current_spec() is None)) ==> ret,
+    ;
 
     /// Picks the next runnable task.
     ///
@@ -341,7 +365,17 @@ pub trait LocalRunQueue<T = Task> {
     /// this method will only be invoked by OSTD after a call to `update_current` returns true.
     /// In case that this contract is broken by the caller,
     /// the implementer is free to exhibit any undesirable or incorrect behaviors, include panicking.
-    fn pick_next(&mut self) -> &Arc<T> {
+    fn pick_next(&mut self) -> (ret: &Arc<T>)
+        requires
+            old(self).has_next_task(),
+        ensures
+            old(self).pick_next_spec() == Some((*ret, final(self).queue_spec())),
+            old(self).queue_spec().contains(*ret),
+            final(self).current_spec() == Some(*ret),
+            old(self).current_spec() matches Some(previous) ==> final(self).queue_spec().contains(
+                previous,
+            ),
+    {
         self.try_pick_next().unwrap()
     }
 
@@ -351,7 +385,24 @@ pub trait LocalRunQueue<T = Task> {
     /// If such a task can be picked, then this task supersedes the current task and
     /// the new the method returns a reference to the new "current" task.
     /// If the "old" current task presents, then it is still runnable and thus remains in the runqueue.
-    fn try_pick_next(&mut self) -> Option<&Arc<T>>;
+    fn try_pick_next(&mut self) -> (ret: Option<&Arc<T>>)
+        ensures
+            old(self).has_next_task() ==> ret is Some,
+            match ret {
+                Some(task) => {
+                    &&& old(self).pick_next_spec() == Some((*task, final(self).queue_spec()))
+                    &&& old(self).queue_spec().contains(*task)
+                    &&& final(self).current_spec() == Some(*task)
+                    &&& (old(self).current_spec() matches Some(previous)
+                        ==> final(self).queue_spec().contains(previous))
+                },
+                None => {
+                    &&& old(self).pick_next_spec() is None
+                    &&& final(self).current_spec() == old(self).current_spec()
+                    &&& final(self).queue_spec() == old(self).queue_spec()
+                },
+            },
+    ;
 
     /// Removes the current runnable task from runqueue.
     ///
@@ -360,6 +411,7 @@ pub trait LocalRunQueue<T = Task> {
     fn dequeue_current(&mut self) -> Option<Arc<T>>;
 }
 
+} // verus!
 /// Possible triggers of an `enqueue` action.
 #[derive(PartialEq, Copy, Clone)]
 pub enum EnqueueFlags {
@@ -370,6 +422,7 @@ pub enum EnqueueFlags {
 }
 
 /// Possible triggers of an `update_current` action.
+#[verus_verify]
 #[derive(PartialEq, Copy, Clone)]
 pub enum UpdateFlags {
     /// Timer interrupt.
