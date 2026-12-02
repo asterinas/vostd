@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
+
 //! Registers and their definition used by IOMMU.
+
 mod capability;
 mod command;
 mod extended_cap;
@@ -9,12 +11,11 @@ mod status;
 use core::ptr::NonNull;
 
 use bit_field::BitField;
-pub use capability::{Capability, CapabilitySagaw};
+pub(super) use capability::{Capability, CapabilitySagaw};
 use command::GlobalCommand;
 use extended_cap::ExtendedCapability;
-pub use extended_cap::ExtendedCapabilityFlags;
+pub(super) use extended_cap::ExtendedCapabilityFlags;
 use invalidation::InvalidationRegisters;
-use log::debug;
 use spin::Once;
 use status::GlobalStatus;
 use volatile::{
@@ -37,13 +38,14 @@ use crate::{
         },
         kernel::acpi::dmar::{Dmar, Remapping},
     },
+    debug,
     io::IoMemAllocatorBuilder,
     mm::{PAGE_SIZE, paddr_to_vaddr},
     sync::{LocalIrqDisabled, SpinLock},
 };
 
-#[derive(Debug, Clone, Copy)]
-pub struct IommuVersion {
+#[derive(Clone, Copy, Debug)]
+pub(super) struct IommuVersion {
     major: u8,
     minor: u8,
 }
@@ -51,20 +53,20 @@ pub struct IommuVersion {
 impl IommuVersion {
     /// Major version number
     #[expect(dead_code)]
-    pub fn major(&self) -> u8 {
+    pub(super) fn major(&self) -> u8 {
         self.major
     }
 
     /// Minor version number
     #[expect(dead_code)]
-    pub fn minor(&self) -> u8 {
+    pub(super) fn minor(&self) -> u8 {
         self.minor
     }
 }
 
 /// Important registers used by IOMMU.
 #[derive(Debug)]
-pub struct IommuRegisters {
+pub(super) struct IommuRegisters {
     version: VolatileRef<'static, u32, ReadOnly>,
     capability: VolatileRef<'static, u64, ReadOnly>,
     extended_capability: VolatileRef<'static, u64, ReadOnly>,
@@ -81,7 +83,7 @@ pub struct IommuRegisters {
 impl IommuRegisters {
     /// Reads the version of IOMMU
     #[expect(dead_code)]
-    pub fn read_version(&self) -> IommuVersion {
+    pub(super) fn read_version(&self) -> IommuVersion {
         let version = self.version.as_ptr().read();
         IommuVersion {
             major: version.get_bits(4..8) as u8,
@@ -90,17 +92,17 @@ impl IommuRegisters {
     }
 
     /// Reads the capability of IOMMU
-    pub fn read_capability(&self) -> Capability {
+    pub(super) fn read_capability(&self) -> Capability {
         Capability::new(self.capability.as_ptr().read())
     }
 
     /// Reads the extended Capability of IOMMU
-    pub fn read_extended_capability(&self) -> ExtendedCapability {
+    pub(super) fn read_extended_capability(&self) -> ExtendedCapability {
         ExtendedCapability::new(self.extended_capability.as_ptr().read())
     }
 
     /// Reads the global Status of IOMMU
-    pub fn read_global_status(&self) -> GlobalStatus {
+    pub(super) fn read_global_status(&self) -> GlobalStatus {
         GlobalStatus::from_bits_truncate(self.global_status.as_ptr().read())
     }
 
@@ -138,32 +140,6 @@ impl IommuRegisters {
         // Enable Interrupt Remapping
         self.write_global_command(GlobalCommand::IRE, true);
         while !self.read_global_status().contains(GlobalStatus::IRES) {}
-
-        // Invalidate interrupt cache
-        if self.read_global_status().contains(GlobalStatus::QIES) {
-            let mut queue = QUEUE.get().unwrap().lock();
-
-            // Construct global invalidation of interrupt cache and invalidation wait.
-            queue.append_descriptor(InterruptEntryCache::global_invalidation().0);
-            let tail = queue.tail();
-            self.invalidate
-                .queue_tail
-                .as_mut_ptr()
-                .write((tail << 4) as u64);
-            while (self.invalidate.queue_head.as_ptr().read() >> 4) + 1 == tail as u64 {}
-
-            // We need to set the interrupt flag so that the `Invalidation Completion Status Register` can report the completion status.
-            queue.append_descriptor(InvalidationWait::with_interrupt_flag().0);
-            self.invalidate
-                .queue_tail
-                .as_mut_ptr()
-                .write((queue.tail() << 4) as u64);
-
-            // Wait for completion
-            while self.invalidate.completion_status.as_ptr().read() == 0 {}
-        } else {
-            self.global_invalidation()
-        }
 
         // Disable Compatibility format interrupts
         if self.read_global_status().contains(GlobalStatus::CFIS) {
@@ -211,9 +187,44 @@ impl IommuRegisters {
 
         self.invalidate.queue_addr.as_mut_ptr().write(write_value);
 
-        // Enable Queued invalidation
+        // Enable queued invalidation
         self.write_global_command(GlobalCommand::QIE, true);
         while !self.read_global_status().contains(GlobalStatus::QIES) {}
+
+        // Clear the Invalidation Completion Status Register
+        self.invalidate.completion_status.as_mut_ptr().write(1);
+    }
+
+    // Invalidates Interrupt-remapping cache.
+    pub(super) fn invalidate_interrupt_cache(&mut self) {
+        if !self.read_global_status().contains(GlobalStatus::QIES) {
+            self.global_invalidation();
+            return;
+        }
+
+        let mut queue = QUEUE.get().unwrap().lock();
+
+        // Currently, we don't support asynchronous processing in the queue. Therefore, when we
+        // lock the queue, we know that it is empty and that the Invalidation Completion Status
+        // Register has been cleared.
+
+        // Construct an Interrupt Entry Cache Invalidate Descriptor.
+        queue.append_descriptor(InterruptEntryCache::global_invalidation().0);
+        // Construct an Invalidation Wait Descriptor. We need to set the interrupt flag so that the
+        // Invalidation Completion Status Register can report the completion status.
+        queue.append_descriptor(InvalidationWait::with_interrupt_flag().0);
+
+        // Update the queue tail.
+        let tail = queue.tail();
+        self.invalidate
+            .queue_tail
+            .as_mut_ptr()
+            .write((tail << 4) as u64);
+
+        // Wait for completion.
+        while self.invalidate.completion_status.as_ptr().read() == 0 {}
+        // Clear the Invalidation Completion Status Register.
+        self.invalidate.completion_status.as_mut_ptr().write(1);
     }
 
     fn global_invalidation(&mut self) {
@@ -273,7 +284,7 @@ impl IommuRegisters {
             })
             .expect("no DRHD structure found in the DMAR table");
         assert_ne!(base_address, 0, "IOMMU address should not be zero");
-        debug!("IOMMU base address: {:#x?}", base_address);
+        debug!("base address: {:#x?}", base_address);
 
         io_mem_builder.remove(base_address as usize..(base_address as usize + PAGE_SIZE));
         let base = NonNull::new(paddr_to_vaddr(base_address as usize) as *mut u8).unwrap();
@@ -304,10 +315,10 @@ impl IommuRegisters {
             }
         };
 
-        debug!("IOMMU registers:{:#x?}", iommu_regs);
-        debug!("IOMMU capability:{:#x?}", iommu_regs.read_capability());
+        debug!("registers: {:#x?}", iommu_regs);
+        debug!("capability: {:#x?}", iommu_regs.read_capability());
         debug!(
-            "IOMMU extend capability:{:#x?}",
+            "extend capability: {:#x?}",
             iommu_regs.read_extended_capability()
         );
 

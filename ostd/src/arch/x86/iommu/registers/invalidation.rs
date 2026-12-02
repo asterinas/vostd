@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
+
 //! Invalidation-related registers
+
 use core::ptr::NonNull;
 
 use volatile::{
@@ -10,21 +12,21 @@ use volatile::{
 use super::ExtendedCapability;
 
 #[derive(Debug)]
-pub struct InvalidationRegisters {
-    pub(super) queue_head: VolatileRef<'static, u64, ReadOnly>,
-    pub(super) queue_tail: VolatileRef<'static, u64, ReadWrite>,
-    pub(super) queue_addr: VolatileRef<'static, u64, ReadWrite>,
+pub(super) struct InvalidationRegisters {
+    pub _queue_head: VolatileRef<'static, u64, ReadOnly>,
+    pub queue_tail: VolatileRef<'static, u64, ReadWrite>,
+    pub queue_addr: VolatileRef<'static, u64, ReadWrite>,
 
-    pub(super) completion_status: VolatileRef<'static, u32, ReadWrite>,
-    pub(super) _completion_event_control: VolatileRef<'static, u32, ReadWrite>,
-    pub(super) _completion_event_data: VolatileRef<'static, u32, ReadWrite>,
-    pub(super) _completion_event_addr: VolatileRef<'static, u32, ReadWrite>,
-    pub(super) _completion_event_upper_addr: VolatileRef<'static, u32, ReadWrite>,
+    pub completion_status: VolatileRef<'static, u32, ReadWrite>,
+    pub _completion_event_control: VolatileRef<'static, u32, ReadWrite>,
+    pub _completion_event_data: VolatileRef<'static, u32, ReadWrite>,
+    pub _completion_event_addr: VolatileRef<'static, u32, ReadWrite>,
+    pub _completion_event_upper_addr: VolatileRef<'static, u32, ReadWrite>,
 
-    pub(super) _queue_error_record: VolatileRef<'static, u64, ReadOnly>,
+    pub _queue_error_record: VolatileRef<'static, u64, ReadOnly>,
 
-    pub(super) _invalidate_address: VolatileRef<'static, u64, WriteOnly>,
-    pub(super) iotlb_invalidate: VolatileRef<'static, u64, ReadWrite>,
+    pub _invalidate_address: VolatileRef<'static, u64, WriteOnly>,
+    pub iotlb_invalidate: VolatileRef<'static, u64, ReadWrite>,
 }
 
 impl InvalidationRegisters {
@@ -49,7 +51,7 @@ impl InvalidationRegisters {
         // SAFETY: The safety is upheld by the caller and the correctness of the capability value.
         unsafe {
             Self {
-                queue_head: VolatileRef::new_read_only(base.add(0x80).cast::<u64>()),
+                _queue_head: VolatileRef::new_read_only(base.add(0x80).cast::<u64>()),
                 queue_tail: VolatileRef::new(base.add(0x88).cast::<u64>()),
                 queue_addr: VolatileRef::new(base.add(0x90).cast::<u64>()),
                 completion_status: VolatileRef::new(base.add(0x9C).cast::<u32>()),

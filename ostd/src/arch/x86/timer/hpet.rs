@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+
 use alloc::vec::Vec;
 use core::ptr::NonNull;
 
@@ -10,9 +11,12 @@ use volatile::{
 };
 
 use crate::{
-    arch::kernel::{IRQ_CHIP, MappedIrqLine, acpi::get_acpi_tables},
+    arch::{
+        irq::{IRQ_CHIP, MappedIrqLine},
+        kernel::acpi::get_acpi_tables,
+    },
+    irq::IrqLine,
     mm::paddr_to_vaddr,
-    trap::irq::IrqLine,
 };
 
 static HPET_INSTANCE: Once<Hpet> = Once::new();
@@ -26,8 +30,8 @@ const OFFSET_MAIN_COUNTER_VALUE_REGISTER: usize = 0x0F0;
 #[expect(dead_code)]
 const HPET_FREQ: usize = 1_000_000_000_000_000;
 
-#[derive(Debug)]
 #[repr(C)]
+#[derive(Debug)]
 struct HpetTimerRegister {
     configuration_and_capabilities_register: u32,
     timer_comparator_value_register: u32,
@@ -104,37 +108,37 @@ impl Hpet {
     }
 
     #[expect(dead_code)]
-    pub fn hardware_rev(&self) -> u8 {
+    fn hardware_rev(&self) -> u8 {
         (self.information_register.as_ptr().read() & 0xFF) as u8
     }
 
     #[expect(dead_code)]
-    pub fn num_comparators(&self) -> u8 {
+    fn num_comparators(&self) -> u8 {
         ((self.information_register.as_ptr().read() & 0x1F00) >> 8) as u8 + 1
     }
 
     #[expect(dead_code)]
-    pub fn main_counter_is_64bits(&self) -> bool {
+    fn main_counter_is_64bits(&self) -> bool {
         (self.information_register.as_ptr().read() & 0x2000) != 0
     }
 
     #[expect(dead_code)]
-    pub fn legacy_irq_capable(&self) -> bool {
+    fn legacy_irq_capable(&self) -> bool {
         (self.information_register.as_ptr().read() & 0x8000) != 0
     }
 
     #[expect(dead_code)]
-    pub fn pci_vendor_id(&self) -> u16 {
+    fn pci_vendor_id(&self) -> u16 {
         ((self.information_register.as_ptr().read() & 0xFFFF_0000) >> 16) as u16
     }
 }
 
 /// HPET init, need to init IOAPIC before init this function
 #[expect(dead_code)]
-pub fn init() -> Result<(), AcpiError> {
+pub(super) fn init() -> Result<(), AcpiError> {
     let tables = get_acpi_tables().unwrap();
 
-    let hpet_info = HpetInfo::new(&tables)?;
+    let hpet_info = HpetInfo::new(tables)?;
     assert_ne!(hpet_info.base_address, 0, "HPET address should not be zero");
 
     let base = NonNull::new(paddr_to_vaddr(hpet_info.base_address) as *mut u8).unwrap();
