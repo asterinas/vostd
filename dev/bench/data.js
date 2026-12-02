@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796193441880,
+  "lastUpdate": 1796195985752,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -16860,6 +16860,96 @@ window.BENCHMARK_DATA = {
             "value": 1172105,
             "unit": "rlimit",
             "extra": "smt-run=311ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "85332676+Je5s1e@users.noreply.github.com",
+            "name": "Chao",
+            "username": "Je5s1e"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "76d05f599c6174ae8b2f20d32d430859508918e0",
+          "message": "Refine review skill structural checks and evidence handling (#965)\n\n* Refine review skill structural checks and evidence handling\n\n* Remove ripgrep requirement from review instructions\n\n* Trim duplicated helper guidelines from review skill\n\n* Streamline structural review instructions",
+          "timestamp": "2026-12-02T15:08:07+08:00",
+          "tree_id": "1ac45ffeadb9029ff66b99549e746ec4ddbf6d4d",
+          "url": "https://github.com/asterinas/vostd/commit/76d05f599c6174ae8b2f20d32d430859508918e0"
+        },
+        "date": 1796195985318,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1070713935,
+            "unit": "rlimit",
+            "extra": "verified=4996 errors=0 smt-run=275,195ms wall=218,062ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 323200194,
+            "unit": "rlimit",
+            "extra": "smt-run=95,814ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 151741979,
+            "unit": "rlimit",
+            "extra": "smt-run=35,516ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 100009762,
+            "unit": "rlimit",
+            "extra": "smt-run=14,976ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25123617,
+            "unit": "rlimit",
+            "extra": "smt-run=3,061ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8696581,
+            "unit": "rlimit",
+            "extra": "smt-run=1,808ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 7914703,
+            "unit": "rlimit",
+            "extra": "smt-run=1,248ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3166116,
+            "unit": "rlimit",
+            "extra": "smt-run=755ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=597ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1910601,
+            "unit": "rlimit",
+            "extra": "smt-run=620ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1172105,
+            "unit": "rlimit",
+            "extra": "smt-run=299ms"
           }
         ]
       }
