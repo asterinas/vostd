@@ -59,8 +59,8 @@ mod coverage;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub use ostd_macros::{
-    global_frame_allocator, global_heap_allocator, global_heap_allocator_slot_map, main,
-    panic_handler,
+    early_cmdline_parser, global_frame_allocator, global_heap_allocator,
+    global_heap_allocator_slot_map, main, panic_handler,
 };
 pub use ostd_pod::Pod;
 
@@ -86,13 +86,16 @@ unsafe fn init() {
     // and after memory regions are initialized.
     unsafe { mm::frame::allocator::init_early_allocator() };
 
+    let early_cmdline = boot::parse_early_cmdline();
+
     #[cfg(target_arch = "x86_64")]
     arch::if_tdx_enabled!({
     } else {
-        arch::serial::init();
+        // SAFETY: This function is called only once on the BSP.
+        unsafe { arch::serial::init(&early_cmdline) };
     });
     #[cfg(not(target_arch = "x86_64"))]
-    arch::serial::init();
+    arch::serial::init(&early_cmdline);
 
     logger::init();
 
@@ -121,7 +124,8 @@ unsafe fn init() {
 
     #[cfg(target_arch = "x86_64")]
     arch::if_tdx_enabled!({
-        arch::serial::init();
+        // SAFETY: This function is called only once on the BSP.
+        unsafe { arch::serial::init(&early_cmdline) };
     });
 
     smp::init();
