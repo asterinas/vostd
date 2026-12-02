@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! External contracts for the miniz_oxide payload codecs.
+use vstd::{bytes::spec_u32_to_le_bytes, prelude::*};
+
 use ::miniz_oxide::inflate::{DecompressError, TINFLStatus};
 use alloc::vec::Vec;
-use vstd::{bytes::spec_u32_to_le_bytes, prelude::*};
 
 verus! {
 
