@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
+
 #![feature(proc_macro_span)]
 
 use proc_macro::TokenStream;
 use quote::quote;
-use rand::{Rng, distr::Alphanumeric};
-use syn::{Expr, Ident, ItemFn, parse_macro_input};
+use rand::{distributions::Alphanumeric, Rng};
+use syn::{parse_macro_input, Expr, Ident, ItemFn};
 
 /// A macro attribute to mark the kernel entry point.
 ///
@@ -167,7 +168,7 @@ pub fn global_heap_allocator_slot_map(_attr: TokenStream, item: TokenStream) -> 
     // Rewrite the input `const fn __any_name__(layout: Layout) -> Option<SlotInfo> { ... }` to
     // `const extern "Rust" fn __GLOBAL_HEAP_SLOT_INFO_FROM_LAYOUT(layout: Layout) -> Option<SlotInfo> { ... }`.
     // Reject if the input is not a `const fn`.
-    let item = parse_macro_input!(item as ItemFn);
+    let item = parse_macro_input!(item as syn::ItemFn);
     assert!(
         item.sig.constness.is_some(),
         "the annotated function must be `const`"
@@ -175,6 +176,41 @@ pub fn global_heap_allocator_slot_map(_attr: TokenStream, item: TokenStream) -> 
 
     quote!(
         #[export_name = "__GLOBAL_HEAP_SLOT_INFO_FROM_LAYOUT"]
+        #item
+    )
+    .into()
+}
+
+/// A macro attribute to register a parser for early command line arguments.
+///
+/// The attributed function will be used to parse the early command line
+/// arguments. The function takes a single parameter of type `&str` and
+/// returns an `EarlyCmdline` struct.
+///
+/// Note that the function will be called during an early boot stage. It
+/// must not cause soundness issues even if OSTD has not been fully initialized
+/// (e.g., the heap may be unavailable). OSDK enforces this by only allowing
+/// the function to be `const`.
+#[proc_macro_attribute]
+pub fn early_cmdline_parser(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(item as ItemFn);
+    let fn_name = &item.sig.ident;
+
+    // Reject if the input is not a `const fn`.
+    assert!(
+        item.sig.constness.is_some(),
+        "the annotated function must be `const`"
+    );
+
+    quote!(
+        // SAFETY: The name does not collide with other symbols.
+        #[unsafe(no_mangle)]
+        const extern "Rust" fn __early_cmdline_parser(
+            cmdline: &str,
+        ) -> ::ostd::boot::EarlyCmdline {
+            #fn_name(cmdline)
+        }
+
         #item
     )
     .into()
@@ -264,7 +300,7 @@ pub fn ktest(_attr: TokenStream, item: TokenStream) -> TokenStream {
     );
 
     // Generate a random identifier to avoid name conflicts.
-    let fn_id: String = rand::rng()
+    let fn_id: String = rand::thread_rng()
         .sample_iter(&Alphanumeric)
         .take(8)
         .map(char::from)
