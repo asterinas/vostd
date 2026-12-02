@@ -39,7 +39,7 @@ use core::{ops::Range, sync::atomic::Ordering};
 use crate::{
     Error,
     arch::mm::{PageTableEntry, PagingConsts, current_page_table_paddr},
-    cpu::{AtomicCpuSet, CpuSet, PinCurrentCpu},
+    cpu::{AtomicCpuSet, CpuSet /*PinCurrentCpu*/},
     // cpu_local_cell,
     mm::{
         AnyUFrameMeta, Frame, MAX_USERSPACE_VADDR, PageProperty, PagingLevel, UFrame, VmReader,
