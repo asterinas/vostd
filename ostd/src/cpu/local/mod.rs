@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+
 //! CPU local storage.
 //!
 //! This module provides a mechanism to define CPU-local objects. Users can
@@ -28,6 +29,7 @@
 //!    in memory in the order of the CPU IDs. A dynamically-allocated CPU-local
 //!    object can be allocated by occupying the same offset in each per-CPU
 //!    memory chunk.
+
 // This module also, provide CPU-local cell objects that have inner mutability.
 //
 // The difference between statically-allocated CPU-local objects (defined by
@@ -35,6 +37,7 @@
 // [`crate::cpu_local_cell!`]) is that the CPU-local objects can be shared
 // across CPUs. While through a CPU-local cell object you can only access the
 // value on the current CPU, therefore enabling inner mutability without locks.
+
 mod cell;
 mod dyn_cpu_local;
 mod static_cpu_local;
@@ -45,6 +48,7 @@ use core::{alloc::Layout, marker::PhantomData, ops::Deref};
 
 use align_ext::AlignExt;
 pub use cell::CpuLocalCell;
+pub(crate) use cell::CpuLocalPtr;
 pub use dyn_cpu_local::DynCpuLocalChunk;
 use dyn_cpu_local::DynamicStorage;
 use spin::Once;
@@ -52,18 +56,19 @@ use static_cpu_local::StaticStorage;
 
 use super::CpuId;
 use crate::{
+    irq::DisabledLocalIrqGuard,
     mm::{PAGE_SIZE, Paddr, frame::allocator, paddr_to_vaddr},
-    trap::irq::DisabledLocalIrqGuard,
+    util::id_set::Id,
 };
 
 /// Dynamically-allocated CPU-local objects.
 pub type DynamicCpuLocal<T> = CpuLocal<T, DynamicStorage<T>>;
 
 /// Statically-allocated CPU-local objects.
-pub type StaticCpuLocal<T> = CpuLocal<T, static_cpu_local::StaticStorage<T>>;
+pub type StaticCpuLocal<T> = CpuLocal<T, StaticStorage<T>>;
 
 // These symbols are provided by the linker script.
-extern "C" {
+unsafe extern "C" {
     fn __cpu_local_start();
     fn __cpu_local_end();
 }
@@ -84,11 +89,6 @@ pub unsafe trait AnyStorage<T> {
 
     /// Gets the `const` pointer for the object on a target CPU.
     fn get_ptr_on_target(&self, cpu: CpuId) -> *const T;
-
-    /// Gets the `mut` pointer for the object on a target CPU.
-    ///
-    /// This method is intended for use when initializing or dropping the storage.
-    fn get_mut_ptr_on_target(&mut self, cpu: CpuId) -> *mut T;
 }
 
 /// A CPU-local variable for type `T`, backed by a storage of type `S`.
@@ -144,10 +144,9 @@ pub struct CpuLocalDerefGuard<'a, T: 'static, S: AnyStorage<T>> {
     guard: &'a DisabledLocalIrqGuard,
 }
 
-impl<'a, T: 'static, S: AnyStorage<T>> Deref for CpuLocalDerefGuard<'a, T, S> {
-    type Target = T;
-
-    fn deref(&self) -> &'a Self::Target {
+impl<'a, T: 'static, S: AnyStorage<T>> CpuLocalDerefGuard<'a, T, S> {
+    /// Dereferences `self` to get a reference to `T` with the lifetime `'a`.
+    pub fn deref_target(&self) -> &'a T {
         is_used::debug_set_true();
 
         let ptr = self.cpu_local.storage.get_ptr_on_current(self.guard);
@@ -156,6 +155,14 @@ impl<'a, T: 'static, S: AnyStorage<T>> Deref for CpuLocalDerefGuard<'a, T, S> {
         // (due to `self.guard`), and no one will mutably borrow it, so
         // creating an immutable borrow here is valid.
         unsafe { &*ptr }
+    }
+}
+
+impl<'a, T: 'static, S: AnyStorage<T>> Deref for CpuLocalDerefGuard<'a, T, S> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        self.deref_target()
     }
 }
 
@@ -170,15 +177,11 @@ unsafe impl<T: Send + 'static> Send for CpuLocal<T, DynamicStorage<T>> {}
 
 // Implement `!Copy` and `!Clone` for `CpuLocal` to ensure memory safety:
 // - Prevent valid instances of `CpuLocal<T, StaticStorage<T>>` from being copied
-// to any memory areas outside the `.cpu_local` section.
+//   to any memory areas outside the `.cpu_local` section.
 // - Prevent multiple valid instances of `CpuLocal<T, DynamicStorage<T>>` from
-// referring to the same CPU-local object, avoiding double deallocation.
+//   referring to the same CPU-local object, avoiding double deallocation.
 impl<T: 'static, S: AnyStorage<T>> !Copy for CpuLocal<T, S> {}
 impl<T: 'static, S: AnyStorage<T>> !Clone for CpuLocal<T, S> {}
-
-// In general, it does not make any sense to send instances of static `CpuLocal`
-// to other tasks as they should live on other CPUs to make sending useful.
-impl<T: 'static> !Send for CpuLocal<T, StaticStorage<T>> {}
 
 /// The static CPU-local areas for APs.
 static CPU_LOCAL_STORAGES: Once<&'static [Paddr]> = Once::new();
@@ -206,7 +209,7 @@ pub(crate) unsafe fn copy_bsp_for_ap(num_cpus: usize) {
 
     // Allocate a region to store the pointers to the CPU-local storage segments.
     let res = {
-        let size = core::mem::size_of::<Paddr>()
+        let size = size_of::<Paddr>()
             .checked_mul(num_aps)
             .unwrap()
             .align_up(PAGE_SIZE);
@@ -223,8 +226,8 @@ pub(crate) unsafe fn copy_bsp_for_ap(num_cpus: usize) {
         unsafe { core::slice::from_raw_parts_mut(ptr, num_aps) }
     };
 
-    let bsp_base_va = __cpu_local_start as usize;
-    let bsp_end_va = __cpu_local_end as usize;
+    let bsp_base_va = __cpu_local_start as *const () as usize;
+    let bsp_end_va = __cpu_local_end as *const () as usize;
 
     // Allocate the CPU-local storage segments for APs.
     for res_addr_mut in res.iter_mut() {
@@ -289,23 +292,24 @@ mod is_used {
     //!
     //! [`copy_bsp_for_ap`]: super::copy_bsp_for_ap
 
-    cfg_if::cfg_if! {
-        if #[cfg(debug_assertions)] {
+    cfg_select! {
+        debug_assertions => {
             use core::sync::atomic::{AtomicBool, Ordering};
 
             static IS_USED: AtomicBool = AtomicBool::new(false);
 
-            pub fn debug_set_true() {
+            pub(super) fn debug_set_true() {
                 IS_USED.store(true, Ordering::Relaxed);
             }
 
-            pub fn debug_assert_false() {
+            pub(super) fn debug_assert_false() {
                 debug_assert!(!IS_USED.load(Ordering::Relaxed));
             }
-        } else {
-            pub fn debug_set_true() {}
+        }
+        _ => {
+            pub(super) fn debug_set_true() {}
 
-            pub fn debug_assert_false() {}
+            pub(super) fn debug_assert_false() {}
         }
     }
 }
@@ -317,11 +321,11 @@ mod test {
     use ostd_macros::ktest;
 
     #[ktest]
-    fn test_cpu_local() {
+    fn cpu_local() {
         crate::cpu_local! {
             static FOO: RefCell<usize> = RefCell::new(1);
         }
-        let irq_guard = crate::trap::irq::disable_local();
+        let irq_guard = crate::irq::disable_local();
         let foo_guard = FOO.get_with(&irq_guard);
         assert_eq!(*foo_guard.borrow(), 1);
         *foo_guard.borrow_mut() = 2;
@@ -330,11 +334,11 @@ mod test {
     }
 
     #[ktest]
-    fn test_cpu_local_cell() {
+    fn cpu_local_cell() {
         crate::cpu_local_cell! {
             static BAR: usize = 3;
         }
-        let _guard = crate::trap::irq::disable_local();
+        let _guard = crate::irq::disable_local();
         assert_eq!(BAR.load(), 3);
         BAR.store(4);
         assert_eq!(BAR.load(), 4);

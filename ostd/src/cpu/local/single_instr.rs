@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+
 //! Extensions for CPU-local types that allows single-instruction operations.
 //!
 //! For some per-CPU objects, fetching or modifying the values of them can be
@@ -25,6 +26,7 @@
 //! address from multiple CPUs produces undefined behavior.
 //!
 //! [`CpuLocalCell`]: crate::cpu::local::CpuLocalCell
+
 /// An interface for architecture-specific single-instruction add operation.
 pub trait SingleInstructionAddAssign<Rhs = Self> {
     /// Adds a value to the per-CPU object.
@@ -34,14 +36,14 @@ pub trait SingleInstructionAddAssign<Rhs = Self> {
     /// # Safety
     ///
     /// Please refer to the module-level documentation of [`self`].
-    unsafe fn add_assign(offset: *mut Self, rhs: Rhs);
+    unsafe fn add_assign(offset: usize, rhs: Rhs);
 }
 
 impl<T: num_traits::WrappingAdd + Copy> SingleInstructionAddAssign<T> for T {
-    default unsafe fn add_assign(offset: *mut Self, rhs: T) {
-        let _guard = crate::trap::irq::disable_local();
+    default unsafe fn add_assign(offset: usize, rhs: T) {
+        let _guard = crate::irq::disable_local();
         let base = crate::arch::cpu::local::get_base() as usize;
-        let addr = (base + offset as usize) as *mut Self;
+        let addr = (base + offset) as *mut Self;
         // SAFETY:
         // 1. `addr` represents the address of a CPU-local variable.
         // 2. The variable is only accessible in the current CPU, is
@@ -60,14 +62,14 @@ pub trait SingleInstructionSubAssign<Rhs = Self> {
     /// # Safety
     ///
     /// Please refer to the module-level documentation of [`self`].
-    unsafe fn sub_assign(offset: *mut Self, rhs: Rhs);
+    unsafe fn sub_assign(offset: usize, rhs: Rhs);
 }
 
 impl<T: num_traits::WrappingSub + Copy> SingleInstructionSubAssign<T> for T {
-    default unsafe fn sub_assign(offset: *mut Self, rhs: T) {
-        let _guard = crate::trap::irq::disable_local();
+    default unsafe fn sub_assign(offset: usize, rhs: T) {
+        let _guard = crate::irq::disable_local();
         let base = crate::arch::cpu::local::get_base() as usize;
-        let addr = (base + offset as usize) as *mut Self;
+        let addr = (base + offset) as *mut Self;
         // SAFETY: Same as `add_assign`.
         unsafe { addr.write(addr.read().wrapping_sub(&rhs)) };
     }
@@ -80,14 +82,14 @@ pub trait SingleInstructionBitOrAssign<Rhs = Self> {
     /// # Safety
     ///
     /// Please refer to the module-level documentation of [`self`].
-    unsafe fn bitor_assign(offset: *mut Self, rhs: Rhs);
+    unsafe fn bitor_assign(offset: usize, rhs: Rhs);
 }
 
 impl<T: core::ops::BitOr<Output = T> + Copy> SingleInstructionBitOrAssign<T> for T {
-    default unsafe fn bitor_assign(offset: *mut Self, rhs: T) {
-        let _guard = crate::trap::irq::disable_local();
+    default unsafe fn bitor_assign(offset: usize, rhs: T) {
+        let _guard = crate::irq::disable_local();
         let base = crate::arch::cpu::local::get_base() as usize;
-        let addr = (base + offset as usize) as *mut Self;
+        let addr = (base + offset) as *mut Self;
         // SAFETY: Same as `add_assign`.
         unsafe { addr.write(addr.read() | rhs) };
     }
@@ -100,14 +102,14 @@ pub trait SingleInstructionBitAndAssign<Rhs = Self> {
     /// # Safety
     ///
     /// Please refer to the module-level documentation of [`self`].
-    unsafe fn bitand_assign(offset: *mut Self, rhs: Rhs);
+    unsafe fn bitand_assign(offset: usize, rhs: Rhs);
 }
 
 impl<T: core::ops::BitAnd<Output = T> + Copy> SingleInstructionBitAndAssign<T> for T {
-    default unsafe fn bitand_assign(offset: *mut Self, rhs: T) {
-        let _guard = crate::trap::irq::disable_local();
+    default unsafe fn bitand_assign(offset: usize, rhs: T) {
+        let _guard = crate::irq::disable_local();
         let base = crate::arch::cpu::local::get_base() as usize;
-        let addr = (base + offset as usize) as *mut Self;
+        let addr = (base + offset) as *mut Self;
         // SAFETY: Same as `add_assign`.
         unsafe { addr.write(addr.read() & rhs) };
     }
@@ -120,14 +122,14 @@ pub trait SingleInstructionBitXorAssign<Rhs = Self> {
     /// # Safety
     ///
     /// Please refer to the module-level documentation of [`self`].
-    unsafe fn bitxor_assign(offset: *mut Self, rhs: Rhs);
+    unsafe fn bitxor_assign(offset: usize, rhs: Rhs);
 }
 
 impl<T: core::ops::BitXor<Output = T> + Copy> SingleInstructionBitXorAssign<T> for T {
-    default unsafe fn bitxor_assign(offset: *mut Self, rhs: T) {
-        let _guard = crate::trap::irq::disable_local();
+    default unsafe fn bitxor_assign(offset: usize, rhs: T) {
+        let _guard = crate::irq::disable_local();
         let base = crate::arch::cpu::local::get_base() as usize;
-        let addr = (base + offset as usize) as *mut Self;
+        let addr = (base + offset) as *mut Self;
         // SAFETY: Same as `add_assign`.
         unsafe { addr.write(addr.read() ^ rhs) };
     }
@@ -140,14 +142,14 @@ pub trait SingleInstructionLoad {
     /// # Safety
     ///
     /// Please refer to the module-level documentation of [`self`].
-    unsafe fn load(offset: *const Self) -> Self;
+    unsafe fn load(offset: usize) -> Self;
 }
 
 impl<T: Copy> SingleInstructionLoad for T {
-    default unsafe fn load(offset: *const Self) -> Self {
-        let _guard = crate::trap::irq::disable_local();
+    default unsafe fn load(offset: usize) -> Self {
+        let _guard = crate::irq::disable_local();
         let base = crate::arch::cpu::local::get_base() as usize;
-        let ptr = (base + offset as usize) as *const Self;
+        let ptr = (base + offset) as *const Self;
         // SAFETY: Same as `add_assign`.
         unsafe { ptr.read() }
     }
@@ -160,14 +162,14 @@ pub trait SingleInstructionStore {
     /// # Safety
     ///
     /// Please refer to the module-level documentation of [`self`].
-    unsafe fn store(offset: *mut Self, val: Self);
+    unsafe fn store(offset: usize, val: Self);
 }
 
 impl<T: Copy> SingleInstructionStore for T {
-    default unsafe fn store(offset: *mut Self, val: Self) {
-        let _guard = crate::trap::irq::disable_local();
+    default unsafe fn store(offset: usize, val: Self) {
+        let _guard = crate::irq::disable_local();
         let base = crate::arch::cpu::local::get_base() as usize;
-        let ptr = (base + offset as usize) as *mut Self;
+        let ptr = (base + offset) as *mut Self;
         // SAFETY: Same as `add_assign`.
         unsafe { ptr.write(val) };
     }
