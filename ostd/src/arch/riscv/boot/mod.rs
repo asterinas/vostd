@@ -2,7 +2,7 @@
 
 //! The RISC-V boot module defines the entrypoints of Asterinas.
 
-pub mod smp;
+pub(crate) mod smp;
 
 use core::arch::global_asm;
 
@@ -11,14 +11,14 @@ use spin::Once;
 
 use crate::{
     boot::{
-        memory_region::{MemoryRegion, MemoryRegionArray, MemoryRegionType},
         BootloaderAcpiArg, BootloaderFramebufferArg,
+        memory_region::{MemoryRegion, MemoryRegionArray, MemoryRegionType},
     },
     early_println,
     mm::paddr_to_vaddr,
 };
 
-global_asm!(include_str!("boot.S"));
+global_asm!(include_str!("bsp_boot.S"));
 
 /// The Flattened Device Tree of the platform.
 pub static DEVICE_TREE: Once<Fdt> = Once::new();
@@ -32,12 +32,14 @@ fn parse_kernel_commandline() -> &'static str {
 }
 
 fn parse_initramfs() -> Option<&'static [u8]> {
-    let Some((start, end)) = parse_initramfs_range() else {
-        return None;
-    };
+    let (start, end) = parse_initramfs_range()?;
 
     let base_va = paddr_to_vaddr(start);
     let length = end - start;
+    // SAFETY:
+    // 1. The initramfs is safe to read because of the contract with the loader.
+    // 2. We reserve the initramfs region in `parse_memory_regions`, so it will live as an immutable
+    //    reference for `'static`.
     Some(unsafe { core::slice::from_raw_parts(base_va as *const u8, length) })
 }
 
@@ -51,10 +53,12 @@ fn parse_framebuffer_info() -> Option<BootloaderFramebufferArg> {
     None
 }
 
-fn parse_memory_regions() -> MemoryRegionArray {
+fn parse_memory_regions(device_tree_paddr: usize) -> MemoryRegionArray {
     let mut regions = MemoryRegionArray::new();
 
-    for region in DEVICE_TREE.get().unwrap().memory().regions() {
+    let device_tree = DEVICE_TREE.get().unwrap();
+
+    for region in device_tree.memory().regions() {
         if region.size.unwrap_or(0) > 0 {
             regions
                 .push(MemoryRegion::new(
@@ -66,7 +70,20 @@ fn parse_memory_regions() -> MemoryRegionArray {
         }
     }
 
-    if let Some(node) = DEVICE_TREE.get().unwrap().find_node("/reserved-memory") {
+    for reservation in device_tree.memory_reservations() {
+        let size = reservation.size();
+        if size > 0 {
+            regions
+                .push(MemoryRegion::new(
+                    reservation.address() as usize,
+                    size,
+                    MemoryRegionType::Reserved,
+                ))
+                .unwrap();
+        }
+    }
+
+    if let Some(node) = device_tree.find_node("/reserved-memory") {
         for child in node.children() {
             if let Some(reg_iter) = child.reg() {
                 for region in reg_iter {
@@ -96,6 +113,15 @@ fn parse_memory_regions() -> MemoryRegionArray {
             .unwrap();
     }
 
+    // Add the device tree region.
+    regions
+        .push(MemoryRegion::new(
+            device_tree_paddr,
+            device_tree.total_size(),
+            MemoryRegionType::Module,
+        ))
+        .unwrap();
+
     regions.into_non_overlapping()
 }
 
@@ -106,16 +132,32 @@ fn parse_initramfs_range() -> Option<(usize, usize)> {
     Some((initrd_start, initrd_end))
 }
 
+static mut BOOTSTRAP_HART_ID: u32 = u32::MAX;
+
 /// The entry point of the Rust code portion of Asterinas.
-#[no_mangle]
-pub extern "C" fn riscv_boot(_hart_id: usize, device_tree_paddr: usize) -> ! {
+///
+/// `BOOTSTRAP_HART_ID` is initialized to be `hart_id` and accessible after calling this.
+///
+/// # Safety
+///
+/// - This function must be called only once at a proper timing in the BSP's boot assembly code.
+/// - The caller must follow C calling conventions and put the right arguments in registers.
+// SAFETY: The name does not collide with other symbols.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn riscv_boot(hart_id: usize, device_tree_paddr: usize) -> ! {
     early_println!("Enter riscv_boot");
 
+    // We will only write it once. Other processors will only read it.
+    // SAFETY: We don't create Rust references, so there are no aliasing problems. Other processors
+    // have not been booted yet, so there are no data races.
+    unsafe { BOOTSTRAP_HART_ID = hart_id as u32 };
+
     let device_tree_ptr = paddr_to_vaddr(device_tree_paddr) as *const u8;
-    let fdt = unsafe { fdt::Fdt::from_ptr(device_tree_ptr).unwrap() };
+    // SAFETY: The caller ensures the correctness of `device_tree_ptr`.
+    let fdt = unsafe { Fdt::from_ptr(device_tree_ptr).unwrap() };
     DEVICE_TREE.call_once(|| fdt);
 
-    use crate::boot::{call_ostd_main, EarlyBootInfo, EARLY_INFO};
+    use crate::boot::{EARLY_INFO, EarlyBootInfo, start_kernel};
 
     EARLY_INFO.call_once(|| EarlyBootInfo {
         bootloader_name: parse_bootloader_name(),
@@ -123,8 +165,10 @@ pub extern "C" fn riscv_boot(_hart_id: usize, device_tree_paddr: usize) -> ! {
         initramfs: parse_initramfs(),
         acpi_arg: parse_acpi_arg(),
         framebuffer_arg: parse_framebuffer_info(),
-        memory_regions: parse_memory_regions(),
+        memory_regions: parse_memory_regions(device_tree_paddr),
     });
 
-    call_ostd_main();
+    // SAFETY: The safety is guaranteed by the safety preconditions and the fact that we call it
+    // once after setting up necessary resources.
+    unsafe { start_kernel() };
 }

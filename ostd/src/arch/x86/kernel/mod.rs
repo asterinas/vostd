@@ -7,7 +7,8 @@
 
 pub(super) mod acpi;
 pub(super) mod apic;
-pub(super) mod irq;
+pub(super) mod kvm_clock;
 pub(super) mod tsc;
 
-pub use irq::{IrqChip, MappedIrqLine, IRQ_CHIP};
+pub use acpi::{ACPI_INFO, AcpiInfo};
+pub use kvm_clock::{PvclockTimeSnapshot, read_pvclock_time_snapshot, read_wall_clock_epoch};

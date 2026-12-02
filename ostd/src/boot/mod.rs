@@ -14,6 +14,7 @@ use alloc::{
     vec::Vec,
 };
 
+use log::LevelFilter;
 use memory_region::{MemoryRegion, MemoryRegionArray};
 use spin::Once;
 
@@ -91,6 +92,14 @@ pub(crate) struct EarlyBootInfo {
 
 /// The boot-time information.
 pub(crate) static EARLY_INFO: Once<EarlyBootInfo> = Once::new();
+
+/// Arguments consumed before the heap and console are initialized.
+pub struct EarlyCmdline {
+    /// The maximum log level. Defaults to debug.
+    pub log_level: LevelFilter,
+    /// Whether to initialize the early console. Defaults to true.
+    pub has_early_console: bool,
+}
 
 /// Initializes the boot information.
 ///

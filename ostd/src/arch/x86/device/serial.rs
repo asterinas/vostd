@@ -16,7 +16,7 @@ pub struct SerialPort {
     /// Data Register
     data: IoPort<u8, ReadWriteAccess>,
     /// Interrupt Enable Register
-    int_en: IoPort<u8, WriteOnlyAccess>,
+    int_en: IoPort<u8, ReadWriteAccess>,
     /// First In First Out Control Register
     fifo_ctrl: IoPort<u8, WriteOnlyAccess>,
     /// Line control Register
@@ -51,24 +51,40 @@ impl SerialPort {
         }
     }
 
-    /// Initializes the serial port.
+    /// Detects a legacy COM1 UART by checking the low four interrupt-enable bits.
+    pub(crate) fn probe(&self) -> bool {
+        const IER_ALL_INTR: u8 = 0x0F;
+        let saved_ier = self.int_en.read();
+
+        self.int_en.write(0x00);
+        let is_ok1 = self.int_en.read() & IER_ALL_INTR == 0;
+        self.int_en.write(IER_ALL_INTR);
+        let is_ok2 = self.int_en.read() & IER_ALL_INTR == IER_ALL_INTR;
+
+        self.int_en.write(saved_ier);
+        is_ok1 && is_ok2
+    }
+
+    /// Initializes the device.
+    ///
+    /// This will set the baud rate to 115200 bps and configure IRQs to trigger when new data is
+    /// received.
     pub fn init(&self) {
-        // Disable interrupts
+        // Divisor Latch Access Bit.
+        const DLAB: u8 = 0x80;
+
+        // Baud Rate: 115200 bps / divisor
+        self.line_ctrl.write(DLAB);
+        self.data.write(0x01);
         self.int_en.write(0x00);
-        // Enable DLAB
-        self.line_ctrl.write(0x80);
-        // Set maximum speed to 38400 bps by configuring DLL and DLM
-        self.data.write(0x03);
-        self.int_en.write(0x00);
-        // Disable DLAB and set data word length to 8 bits
+
+        // Line Control: 8-bit, no parity, one stop bit.
         self.line_ctrl.write(0x03);
-        // Enable FIFO, clear TX/RX queues and
-        // set interrupt watermark at 14 bytes
-        self.fifo_ctrl.write(0xC7);
-        // Mark data terminal ready, signal request to send
-        // and enable auxiliary output #2 (used as interrupt line for CPU)
+        // FIFO Control: Disabled.
+        self.fifo_ctrl.write(0x00);
+        // Modem Control: IRQs enabled, RTS/DSR set.
         self.modem_ctrl.write(0x0B);
-        // Enable interrupts
+        // Interrupt Enable: IRQs on received data.
         self.int_en.write(0x01);
     }
 
