@@ -86,8 +86,8 @@ impl ExTable {
     pub fn find_recovery_inst_addr(inst_addr: Vaddr) -> Option<Vaddr> {
         /* `read_table` isolates linker-symbol casts unsupported by Verus.
          * Origin Rust:
-         * let table_size =
-         *     (__ex_table_end as usize - __ex_table as usize) / core::mem::size_of::<ExTableItem>();
+         * let table_size = (__ex_table_end as *const () as usize - __ex_table as *const () as usize)
+         *     / size_of::<ExTableItem>();
          * // SAFETY: `__ex_table` is a static section consisting of `ExTableItem`.
          * let ex_table =
          *     unsafe { core::slice::from_raw_parts(__ex_table as *const ExTableItem, table_size) };
@@ -114,9 +114,6 @@ impl ExTable {
         None
     }
 }
-/* Isolates linker-symbol casts unsupported by Verus.
- * Origin Rust: <none; new executable code>
- */
 /// Trusted linker boundary: the section is non-null, aligned, initialized,
 /// readable and immutable for the kernel lifetime, and matches `table_model()`.
 /// Its bounds are ordered; its byte length is an entry-size multiple <= `isize::MAX`.
@@ -127,7 +124,8 @@ impl ExTable {
             (item.inst_addr, item.recovery_inst_addr)) == table_model(),
 )]
 fn read_table() -> &'static [ExTableItem] {
-    let table_size = (__ex_table_end as usize - __ex_table as usize) / size_of::<ExTableItem>();
+    let table_size = (__ex_table_end as *const () as usize - __ex_table as *const () as usize)
+        / size_of::<ExTableItem>();
     // SAFETY: `__ex_table` is a static section consisting of `ExTableItem`.
     let ex_table =
         unsafe { core::slice::from_raw_parts(__ex_table as *const ExTableItem, table_size) };

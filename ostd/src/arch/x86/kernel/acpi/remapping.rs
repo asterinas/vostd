@@ -29,8 +29,8 @@ verus! {
 ///
 /// A DRHD structure uniquely represents a remapping hardware unit present in the platform.
 /// There must be at least one instance of this structure for each PCI segment in the platform.
-#[derive(Debug, Clone)]
-pub struct Drhd {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Drhd {
     header: DrhdHeader,
     device_scopes: Vec<DeviceScope>,
 }
@@ -39,7 +39,7 @@ pub struct Drhd {
 #[verus_verify]
 impl Drhd {
     #[verus_verify(dual_spec)]
-    pub fn register_base_addr(&self) -> u64 {
+    pub(in crate::arch) fn register_base_addr(&self) -> u64 {
         self.header.register_base_addr
     }
 }
@@ -47,8 +47,8 @@ impl Drhd {
 verus! {
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct DrhdHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+pub(super) struct DrhdHeader {
     typ: u16,
     length: u16,
     flags: u8,
@@ -62,15 +62,15 @@ pub struct DrhdHeader {
 /// BIOS allocated reserved memory ranges that may be DMA targets.
 /// It may report each such reserved memory region through the RMRR structures, along
 /// with the devices that requires access to the specified reserved memory region.
-#[derive(Debug, Clone)]
-pub struct Rmrr {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Rmrr {
     header: RmrrHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct RmrrHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+pub(super) struct RmrrHeader {
     typ: u16,
     length: u16,
     reserved: u16,
@@ -83,15 +83,15 @@ pub struct RmrrHeader {
 ///
 /// This structure is applicable only for platforms supporting Device-TLBs as reported through the
 /// Extended Capability Register.
-#[derive(Debug, Clone)]
-pub struct Atsr {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Atsr {
     header: AtsrHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct AtsrHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+pub(super) struct AtsrHeader {
     typ: u16,
     length: u16,
     flags: u8,
@@ -104,37 +104,40 @@ pub struct AtsrHeader {
 /// It is applicable for platforms supporting non-uniform memory (NUMA),
 /// where Remapping hardware units spans across nodes.
 /// This optional structure provides the association between each Remapping hardware unit (identified
-/// by its espective Base Address) and the proximity domain to which that hardware unit belongs.
+/// by its respective Base Address) and the proximity domain to which that hardware unit belongs.
+// The derive needs explicit padding, and Verus cannot expand the macro's const offset_of! expressions.
+// Origin Rust: #[padding_struct]
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct Rhsa {
+#[derive(Clone, Copy, Debug, Pod)]
+pub(in crate::arch) struct Rhsa {
     typ: u16,
     length: u16,
     flags: u32,
     register_base_addr: u64,
     proximity_domain: u32,
+    _padding: [u8; 4],
 }
 
 /// ACPI Name-space Device Declaration (ANDD).
 ///
 /// An ANDD structure uniquely represents an ACPI name-space
 /// enumerated device capable of issuing DMA requests in the platform.
-#[derive(Debug, Clone)]
-pub struct Andd {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Andd {
     header: AnddHeader,
     acpi_object_name: String,
 }
 
 impl Andd {
     /// The characters of the ACPI object name.
-    pub closed spec fn acpi_object_name_spec(self) -> Seq<char> {
+    pub(super) closed spec fn acpi_object_name_spec(self) -> Seq<char> {
         self.acpi_object_name@
     }
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct AnddHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+pub(super) struct AnddHeader {
     typ: u16,
     length: u16,
     reserved: [u8; 3],
@@ -145,15 +148,15 @@ pub struct AnddHeader {
 ///
 /// The SATC reporting structure identifies devices that have address translation cache (ATC),
 /// as defined by the PCI Express Base Specification.
-#[derive(Debug, Clone)]
-pub struct Satc {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Satc {
     header: SatcHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct SatcHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+pub(super) struct SatcHeader {
     typ: u16,
     length: u16,
     flags: u8,
@@ -166,15 +169,15 @@ pub struct SatcHeader {
 /// The (SIDP) reporting structure identifies devices that have special
 /// properties and that may put restrictions on how system software must configure remapping
 /// structures that govern such devices in a platform where remapping hardware is enabled.
-#[derive(Debug, Clone)]
-pub struct Sidp {
+#[derive(Clone, Debug)]
+pub(in crate::arch) struct Sidp {
     header: SidpHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct SidpHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+pub(super) struct SidpHeader {
     typ: u16,
     length: u16,
     reserved: u16,
@@ -183,22 +186,22 @@ pub struct SidpHeader {
 
 /// The Device Scope Structure is made up of Device Scope Entries. Each Device Scope Entry may be
 /// used to indicate a PCI endpoint device
-#[derive(Debug, Clone)]
-pub struct DeviceScope {
+#[derive(Clone, Debug)]
+struct DeviceScope {
     header: DeviceScopeHeader,
     path: Vec<(u8, u8)>,
 }
 
 impl DeviceScope {
     /// The parsed path of the Device Scope Entry, as a sequence of byte pairs.
-    pub(crate) closed spec fn path_spec(self) -> Seq<(u8, u8)> {
+    pub(super) closed spec fn path_spec(self) -> Seq<(u8, u8)> {
         self.path@
     }
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod)]
-pub struct DeviceScopeHeader {
+#[derive(Clone, Copy, Debug, Pod)]
+pub(super) struct DeviceScopeHeader {
     typ: u8,
     length: u8,
     flags: u8,
@@ -213,7 +216,7 @@ pub open spec fn path_pairs_spec(bytes: Seq<u8>, start: int, end: int) -> Seq<(u
 }
 
 /// Whether `bytes` is a sequence of complete device-scope entries.
-pub open spec fn valid_device_scopes(bytes: Seq<u8>) -> bool
+pub(super) open spec fn valid_device_scopes(bytes: Seq<u8>) -> bool
     decreases bytes.len(),
 {
     if bytes.len() == 0 {
@@ -233,7 +236,7 @@ macro_rules! impl_header_spec {
         verus! {
             $(impl $struct {
                 #[doc = concat!("The header of [`", stringify!($struct), "`].")]
-                pub closed spec fn header_spec(self) -> $header {
+                pub(super) closed spec fn header_spec(self) -> $header {
                     self.header
                 }
             })*
@@ -255,7 +258,7 @@ macro_rules! impl_length_spec {
         verus! {
             $(impl $struct {
                 #[doc = concat!("The total length of the [`", stringify!($struct), "`], in bytes.")]
-                pub closed spec fn length_spec(self) -> $len {
+                pub(super) closed spec fn length_spec(self) -> $len {
                     self.length
                 }
             })*
@@ -296,11 +299,11 @@ macro_rules! impl_from_bytes {
                         bytes@[..size_of::<$header_struct>()],
                     ),
             )]
-            pub fn from_bytes(bytes: &[u8]) -> Self {
+            pub(super) fn from_bytes(bytes: &[u8]) -> Self {
                 let header = $header_struct::from_bytes(bytes);
                 debug_assert_eq!(header.length as usize, bytes.len());
 
-                let mut index = core::mem::size_of::<$header_struct>();
+                let mut index = size_of::<$header_struct>();
                 let mut device_scopes = Vec::new();
                 #[verus_spec(invariant
                     size_of::<$header_struct>() <= index <= header.length,
@@ -421,7 +424,7 @@ impl Rhsa {
         returns
             decode_pod::<Self>(bytes@[..size_of::<Self>()]),
     )]
-    pub fn from_bytes(bytes: &[u8]) -> Self {
+    pub(super) fn from_bytes(bytes: &[u8]) -> Self {
         let val = <Self as Pod>::from_bytes(bytes);
         debug_assert_eq!(val.length as usize, bytes.len());
 
@@ -447,7 +450,7 @@ impl Andd {
             ),
             encode_utf8(ret.acpi_object_name_spec()) =~= bytes@[size_of::<AnddHeader>()..],
     )]
-    pub fn from_bytes(bytes: &[u8]) -> Self {
+    pub(super) fn from_bytes(bytes: &[u8]) -> Self {
         let header = AnddHeader::from_bytes(bytes);
         debug_assert_eq!(header.length as usize, bytes.len());
 

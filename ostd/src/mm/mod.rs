@@ -21,6 +21,8 @@ pub type Vaddr = usize;
 pub type Paddr = usize;
 
 pub(crate) mod dma;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod fault;
 pub mod frame;
 //pub mod heap;
 pub mod io;

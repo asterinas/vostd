@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU information from the CPUID instruction.
-use core::arch::x86_64::CpuidResult;
+use core::arch::x86_64::{__cpuid_count, CpuidResult};
+use vstd::prelude::*;
 
+use crate::specs::context::{CpuFeatureModel, cpu_feature_model};
+
+/*
 use spin::Once;
 
 static MAX_LEAF: Once<u32> = Once::new();
@@ -44,7 +48,23 @@ pub fn cpuid(leaf: u32, subleaf: u32) -> Option<CpuidResult> {
         Some(raw_cpuid(leaf, subleaf))
     }
 }
+*/
 
+verus! {
+
+impl CpuFeatureModel {
+    /// The nominal TSC frequency in Hz, when CPUID enumerates the clock and its ratio.
+    pub open spec fn tsc_frequency_hz(self) -> Option<u64> {
+        if self.max_basic_leaf < 0x15 || self.tsc_denominator == 0 || self.tsc_numerator == 0
+            || self.crystal_hz == 0 {
+            None
+        } else {
+            Some((self.crystal_hz as int * self.tsc_numerator / self.tsc_denominator as int) as u64)
+        }
+    }
+}
+
+} // verus!
 /// Queries the frequency in Hz of the Time Stamp Counter (TSC).
 ///
 /// This is based on the information given by the CPUID instruction in the Time Stamp Counter and
@@ -52,13 +72,26 @@ pub fn cpuid(leaf: u32, subleaf: u32) -> Option<CpuidResult> {
 ///
 /// Note that the CPUID leaf is currently only supported by new Intel CPUs. This method will return
 /// `None` if it is not supported.
+#[verus_spec(returns cpu_feature_model().tsc_frequency_hz())]
 pub(in crate::arch) fn query_tsc_freq() -> Option<u64> {
+    /* The trusted CPUID contracts tie these reads to the shared CPU model.
+     * Origin Rust:
+     * let CpuidResult {
+     *     eax: denominator,
+     *     ebx: numerator,
+     *     ecx: crystal_freq,
+     *     ..
+     * } = cpuid(Leaf::Tsc as u32, 0)?;
+     */
+    if __cpuid_count(0, 0).eax < 0x15 {
+        return None;
+    }
     let CpuidResult {
         eax: denominator,
         ebx: numerator,
         ecx: crystal_freq,
         ..
-    } = cpuid(Leaf::Tsc as u32, 0)?;
+    } = __cpuid_count(0x15, 0);
 
     if denominator == 0 || numerator == 0 {
         return None;
@@ -79,9 +112,13 @@ pub(in crate::arch) fn query_tsc_freq() -> Option<u64> {
         return None;
     }
 
+    proof! {
+        assert(crystal_freq as int * numerator <= u64::MAX) by (nonlinear_arith);
+    }
     Some((crystal_freq as u64) * (numerator as u64) / (denominator as u64))
 }
 
+/*
 /// Queries the supported XSTATE features, i.e., the supported bits of `XCR0` and `IA32_XSS`.
 pub(in crate::arch) fn query_xstate_max_features() -> Option<u64> {
     let res0 = cpuid(Leaf::Xstate as u32, 0)?;
@@ -142,3 +179,4 @@ fn query_hypervisor_signature() -> Option<[u8; 12]> {
 pub(in crate::arch) fn query_kvm_feature(bit: u32) -> bool {
     cpuid(Leaf::KvmFeatures as u32, 0).is_some_and(|result| result.eax & (1 << bit) != 0)
 }
+*/
