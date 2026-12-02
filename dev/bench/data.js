@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796195985752,
+  "lastUpdate": 1796197916749,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -16950,6 +16950,96 @@ window.BENCHMARK_DATA = {
             "value": 1172105,
             "unit": "rlimit",
             "extra": "smt-run=299ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "157275997+YuQuuu@users.noreply.github.com",
+            "name": "YuQuuu",
+            "username": "YuQuuu"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "723d51feff2a60cfa337650894966bee8a6a2e02",
+          "message": "prove: verify x86 trap and syscall frame layouts (#991)\n\n* prove: verify x86 trap and syscall frame layouts\n\n* fix: address x86 frame layout review\n\n* fix: remove unused x86 frame layout lemmas\n\n* fix: keep x86 frame verification layout-only\n\n* Sync x86 trap and context files with latest Asterinas\n\n* sync more files\n\n* update CI\n\n---------\n\nCo-authored-by: rikosellic <64517311+rikosellic@users.noreply.github.com>",
+          "timestamp": "2026-12-02T15:37:05+08:00",
+          "tree_id": "c3c153e2f3f4a2adb3466009ee5533c1eb9e556a",
+          "url": "https://github.com/asterinas/vostd/commit/723d51feff2a60cfa337650894966bee8a6a2e02"
+        },
+        "date": 1796197916144,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1070815074,
+            "unit": "rlimit",
+            "extra": "verified=5002 errors=0 smt-run=359,701ms wall=283,988ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 323200194,
+            "unit": "rlimit",
+            "extra": "smt-run=123,853ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 151741979,
+            "unit": "rlimit",
+            "extra": "smt-run=46,323ms"
+          },
+          {
+            "name": "rlimit: util::range_counter::test",
+            "value": 35260208,
+            "unit": "rlimit",
+            "extra": "smt-run=21,005ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25123617,
+            "unit": "rlimit",
+            "extra": "smt-run=3,682ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8696581,
+            "unit": "rlimit",
+            "extra": "smt-run=2,303ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 7914703,
+            "unit": "rlimit",
+            "extra": "smt-run=1,647ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3166116,
+            "unit": "rlimit",
+            "extra": "smt-run=975ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=744ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1910601,
+            "unit": "rlimit",
+            "extra": "smt-run=823ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1172105,
+            "unit": "rlimit",
+            "extra": "smt-run=384ms"
           }
         ]
       }
