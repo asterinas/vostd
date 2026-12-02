@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796197916749,
+  "lastUpdate": 1796199496870,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -17040,6 +17040,96 @@ window.BENCHMARK_DATA = {
             "value": 1172105,
             "unit": "rlimit",
             "extra": "smt-run=384ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "22045841+Marsman1996@users.noreply.github.com",
+            "name": "Yuwei LIU",
+            "username": "Marsman1996"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "153505ba3ca65a16fdac990fb60ccd3611d515f5",
+          "message": "skills: batch large review inputs and split long personas by rule group (#1022)\n\n* skills: batch large review inputs and split long personas by rule group\n\n* Fix rule scoping in grouped reviews and preserve non-UTF-8 patch bytes",
+          "timestamp": "2026-12-02T16:12:33+08:00",
+          "tree_id": "36a58ceb60a6367fc58eeaa77daca7b2ef03a12a",
+          "url": "https://github.com/asterinas/vostd/commit/153505ba3ca65a16fdac990fb60ccd3611d515f5"
+        },
+        "date": 1796199496056,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1070815074,
+            "unit": "rlimit",
+            "extra": "verified=5002 errors=0 smt-run=268,570ms wall=214,973ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 323200194,
+            "unit": "rlimit",
+            "extra": "smt-run=93,152ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 151741979,
+            "unit": "rlimit",
+            "extra": "smt-run=35,826ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::mapping_set_lemmas",
+            "value": 62885821,
+            "unit": "rlimit",
+            "extra": "smt-run=15,739ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25123617,
+            "unit": "rlimit",
+            "extra": "smt-run=3,151ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8696581,
+            "unit": "rlimit",
+            "extra": "smt-run=1,647ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 7914703,
+            "unit": "rlimit",
+            "extra": "smt-run=1,324ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3166116,
+            "unit": "rlimit",
+            "extra": "smt-run=744ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=589ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1910601,
+            "unit": "rlimit",
+            "extra": "smt-run=659ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1172105,
+            "unit": "rlimit",
+            "extra": "smt-run=288ms"
           }
         ]
       }
