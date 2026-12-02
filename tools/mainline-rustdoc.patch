@@ -203,3 +203,281 @@ index b0a90fd00..4084254f0 100644
      task::{DisabledPreemptGuard, atomic_mode::AsAtomicModeGuard, disable_preempt},
  };
  
+diff --git a/ostd/src/arch/x86/cpu/local.rs b/ostd/src/arch/x86/cpu/local.rs
+index 6610b16e1..57bf7237f 100644
+--- a/ostd/src/arch/x86/cpu/local.rs
++++ b/ostd/src/arch/x86/cpu/local.rs
+@@ -19,7 +19,7 @@ macro_rules! impl_numeric_single_instruction_for {
+     ($([$typ: ty, $inout_type: ident, $register_format: expr])*) => {$(
+
+         impl SingleInstructionAddAssign<$typ> for $typ {
+-            unsafe fn add_assign(offset: *mut Self, val: Self) {
++            unsafe fn add_assign(offset: usize, val: Self) {
+                 // SAFETY:
+                 // 1. `gs` points to the CPU-local region (global invariant).
+                 // 2. `offset` represents the offset of a CPU-local variable
+@@ -40,7 +40,7 @@ macro_rules! impl_numeric_single_instruction_for {
+         }
+
+         impl SingleInstructionSubAssign<$typ> for $typ {
+-            unsafe fn sub_assign(offset: *mut Self, val: Self) {
++            unsafe fn sub_assign(offset: usize, val: Self) {
+                 // SAFETY: Same as `add_assign`.
+                 unsafe {
+                     core::arch::asm!(
+@@ -54,7 +54,7 @@ macro_rules! impl_numeric_single_instruction_for {
+         }
+
+         impl SingleInstructionBitAndAssign<$typ> for $typ {
+-            unsafe fn bitand_assign(offset: *mut Self, val: Self) {
++            unsafe fn bitand_assign(offset: usize, val: Self) {
+                 // SAFETY: Same as `add_assign`.
+                 unsafe {
+                     core::arch::asm!(
+@@ -68,7 +68,7 @@ macro_rules! impl_numeric_single_instruction_for {
+         }
+
+         impl SingleInstructionBitOrAssign<$typ> for $typ {
+-            unsafe fn bitor_assign(offset: *mut Self, val: Self) {
++            unsafe fn bitor_assign(offset: usize, val: Self) {
+                 // SAFETY: Same as `add_assign`.
+                 unsafe {
+                     core::arch::asm!(
+@@ -82,7 +82,7 @@ macro_rules! impl_numeric_single_instruction_for {
+         }
+
+         impl SingleInstructionBitXorAssign<$typ> for $typ {
+-            unsafe fn bitxor_assign(offset: *mut Self, val: Self) {
++            unsafe fn bitxor_assign(offset: usize, val: Self) {
+                 // SAFETY: Same as `add_assign`.
+                 unsafe {
+                     core::arch::asm!(
+@@ -96,7 +96,7 @@ macro_rules! impl_numeric_single_instruction_for {
+         }
+
+         impl SingleInstructionLoad for $typ {
+-            unsafe fn load(offset: *const Self) -> Self {
++            unsafe fn load(offset: usize) -> Self {
+                 let val: Self;
+                 // SAFETY: Same as `add_assign`.
+                 unsafe {
+@@ -112,7 +112,7 @@ macro_rules! impl_numeric_single_instruction_for {
+         }
+
+         impl SingleInstructionStore for $typ {
+-            unsafe fn store(offset: *mut Self, val: Self) {
++            unsafe fn store(offset: usize, val: Self) {
+                 // SAFETY: Same as `add_assign`.
+                 unsafe {
+                     core::arch::asm!(
+@@ -145,7 +145,7 @@ macro_rules! impl_generic_single_instruction_for {
+     ($([<$gen_type:ident $(, $more_gen_type:ident)*>, $typ:ty])*) => {$(
+
+         impl<$gen_type $(, $more_gen_type)*> SingleInstructionLoad for $typ {
+-            unsafe fn load(offset: *const Self) -> Self {
++            unsafe fn load(offset: usize) -> Self {
+                 let val: Self;
+                 // SAFETY: Same as `add_assign`.
+                 unsafe {
+@@ -161,7 +161,7 @@ macro_rules! impl_generic_single_instruction_for {
+         }
+
+         impl<$gen_type $(, $more_gen_type)*> SingleInstructionStore for $typ {
+-            unsafe fn store(offset: *mut Self, val: Self) {
++            unsafe fn store(offset: usize, val: Self) {
+                 // SAFETY: Same as `add_assign`.
+                 unsafe {
+                     core::arch::asm!(
+@@ -187,7 +187,7 @@ impl_generic_single_instruction_for!(
+ // Rust reference: <https://doc.rust-lang.org/reference/types/boolean.html>.
+
+ impl SingleInstructionLoad for bool {
+-    unsafe fn load(offset: *const Self) -> Self {
++    unsafe fn load(offset: usize) -> Self {
+         let val: u8;
+         // SAFETY: Same as `add_assign`.
+         unsafe {
+@@ -204,7 +204,7 @@ impl SingleInstructionLoad for bool {
+ }
+
+ impl SingleInstructionStore for bool {
+-    unsafe fn store(offset: *mut Self, val: Self) {
++    unsafe fn store(offset: usize, val: Self) {
+         let val: u8 = if val { 1 } else { 0 };
+         // SAFETY: Same as `add_assign`.
+         unsafe {
+diff --git a/ostd/src/cpu/local/dyn_cpu_local.rs b/ostd/src/cpu/local/dyn_cpu_local.rs
+index 30c30d315..3abfe8bb1 100644
+--- a/ostd/src/cpu/local/dyn_cpu_local.rs
++++ b/ostd/src/cpu/local/dyn_cpu_local.rs
+@@ -203,7 +203,7 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
+     pub fn try_dealloc<T>(
+         &mut self,
+         mut cpu_local: CpuLocal<T, DynamicStorage<T>>,
+-    ) -> Result<(), CpuLocal<T, DynamicStorage<T>>> {
++    ) -> core::result::Result<(), CpuLocal<T, DynamicStorage<T>>> {
+         let Some(index) = self.get_item_index(&cpu_local) else {
+             return Err(cpu_local);
+         };
+diff --git a/ostd/src/cpu/local/mod.rs b/ostd/src/cpu/local/mod.rs
+index 02ca88c47..864f880f7 100644
+--- a/ostd/src/cpu/local/mod.rs
++++ b/ostd/src/cpu/local/mod.rs
+@@ -292,8 +292,8 @@ mod is_used {
+     //!
+     //! [`copy_bsp_for_ap`]: super::copy_bsp_for_ap
+
+-    cfg_select! {
+-        debug_assertions => {
++    cfg_if::cfg_if! {
++        if #[cfg(debug_assertions)] {
+             use core::sync::atomic::{AtomicBool, Ordering};
+
+             static IS_USED: AtomicBool = AtomicBool::new(false);
+@@ -305,8 +305,7 @@ mod is_used {
+             pub(super) fn debug_assert_false() {
+                 debug_assert!(!IS_USED.load(Ordering::Relaxed));
+             }
+-        }
+-        _ => {
++        } else {
+             pub(super) fn debug_set_true() {}
+
+             pub(super) fn debug_assert_false() {}
+diff --git a/ostd/src/cpu/mod.rs b/ostd/src/cpu/mod.rs
+index ebd3208b7..2ca267df8 100644
+--- a/ostd/src/cpu/mod.rs
++++ b/ostd/src/cpu/mod.rs
+@@ -5,6 +5,8 @@
+ mod id;
+ pub mod local;
+
++pub use crate::arch::cpu::context;
++
+ pub use id::{AtomicCpuSet, CpuId, CpuIdFromIntError, CpuSet, PinCurrentCpu, all_cpus, num_cpus};
+
+ /// The CPU privilege level: user mode or kernel mode.
+diff --git a/ostd/src/lib.rs b/ostd/src/lib.rs
+index a20a2b769..ff39a4057 100644
+--- a/ostd/src/lib.rs
++++ b/ostd/src/lib.rs
+@@ -65,6 +65,7 @@ pub use ostd_macros::{
+ pub use ostd_pod::Pod;
+
+ pub use self::{error::Error, prelude::Result};
++use self::trap::irq;
+
+ /// Initializes OSTD.
+ ///
+diff --git a/ostd/src/mm/vm_space.rs b/ostd/src/mm/vm_space.rs
+index bf19b24d7..1b0365e3a 100644
+--- a/ostd/src/mm/vm_space.rs
++++ b/ostd/src/mm/vm_space.rs
+@@ -12,7 +12,7 @@ use core::{ops::Range, sync::atomic::Ordering};
+
+ use crate::{
+     arch::mm::{current_page_table_paddr, PageTableEntry, PagingConsts},
+-    cpu::{AtomicCpuSet, CpuSet, PinCurrentCpu},
++    cpu::{local::CpuLocalPtr, AtomicCpuSet, CpuSet, PinCurrentCpu},
+     cpu_local_cell,
+     mm::{
+         io::Fallible,
+@@ -119,7 +119,7 @@ impl VmSpace {
+         let preempt_guard = disable_preempt();
+         let cpu = preempt_guard.current_cpu();
+
+-        let last_ptr = ACTIVATED_VM_SPACE.load();
++        let last_ptr = ACTIVATED_VM_SPACE.load().as_ptr();
+
+         if last_ptr == Arc::as_ptr(self) {
+             return;
+@@ -130,7 +130,7 @@ impl VmSpace {
+         self.cpus.add(cpu, Ordering::Acquire);
+
+         let self_ptr = Arc::into_raw(Arc::clone(self)) as *mut VmSpace;
+-        ACTIVATED_VM_SPACE.store(self_ptr);
++        ACTIVATED_VM_SPACE.store(CpuLocalPtr::new(self_ptr));
+
+         if !last_ptr.is_null() {
+             // SAFETY: The pointer is cast from an `Arc` when it's activated
+@@ -408,12 +408,12 @@ cpu_local_cell! {
+     // TODO: If we are enabling ASID, we need to maintain the TLB state of each
+     // CPU, rather than merely the activated `VmSpace`. When ASID is enabled,
+     // the non-active `VmSpace`s can still have their TLB entries in the CPU!
+-    static ACTIVATED_VM_SPACE: *const VmSpace = core::ptr::null();
++    static ACTIVATED_VM_SPACE: CpuLocalPtr<VmSpace> = CpuLocalPtr::null();
+ }
+
+ #[cfg(ktest)]
+ pub(super) fn get_activated_vm_space() -> *const VmSpace {
+-    ACTIVATED_VM_SPACE.load()
++    ACTIVATED_VM_SPACE.load().as_ptr()
+ }
+
+ /// The item that can be mapped into the [`VmSpace`].
+diff --git a/ostd/src/task/processor.rs b/ostd/src/task/processor.rs
+index bc574178a..46cd46b15 100644
+--- a/ostd/src/task/processor.rs
++++ b/ostd/src/task/processor.rs
+@@ -4,15 +4,15 @@ use alloc::sync::Arc;
+ use core::{ptr::NonNull, sync::atomic::Ordering};
+
+ use super::{context_switch, Task, TaskContext, POST_SCHEDULE_HANDLER, PRE_SCHEDULE_HANDLER};
+-use crate::{cpu_local_cell, trap::irq::DisabledLocalIrqGuard};
++use crate::{cpu::local::CpuLocalPtr, cpu_local_cell, trap::irq::DisabledLocalIrqGuard};
+
+ cpu_local_cell! {
+     /// The `Arc<Task>` (casted by [`Arc::into_raw`]) that is the current task.
+-    static CURRENT_TASK_PTR: *const Task = core::ptr::null();
++    static CURRENT_TASK_PTR: CpuLocalPtr<Task> = CpuLocalPtr::null();
+     /// The previous task on the processor before switching to the current task.
+     /// It is used for delayed resource release since it would be the current
+     /// task's job to recycle the previous resources.
+-    static PREVIOUS_TASK_PTR: *const Task = core::ptr::null();
++    static PREVIOUS_TASK_PTR: CpuLocalPtr<Task> = CpuLocalPtr::null();
+     /// An unsafe cell to store the context of the bootstrap code.
+     static BOOTSTRAP_CONTEXT: TaskContext = TaskContext::new();
+ }
+@@ -21,7 +21,7 @@ cpu_local_cell! {
+ ///
+ /// It returns `None` if the function is called in the bootstrap context.
+ pub(super) fn current_task() -> Option<NonNull<Task>> {
+-    NonNull::new(CURRENT_TASK_PTR.load().cast_mut())
++    NonNull::new(CURRENT_TASK_PTR.load().as_ptr().cast_mut())
+ }
+
+ /// Calls this function to switch to other task
+@@ -45,7 +45,7 @@ pub(super) fn switch_to_task(next_task: Arc<Task>) {
+
+     let irq_guard = crate::trap::irq::disable_local();
+
+-    let current_task_ptr = CURRENT_TASK_PTR.load();
++    let current_task_ptr = CURRENT_TASK_PTR.load().as_ptr();
+     let current_task_ctx_ptr = if !current_task_ptr.is_null() {
+         // SAFETY: The pointer is set by `switch_to_task` and is guaranteed to be
+         // built with `Arc::into_raw`. It will only be dropped as a previous task,
+@@ -65,9 +65,9 @@ pub(super) fn switch_to_task(next_task: Arc<Task>) {
+     // CPU, its context can be used exclusively.
+     let next_task_ctx_ptr = next_task.ctx().get().cast_const();
+
+-    CURRENT_TASK_PTR.store(Arc::into_raw(next_task));
+-    debug_assert!(PREVIOUS_TASK_PTR.load().is_null());
+-    PREVIOUS_TASK_PTR.store(current_task_ptr);
++    CURRENT_TASK_PTR.store(CpuLocalPtr::new(Arc::into_raw(next_task)));
++    debug_assert!(PREVIOUS_TASK_PTR.load().as_ptr().is_null());
++    PREVIOUS_TASK_PTR.store(CpuLocalPtr::new(current_task_ptr));
+
+     // We must disable IRQs when switching, see `after_switching_to`.
+     core::mem::forget(irq_guard);
+@@ -112,9 +112,9 @@ fn before_switching_to(next_task: &Task, irq_guard: &DisabledLocalIrqGuard) {
+ /// This function must be called only once after switching to a task.
+ pub(super) unsafe fn after_switching_to() {
+     // Release the previous task.
+-    let prev = PREVIOUS_TASK_PTR.load();
++    let prev = PREVIOUS_TASK_PTR.load().as_ptr();
+     let prev = if !prev.is_null() {
+-        PREVIOUS_TASK_PTR.store(core::ptr::null());
++        PREVIOUS_TASK_PTR.store(CpuLocalPtr::null());
+
+         // SAFETY: The pointer is set by `switch_to_task` and is guaranteed to
+         // be built with `Arc::into_raw`. We couldn't do it twice since we set
