@@ -130,7 +130,7 @@ pub unsafe trait Id: Copy + Clone + Debug + Eq + Into<u32> + PartialEq {
             self.into_spec() as usize,
     {
         proof {
-            self.lemma_id_requirements();
+            self.lemma_id_laws();
         }
         Into::<u32>::into(self) as usize
     }
@@ -141,7 +141,7 @@ pub unsafe trait Id: Copy + Clone + Debug + Eq + Into<u32> + PartialEq {
 
     /// Establishes the raw-number bounds and equality requirements for this ID.
     /// The tracked borrow lets implementations use the ID's type invariant.
-    proof fn lemma_id_requirements(tracked &self)
+    proof fn lemma_id_laws(tracked &self)
         ensures
             Self::obeys_into_spec(),
             (*self).into_spec() < Self::cardinality(),
@@ -210,7 +210,7 @@ const NR_PARTS_NO_ALLOC: usize = 2;
 
 #[verus_spec(returns ((id.into_spec() as int) / 64) as usize)]
 fn part_idx<I: Id>(id: I) -> usize {
-    proof! { id.lemma_id_requirements(); }
+    proof! { id.lemma_id_laws(); }
     (id.into() as usize) / BITS_PER_PART
 }
 
@@ -219,7 +219,7 @@ fn part_idx<I: Id>(id: I) -> usize {
     returns ((id.into_spec() as int) % 64) as usize,
 )]
 fn bit_idx<I: Id>(id: I) -> usize {
-    proof! { id.lemma_id_requirements(); }
+    proof! { id.lemma_id_laws(); }
     (id.into() as usize) % BITS_PER_PART
 }
 
@@ -338,7 +338,7 @@ impl<I: Id> IdSet<I> {
         ensures final(self).inv(), final(self)@ == old(self)@.insert(id.into_spec() as int),
     )]
     pub fn add(&mut self, id: I) {
-        proof! { id.lemma_id_requirements(); }
+        proof! { id.lemma_id_laws(); }
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
         if part_idx >= self.bits.len() {
@@ -377,7 +377,7 @@ impl<I: Id> IdSet<I> {
     /// Returns true if the set contains the specified ID.
     #[verus_spec(requires self.inv(), returns self@.contains(id.into_spec() as int))]
     pub fn contains(&self, id: I) -> bool {
-        proof! { id.lemma_id_requirements(); }
+        proof! { id.lemma_id_laws(); }
         let part_idx = part_idx(id);
         let bit_idx = bit_idx(id);
         part_idx < self.bits.len() && (self.bits[part_idx] & (1 << bit_idx)) != 0
@@ -645,7 +645,7 @@ impl<I: Id> IdSetSlicer<I> for (Bound<I>, Bound<I>) {
             if let Bound::Excluded(id) = start_bound {
             }
             if let Bound::Included(id) = end_bound {
-                id.lemma_id_requirements();
+                id.lemma_id_laws();
             }
         }
         let start = match start_bound {
@@ -904,7 +904,7 @@ impl<I: Id> AtomicIdSet<I> {
                 self.bits[part_idx] => fetch_or(1u64 << bit_idx);
                 update before -> after;
                 ghost state => {
-                    id.lemma_id_requirements();
+                    id.lemma_id_laws();
                     lemma_fundamental_div_mod(id.into_spec() as int, 64);
 
                 }
@@ -931,7 +931,7 @@ impl<I: Id> AtomicIdSet<I> {
                 self.bits[part_idx] => fetch_and(!(1u64 << bit_idx));
                 update before -> after;
                 ghost state => {
-                    id.lemma_id_requirements();
+                    id.lemma_id_laws();
                     lemma_fundamental_div_mod(id.into_spec() as int, 64);
                 }
             );
@@ -994,7 +994,7 @@ unsafe impl<const C: u32> Id for MockId<C> {
         C
     }
 
-    proof fn lemma_id_requirements(tracked &self) {
+    proof fn lemma_id_laws(tracked &self) {
         assume(self.0 < C);
     }
 }

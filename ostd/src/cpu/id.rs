@@ -162,7 +162,7 @@ mod set {
             num_cpus() as u32
         }
 
-        proof fn lemma_id_requirements(tracked &self) {
+        proof fn lemma_id_laws(tracked &self) {
             broadcast use axiom_cpu_count_bounds;
             use_type_invariant(self);
         }
