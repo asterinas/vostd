@@ -1,4 +1,4 @@
-"""Partition captured UTF-8 review text, preserving source coordinates in a manifest."""
+"""Partition captured review text, preserving source coordinates in a manifest."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ def partition(snapshots, destination, limit):
     used = 0
     for snapshot in snapshots:
         line = column = 1
-        with snapshot.open(encoding="utf-8", newline="") as source:
+        with snapshot.open(encoding="utf-8", errors="surrogateescape", newline="") as source:
             pending = source.read(limit + 1)
             while pending:
                 if not batches or used == limit:
@@ -25,7 +25,7 @@ def partition(snapshots, destination, limit):
                         end = boundary + 1
                 part = pending[:end]
                 name = f"{len(batches)}-{len(batches[-1])}.txt"
-                (destination / name).write_bytes(part.encode("utf-8"))
+                (destination / name).write_bytes(part.encode("utf-8", errors="surrogateescape"))
                 batches[-1].append(dict(part=name, snapshot=str(snapshot.resolve()),
                                         line=line, column=column))
                 line += part.count("\n")

@@ -234,8 +234,9 @@ constraints, and only the complete method passages relevant to its IDs, includin
 exceptions, examples and evidence requirements. Supply the matching guideline
 sections and applicable supporting references. Keep a rule with all its methods
 even when it alone exceeds N. N triggers grouping and K limits rule count.
-Apply every full-page reading and coverage instruction below and in the personas
-to the assigned IDs only in grouped passes. The union of completed groups for
+When constructing a grouped prompt, replace any persona or pass instruction to
+read a full guideline page or check every rule with an explicit instruction to
+read the assigned sections and check only the listed IDs. The union of completed groups for
 each batch must cover the full activated inventory before consolidation.
 
 ## Spawning a persona pass
@@ -271,7 +272,8 @@ Pass rules stated in every prompt:
   lines from the hunk. Follow relevant cross-batch definitions and callers by targeted
   lookup. Keep bulk input confined to the assigned batch; do not replace it with live
   Git output or working-tree files and do not rely on summaries. Maintainability and
-  proof-engineering reviewers read their full guideline page; the workflow reviewer
+  proof-engineering reviewers read the guideline sections for their assigned IDs
+  (the full page for an ungrouped pass); the workflow reviewer
   reads only the two permitted rule sections named in its persona. The Specification
   reviewer reads its own criteria and the linked audit procedure, plus its named
   supporting guideline sections. The live repository
@@ -286,11 +288,11 @@ Pass rules stated in every prompt:
   intersect the target's requested range union. Context outside the scope cannot create
   an independent finding. Scope Compliance claims the same way.
 - For maintainability and proof engineering, the guideline page outranks the persona
-  file's method list: enumerate and check every current rule. The workflow persona is
+  file's method list: check every assigned ID, including rules without a named method. The workflow persona is
   the explicit exception: check only the triggered `rlimit > 200` condition and/or
   whether a newly added or materially changed `std`/`core`/`alloc` external spec
   should be proposed upstream. Do not inspect or report any other workflow concern.
-- The Specification persona is another focused exception: check its two API criteria
+- The Specification persona is another focused exception: check its assigned API criteria
   rather than enumerating a full guideline page. Its findings may cite the skill-defined
   `api-preconditions` or `api-postconditions` IDs.
 - A method may only propose a finding; a finding stands only if a permitted guideline
