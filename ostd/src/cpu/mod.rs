@@ -2,7 +2,7 @@
 //! CPU-related definitions.
 use vstd::{
     prelude::*,
-    std_specs::{convert::TryFromSpecImpl, iter::IteratorSpec},
+    std_specs::{cmp::PartialEqSpecImpl, convert::TryFromSpecImpl, iter::IteratorSpec},
 };
 
 // pub mod local;
@@ -148,7 +148,7 @@ pub fn all_cpus() -> impl Iterator<Item = CpuId> {
 
 verus! {
 
-impl vstd::std_specs::cmp::PartialEqSpecImpl for CpuId {
+impl PartialEqSpecImpl for CpuId {
     open spec fn obeys_eq_spec() -> bool {
         true
     }

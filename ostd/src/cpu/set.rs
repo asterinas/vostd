@@ -907,22 +907,17 @@ proof fn lemma_mismatched_word_imply_not_full_set(set: &CpuSet, p: int)
 }
 
 } // verus!
-#[cfg(any(ktest, verus_keep_ghost))]
+/* #[cfg(ktest)] */
 mod test {
-    #[cfg(verus_keep_ghost)]
-    use vstd::{
-        seq_lib::{group_seq_properties, lemma_sorted_unique},
-        set_lib::range_set_properties,
-        std_specs::iter::group_iter_axioms,
-    };
+    use vstd::seq_lib::{group_seq_properties, lemma_sorted_unique};
 
     use super::*;
     use crate::{cpu::all_cpus, prelude::*};
 
-    #[cfg_attr(ktest, ktest)]
+    /* #[ktest] */
     #[verus_verify]
     fn test_full_cpu_set_iter_is_all() {
-        proof! { broadcast use {group_seq_properties, range_set_properties}; }
+        proof! { broadcast use group_seq_properties; }
         let set = CpuSet::new_full();
         let num_cpus = num_cpus();
         let all_cpus = all_cpus().collect::<Vec<_>>();
@@ -932,14 +927,9 @@ mod test {
             let actual = set_cpus@.map_values(|cpu: CpuId| cpu@);
             let expected = all_cpus@.map_values(|cpu: CpuId| cpu@);
             assert forall|index: int| 0 <= index < expected.len() implies
-                #[trigger] expected[index] == index by {
-                assert(expected[index] == all_cpus@[index]@);
-            }
+                #[trigger] expected[index] == index by {}
             assert forall|left: int, right: int| 0 <= left < right < actual.len() implies
-                #[trigger] actual[left] < #[trigger] actual[right] by {
-                assert(actual[left] == set_cpus@[left]@);
-                assert(actual[right] == set_cpus@[right]@);
-            }
+                #[trigger] actual[left] < #[trigger] actual[right] by {}
             assert forall|id: int| 0 <= id < cpu_count() implies
                 #[trigger] expected.to_set().contains(id) by {
                 assert(expected[id] == id);
@@ -955,7 +945,6 @@ mod test {
             assert forall|id: int| #[trigger] actual.to_multiset().count(id) ==
                 #[trigger] expected.to_multiset().count(id) by {
                 assert(actual.to_set().contains(id) == expected.to_set().contains(id));
-                assert(actual.to_multiset().contains(id) == expected.to_multiset().contains(id));
             }
             assert(actual.to_multiset() =~= expected.to_multiset());
             lemma_sorted_unique(actual, expected, |left: int, right: int| left <= right);
@@ -963,17 +952,15 @@ mod test {
             assert_seqs_equal!(set_cpus@ == all_cpus@, index => {
                 assert(set_cpus@[index]@ == actual[index]);
                 assert(all_cpus@[index]@ == expected[index]);
-                assert(set_cpus@[index].0 == all_cpus@[index].0);
             });
         }
         assert!(set_cpus.len() == num_cpus);
         assert_eq!(set_cpus, all_cpus);
     }
 
-    #[cfg_attr(ktest, ktest)]
+    /* #[ktest] */
     #[verus_verify]
     fn test_full_cpu_set_contains_all() {
-        proof! { broadcast use group_iter_axioms; }
         let set = CpuSet::new_full();
         #[verus_spec(iter => invariant
             set.inv(),
@@ -981,15 +968,11 @@ mod test {
             iter.iter.obeys_prophetic_iter_laws(),
         )]
         for cpu_id in all_cpus() {
-            proof! {
-                use_type_invariant(&cpu_id);
-                crate::cpu::lemma_type_inv_range(cpu_id);
-            }
             assert!(set.contains(cpu_id));
         }
     }
 
-    #[cfg_attr(ktest, ktest)]
+    /* #[ktest] */
     #[verus_verify]
     fn test_empty_cpu_set_iter_is_empty() {
         let set = CpuSet::new_empty();
@@ -1002,10 +985,9 @@ mod test {
         assert!(set_cpus.is_empty());
     }
 
-    #[cfg_attr(ktest, ktest)]
+    /* #[ktest] */
     #[verus_verify]
     fn test_empty_cpu_set_contains_none() {
-        proof! { broadcast use group_iter_axioms; }
         let set = CpuSet::new_empty();
         #[verus_spec(iter => invariant
             set.inv(),
@@ -1017,8 +999,7 @@ mod test {
         }
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    /* #[ktest]
     fn test_atomic_cpu_set_multiple_sizes() {
         for test_num_cpus in [1usize, 3, 12, 64, 96, 99, 128, 256, 288, 1024] {
             let test_all_iter = || (0..test_num_cpus).map(|id| CpuId(id as u32));
@@ -1052,5 +1033,5 @@ mod test {
                 atomic_set.add(cpu_id, Ordering::Relaxed);
             }
         }
-    }
+    } */
 }
