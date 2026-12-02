@@ -14,6 +14,7 @@ use crate::{
     },
     sync::SpinLock,
     task::Task,
+    util::id_set::Id,
 };
 
 static AP_BOOT_INFO: Once<ApBootInfo> = Once::new();
@@ -123,15 +124,28 @@ pub fn register_ap_entry(entry: fn()) {
     AP_LATE_ENTRY.call_once(|| entry);
 }
 
-#[no_mangle]
-fn ap_early_entry(cpu_id: u32) -> ! {
-    // SAFETY: `cpu_id` is the correct value of the CPU ID.
+/// The AP's entry point of the Rust code portion of Asterinas.
+///
+/// # Safety
+///
+/// - This function must be called only once on each AP at a proper timing in the AP's boot
+///   assembly code, or via a thin Rust wrapper that does not access uninitialized AP states.
+/// - The caller must follow C calling conventions and put the right arguments in registers.
+// SAFETY: The name does not collide with other symbols.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn ap_early_entry(cpu_id: u32) -> ! {
+    // SAFETY:
+    // 1. We're in the boot context of an AP.
+    // 2. The CPU ID of the AP is correct.
     unsafe { crate::cpu::init_on_ap(cpu_id) };
 
     crate::arch::enable_cpu_features();
 
-    // SAFETY: This function is called in the boot context of the AP.
-    unsafe { crate::arch::trap::init() };
+    // SAFETY: This is called only once on this AP in the boot context.
+    unsafe { crate::arch::trap::init_on_cpu() };
+
+    // SAFETY: This function is only called once on this AP.
+    unsafe { crate::mm::kspace::activate_kernel_page_table() };
 
     // SAFETY: This function is only called once on this AP, after the BSP has
     // done the architecture-specific initialization.
@@ -139,15 +153,31 @@ fn ap_early_entry(cpu_id: u32) -> ! {
 
     crate::arch::irq::enable_local();
 
-    // SAFETY: This function is only called once on this AP.
-    unsafe { crate::mm::kspace::activate_kernel_page_table() };
-
-    // Mark the AP as started.
-    report_online_and_hw_cpu_id(cpu_id);
+    // SAFETY:
+    // 1. The kernel page table is activated on this AP.
+    // 2. The function is called only once on this AP.
+    // 3. No remaining `with_borrow` invocations on this CPU from now on.
+    unsafe { crate::mm::page_table::boot_pt::dismiss() };
 
     log::info!("Processor {} started. Spinning for tasks.", cpu_id);
 
+    // Mark the AP as started. The BSP will resume execution once all the APs
+    // have been marked as such.
+    //
+    // From here to the following `tlb_flush_all_excluding_global`, there is no
+    // TLB coherence because the BSP may not be able to send IPIs to flush the
+    // TLBs. Do not perform complex operations during this period.
+    report_online_and_hw_cpu_id(cpu_id);
+
+    #[cfg(target_arch = "x86_64")]
+    crate::if_tdx_enabled!({
+        // SAFETY: This is called only once on this AP in the boot context.
+        unsafe { crate::mm::frame::unaccepted::accept_memory_on_ap() };
+    });
+
     let ap_late_entry = AP_LATE_ENTRY.wait();
+    crate::arch::mm::tlb_flush_all_excluding_global();
+
     ap_late_entry();
 
     Task::yield_now();

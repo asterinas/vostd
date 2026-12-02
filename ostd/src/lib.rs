@@ -41,6 +41,7 @@ pub mod console;
 pub mod cpu;
 mod error;
 pub mod io;
+pub mod irq;
 pub mod logger;
 pub mod mm;
 pub mod panic;
@@ -49,7 +50,6 @@ pub mod smp;
 pub mod sync;
 pub mod task;
 pub mod timer;
-pub mod trap;
 pub mod user;
 pub mod util;
 
@@ -114,6 +114,9 @@ unsafe fn init() {
 
     mm::kspace::init_kernel_page_table(meta_pages);
 
+    // SAFETY: This function is called only once on the BSP.
+    unsafe { mm::kspace::activate_kernel_page_table() };
+
     sync::init();
 
     boot::init_after_heap();
@@ -130,10 +133,11 @@ unsafe fn init() {
 
     smp::init();
 
-    // SAFETY: This function is called only once on the BSP.
-    unsafe {
-        mm::kspace::activate_kernel_page_table();
-    }
+    // SAFETY:
+    // 1. The kernel page table is activated on the BSP.
+    // 2. The function is called only once on the BSP.
+    // 3. No remaining `with_borrow` invocations from now.
+    unsafe { mm::page_table::boot_pt::dismiss() };
 
     bus::init();
 
