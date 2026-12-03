@@ -30,9 +30,9 @@ with each violation grounded in a cited guideline or API check and quoted eviden
 ## Interface
 
 ```
-diff   [<base>]             <output> [--overwrite]
-files  <target[:lines] ...> <output> [--overwrite]
-pr     <pr-link>            <output> [--overwrite]
+diff   [<base>]             <output> [--overwrite] [--batch-chars N] [--persona-chars N] [--rules-per-pass K]
+files  <target[:lines] ...> <output> [--overwrite] [--batch-chars N] [--persona-chars N] [--rules-per-pass K]
+pr     <pr-link>            <output> [--overwrite] [--batch-chars N] [--persona-chars N] [--rules-per-pass K]
 ```
 
 In `diff` mode, `<base>` is optional. When it is omitted the review uses the default base
@@ -61,6 +61,8 @@ Wrap in double quotes any argument containing spaces.
   out-of-range lines may be cited only as supporting context.
 - `<output>` — **required, last positional** (`cp src... dest` style);
   refuse to overwrite unless `--overwrite`.
+- `--batch-chars N` — positive integer, default 24000 Unicode characters of captured source or patch text per batch. Validate before PR checkout.
+- `--persona-chars N` and `--rules-per-pass K` — positive integers (defaults 8000 and 8). Validate before PR checkout. See *Persona loading*.
 - `--overwrite` — replace the output file if it already exists.
 
 The LLM starts with source review and autonomously runs isolated client/contract
@@ -103,16 +105,28 @@ Run these steps in order.
      once. Store each target in a dedicated snapshot file and record its requested range
      union.
 
-   Use only these immutable inputs throughout the review. Read each input **in full**
-   before fanning out; do not silently refresh it from a changing worktree. Read the
-   `README.md`, `maintainability.md`, and `proof-engineering.md` live at review start;
+   Use only these immutable inputs throughout the review. Before loading review text into any model context, run
+   `python3 <skill>/scripts/batch_inputs.py [--batch-chars N] <new-temp-dir> <snapshot> ...`
+   on the captured log or ordered unique target snapshots. Redirect capture commands
+   directly to disk. The resulting manifest groups fragment paths by batch and maps
+   each fragment to its snapshot and starting line and column. Preserve the mapping
+   to original paths and reporting ranges. Empty snapshots have no review text.
+   Read the `README.md`, `maintainability.md`, and `proof-engineering.md` live at review start;
    they are the authority for those review aspects. Read only the two permitted
    sections of `workflow.md`: the `200` rlimit cap under
    `decompose-before-raising-rlimit` and `upstream-reusable-specs`. Resolve the
    repository-context paths above and record relevant earlier history.
 
+   If a guideline page is missing, record it as unavailable; do not treat its rules
+   as removed or infer compliance. Use a replacement policy only when the user
+   explicitly designates it.
+   Otherwise continue the checks with available authority and record the missing
+   policy in the Evidence check record; do not manufacture guideline findings.
+
 2. **Activate personas.**
-   Activate the maintainability and proof-engineering personas for every reviewed
+   Apply activation per batch using scoped searches of immutable snapshots. Resolve
+   triggers spanning boundaries and assign related API/helper fragments to the relevant
+   passes. Activate the maintainability and proof-engineering personas for every reviewed
    Verus path. Activate the Specification persona when reporting scope contains an
    exec/proof API, its contract, or an API newly brought under verification. Include
    private helpers feeding that API; no `pub` requirement. The Specification persona
@@ -133,10 +147,11 @@ Run these steps in order.
    could change the review conclusion or validate a suggested correction.
 
 3. **Fan out.**
-   Spawn the persona passes (see *Spawning*): by default **one isolated agent per
-   activated persona** — best recall. Each pass reads only its own persona block
-   (selective exposure), reviews the target itself, and returns its findings as
-   structured text under the *Evidence contract* below.
+   Spawn the persona passes (see *Spawning*). By default, spawn one fresh isolated
+   agent for each combination of batch, activated persona and assigned rule group.
+   Each pass reads its assigned persona passages and the applicable sections of
+   its procedure references, reviews its assigned inputs, and returns structured
+   findings under the *Evidence contract* below.
    If all activated passes exceed the available agent slots, queue the remaining
    pass until a slot is free; retain isolated persona contexts.
 
@@ -165,10 +180,13 @@ Run these steps in order.
    the report's addendum.
 
 5. **Consolidate.**
+   Track completed batch/persona/rule groups, including empty findings. Resolve cross-batch
+   dependencies against cited snapshot excerpts and finish every assigned pass.
    Merge findings that share one root cause into one entry carrying every violated
    rule's short name. Never drop a distinct guideline violation. Rank the survivors:
    `high` first, then `medium`, then `low`. Use internal `Compliance` records to
-   check review coverage; omit them from the final report.
+   check review coverage; omit the internal records from the final report, but
+   summarize material blocked/unexamined checks in its Evidence check record.
 
 6. **Write the output.** (see *Output format*)
 
@@ -201,6 +219,26 @@ Run these steps in order.
    for orchestration. Leave the checkout at the reviewed PR head and state that
    head and the main SHA in the report and completion message.
 
+## Persona loading
+
+Before dispatch, measure each activated persona Markdown file in Unicode characters
+(`wc -m` in a UTF-8 locale). At or below the threshold, use one group covering
+the persona's full remit and load its full text. Above it, build a rule inventory
+for the batch from the current authoritative guideline headings and their stable
+IDs, the two Specification IDs, or the triggered Workflow checks, as applicable.
+Partition the inventory into disjoint groups of at most K IDs, keeping rules that
+share a method together where possible. Include rules without a named method.
+
+For each such group, give the agent its explicit IDs, the persona remit and shared
+constraints, and only the complete method passages relevant to its IDs, including
+exceptions, examples and evidence requirements. Supply the matching guideline
+sections and applicable supporting references. Keep a rule with all its methods
+even when it alone exceeds N. N triggers grouping and K limits rule count.
+When constructing a grouped prompt, replace any persona or pass instruction to
+read a full guideline page or check every rule with an explicit instruction to
+read the assigned sections and check only the listed IDs. The union of completed groups for
+each batch must cover the full activated inventory before consolidation.
+
 ## Spawning a persona pass
 
 Launch passes in parallel up to available capacity with a no-history isolated fork
@@ -209,20 +247,33 @@ conversation-inheriting fork: each pass receives only its persona and the explic
 context below.
 Each pass prompt is built the same way:
 
-1. the persona file's full text (`personas/<persona>.md`), verbatim, as the stable head;
+1. the full persona or selected passages from `personas/<persona>.md` and assigned IDs, as determined under *Persona loading*;
 2. the absolute paths of the repository-context table (guideline pages, existing
    verified-code roots, Verus binary, verification-gate configuration, branch);
-3. the mode and immutable review input: in `diff` or `pr` mode,
+3. the absolute paths of applicable procedure references, resolved from this skill
+   directory (the captured skill copy in `pr` mode), with the sections assigned to that persona;
+4. the assigned manifest entries and their mode-specific provenance: in `diff` or `pr` mode,
    the absolute captured-log path, merge-base, HEAD, commit IDs, and changed paths;
    in `files` mode, each original target path plus its absolute snapshot path,
    content hash, and reporting ranges.
    Do not embed source or diff contents in the prompt.
 
+Append the following pass rules and the full *Evidence contract* (schema and
+interpretation instructions) to every prompt. An isolated persona must not need
+the parent conversation to recover its output contract. Include any missing
+guideline pages and user-designated replacements in the supplied context; a
+missing page is not evidence that its rules were removed.
+
 Pass rules stated in every prompt:
 
-- Read the immutable review input from the supplied paths; do not replace it with live
+- Read every assigned fragment. Use snapshot coordinates for bounded lookups when a
+  boundary splits a line, API or patch. For patch continuations, locate the enclosing
+  commit message, file header and hunk header in the captured log and derive source
+  lines from the hunk. Follow relevant cross-batch definitions and callers by targeted
+  lookup. Keep bulk input confined to the assigned batch; do not replace it with live
   Git output or working-tree files and do not rely on summaries. Maintainability and
-  proof-engineering reviewers read their full guideline page; the workflow reviewer
+  proof-engineering reviewers read the guideline sections for their assigned IDs
+  (the full page for an ungrouped pass); the workflow reviewer
   reads only the two permitted rule sections named in its persona. The Specification
   reviewer reads its own criteria and the linked audit procedure, plus its named
   supporting guideline sections. The live repository
@@ -237,11 +288,11 @@ Pass rules stated in every prompt:
   intersect the target's requested range union. Context outside the scope cannot create
   an independent finding. Scope Compliance claims the same way.
 - For maintainability and proof engineering, the guideline page outranks the persona
-  file's method list: enumerate and check every current rule. The workflow persona is
+  file's method list: check every assigned ID, including rules without a named method. The workflow persona is
   the explicit exception: check only the triggered `rlimit > 200` condition and/or
   whether a newly added or materially changed `std`/`core`/`alloc` external spec
   should be proposed upstream. Do not inspect or report any other workflow concern.
-- The Specification persona is another focused exception: check its two API criteria
+- The Specification persona is another focused exception: check its assigned API criteria
   rather than enumerating a full guideline page. Its findings may cite the skill-defined
   `api-preconditions` or `api-postconditions` IDs.
 - A method may only propose a finding; a finding stands only if a permitted guideline
@@ -278,7 +329,8 @@ Pass rules stated in every prompt:
   polish — are not findings; mention them at most once under
   `Compliance`. A reportable documentation finding is always
   `low`.
-- Include a `Compliance` list of rules the code demonstrably follows, with line references.
+- Include a `Compliance` record for checked rules and unresolved checks, following
+  the existing Evidence contract; never represent missing evidence as compliance.
 - You may run read-only repository commands and standalone experiments in a disposable
   directory. Never edit, back up, restore, or construct modified variants of files in
   the shared working tree.
@@ -325,8 +377,12 @@ Compliance:
 For Specification, cover both API check IDs under `Findings` or `Compliance`.
 For maintainability and proof engineering, each current rule from the persona's
 guideline page appears at least once under either `Findings` or `Compliance` —
-a rule with no violation appears under `Compliance` only; never surface a
-manufactured finding to clear the list. For
+a rule with no established violation appears under `Compliance`. For a blocked or
+unexamined check, use the existing unknown-value convention (`status: null`) and
+explain the missing context or unfinished work in `compliance_or_na_reason`; do not
+add status values or fields. The orchestrator summarizes material gaps in the
+existing Evidence check record. Never manufacture compliance or a finding to clear
+the checklist. For
 workflow, include only the applicable triggered check(s); omit all non-triggered and
 all other workflow rules rather than recording N/A entries. Findings use a primary
 location inside the requested diff or file/range scope; out-of-scope support stays
@@ -336,6 +392,9 @@ assign the orchestrator's `confirmed` / `uncertain` / `refuted` verdict in perso
 output.
 
 ## Output format
+
+Apply the documentation-action filter in *Pass rules stated in every prompt*
+above to the consolidated report in every review mode.
 
 One Markdown file:
 
@@ -368,7 +427,7 @@ The report is always in English.
 
 ## Ground rules
 
-- The review stays delegated: one sub-agent per activated persona; the orchestrator
+- The review stays delegated: one sub-agent per batch, activated persona and assigned rule group; the orchestrator
   synthesizes but does not review inline.
 - Treat the existing working tree as read-only. The only persistent file this skill
   writes there is `<output>`; experiment artifacts belong in a disposable directory
