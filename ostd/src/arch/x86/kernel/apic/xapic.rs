@@ -126,8 +126,12 @@ impl super::Apic for XApic {
         unsafe { self.io_mem.write_once(xapic::XAPIC_EOI as usize, &0u32) };
     }
 
-    #[verus_verify(external_body)]
+    #[verifier::exec_allows_no_decreases_clause]
     unsafe fn send_ipi(&self, icr: super::Icr) {
+        proof! {
+            use_type_invariant(self);
+            vstd_extra::layout::lemma_primitive_layout();
+        }
         let _guard = crate::irq::disable_local();
 
         // SAFETY: These operations write the interrupt command to APIC and wait for results. The
@@ -141,6 +145,11 @@ impl super::Apic for XApic {
                 .write_once(xapic::XAPIC_ICR1 as usize, &icr.upper());
             self.io_mem
                 .write_once(xapic::XAPIC_ICR0 as usize, &icr.lower());
+            #[verus_spec(invariant
+                self.type_inv(),
+                size_of::<u32>() == 4,
+                align_of::<u32>() == 4,
+            )]
             loop {
                 let icr = self.io_mem.read_once::<u32>(xapic::XAPIC_ICR0 as usize);
                 if ((icr >> 12) & 0x1) == 0 {

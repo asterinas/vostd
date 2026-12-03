@@ -853,6 +853,7 @@ dependencies = [
  "acpi",
  "bitvec",
  "smallvec",
+ "spin",
  "tdx-guest",
  "uefi-raw",
  "vstd",

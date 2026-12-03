@@ -20,7 +20,7 @@ use log::{debug, info};
 /*use spin::Once;*/
 
 use crate::{
-    io::io_mem::IoMem,
+    io::io_mem::{IoMem, Sensitive},
     mm::{CachePolicy, PageFlags},
     util::range_alloc::RangeAllocator,
 };
@@ -179,8 +179,36 @@ impl IoMemAllocatorBuilder {
         }
         Self { allocators }
     }
+}
 
-    /* /// Removes access to a specific memory I/O range.
+impl IoMemAllocatorBuilder {
+    /// Reserves `range` from the allocator for sensitive MMIO with the specified cache policy.
+    ///
+    /// # Panics
+    ///
+    /// This function will panic if the specified range is not available.
+    pub(crate) fn reserve(
+        &self,
+        range: Range<usize>,
+        cache_policy: CachePolicy,
+    ) -> IoMem<Sensitive> {
+        crate::debug!(
+            "Try to reserve security-sensitive MMIO range: {:#x?} with cache policy: {:?}",
+            range,
+            cache_policy
+        );
+
+        self.remove(range.start..range.end);
+
+        // SAFETY:
+        // 1. The `IoMemAllocatorBuilder` instance is constructed after the
+        //    kernel page table is activated.
+        // 2. The range falls within I/O memory area and does not overlap
+        //    with other system devices' I/O memory.
+        unsafe { IoMem::new(range, PageFlags::RW, cache_policy) }
+    }
+
+    /// Removes access to a specific memory I/O range.
     ///
     /// All drivers in OSTD must use this method to prevent peripheral drivers from accessing illegal memory I/O range.
     pub(crate) fn remove(&self, range: Range<usize>) {
@@ -197,7 +225,7 @@ impl IoMemAllocatorBuilder {
                 range, err
             );
         }
-    }*/
+    }
 }
 
 verus! {

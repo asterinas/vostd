@@ -1,7 +1,7 @@
 use core::marker::PointeeSized;
 use vstd::{
     prelude::*,
-    raw_ptr::{MemContents, PointsTo, PtrData, ptr_mut_from_data},
+    raw_ptr::{MemContents, PointsTo},
 };
 
 verus! {
@@ -117,17 +117,6 @@ pub assume_specification<T>[ <*mut T>::is_aligned ](ptr: *mut T) -> bool
     opens_invariants none
     no_unwind
 ;
-
-/// Models wrapping pointer addition.
-#[verifier::inline]
-pub open spec fn ptr_mut_add_spec<T: PointeeSized + Sized>(p: *mut T, count: usize) -> *mut T {
-    ptr_mut_from_data(
-        PtrData::<T> {
-            addr: ((p.addr() + count * size_of::<T>()) % (usize::MAX as int + 1)) as usize,
-            ..p@
-        },
-    )
-}
 
 } // verus!
 trait VolatileAccess: Sized {
@@ -341,23 +330,4 @@ pub unsafe fn write_x86_mmio<T>(ptr: *mut T, value: T) {
             write_volatile_wrapper(ptr, value);
         }
     }
-}
-
-/// Temporary xAPIC workaround until vstd supports `wrapping_add`. Do not reuse elsewhere.
-///
-/// # Safety
-/// Uphold `pointer::add`'s allocation and arithmetic requirements.
-#[verus_verify(external_body)]
-#[verus_spec(
-    requires
-        p.addr() + count * size_of::<T>() <= usize::MAX,
-        count * size_of::<T>() <= isize::MAX,
-    returns ptr_mut_add_spec(p, count),
-    opens_invariants none
-    no_unwind when p.addr() + count * size_of::<T>() <= usize::MAX
-        && count * size_of::<T>() <= isize::MAX
-)]
-pub unsafe fn ptr_mut_add<T>(p: *mut T, count: usize) -> *mut T {
-    // SAFETY: guaranteed by the caller.
-    unsafe { p.add(count) }
 }

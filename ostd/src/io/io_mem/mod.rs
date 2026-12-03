@@ -55,8 +55,8 @@ pub enum Insensitive {
 }
 
 /// I/O memory.
-/* Allocator-issued permissions cannot be cloned for insensitive mappings.
- * Origin Rust: #[derive(Debug, Clone)]
+/* Only sensitive mappings implement Clone to preserve exclusive allocation permissions.
+ * Origin Rust: #[derive(Clone, Debug)]
  */
 #[derive(Debug)]
 #[verus_verify]
@@ -258,8 +258,9 @@ impl IoMem {
         // safety of reading from the mapped physical address, and the mapping is valid.
         unsafe {
             VmReader::from_kernel_space(
-                /* Original Rust:
-                (self.kvirt_area.deref().start() + self.offset) as *mut u8, */
+                /* The verified VM I/O constructor takes a VirtPtr with range metadata.
+                 * Origin Rust: (self.kvirt_area.deref().start() + self.offset) as *mut u8,
+                 */
                 VirtPtr::from_vaddr(self.kvirt_area.deref().start() + self.offset, self.limit),
                 self.limit,
             )
@@ -271,8 +272,9 @@ impl IoMem {
         // safety of writing to the mapped physical address, and the mapping is valid.
         unsafe {
             VmWriter::from_kernel_space(
-                /* Original Rust:
-                (self.kvirt_area.deref().start() + self.offset) as *mut u8, */
+                /* The verified VM I/O constructor takes a VirtPtr with range metadata.
+                 * Origin Rust: (self.kvirt_area.deref().start() + self.offset) as *mut u8,
+                 */
                 VirtPtr::from_vaddr(self.kvirt_area.deref().start() + self.offset, self.limit),
                 self.limit,
             )
@@ -461,7 +463,8 @@ impl IoMem<Sensitive> {
             Tracked(vstd::raw_ptr::IsExposed::null()),
         );
         // SAFETY: The safety of the read operation's semantics is upheld by the caller.
-        /* Reuse the verified single-instruction MMIO boundary.
+        /* The architecture MMIO routine uses inline assembly outside Verus support.
+         * Reuse the existing x86 MMIO boundary for the same single MOV.
          * Origin Rust: unsafe { read_once(ptr) }
          */
         unsafe { vstd_extra::external::ptr::read_x86_mmio(ptr) }
@@ -500,7 +503,8 @@ impl IoMem<Sensitive> {
             Tracked(vstd::raw_ptr::IsExposed::null()),
         );
         // SAFETY: The safety of the write operation's semantics is upheld by the caller.
-        /* Reuse the verified single-instruction MMIO boundary.
+        /* The architecture MMIO routine uses inline assembly outside Verus support.
+         * Reuse the existing x86 MMIO boundary for the same single MOV.
          * Origin Rust: unsafe { write_once(ptr, *value) };
          */
         unsafe { vstd_extra::external::ptr::write_x86_mmio(ptr, *value) };

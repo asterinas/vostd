@@ -26,6 +26,7 @@ pub mod frame;
 //pub mod heap;
 pub mod io;
 pub mod kspace;
+pub(crate) mod mem_obj;
 pub(crate) mod page_prop;
 pub mod page_table;
 pub mod tlb;
@@ -49,6 +50,7 @@ pub use self::{
         Fallible, FallibleVmRead, FallibleVmWrite, Infallible, PodOnce, VmIo, VmIoOnce, VmReader,
         VmWriter,
     },
+    mem_obj::{HasPaddr, HasSize},
     page_prop::{CachePolicy, PageFlags, PageProperty},
     vm_space::VmSpace,
 };
@@ -56,6 +58,10 @@ pub(crate) use self::{
     kspace::paddr_to_vaddr, page_prop::PrivilegedPageFlags, page_table::PageTable,
 };
 pub(crate) use crate::arch::mm::PagingConsts;
+/* Verus needs a constant usable in both executable code and specifications.
+ * A constant initialized through the verified exec const fn page_size is exec-only.
+ * Origin Rust: pub const PAGE_SIZE: usize = page_size::<PagingConsts>(1);
+ */
 pub use crate::arch::mm::{NR_ENTRIES, NR_LEVELS, PAGE_SIZE};
 
 // Re-export largest_pages from page_table
@@ -217,8 +223,6 @@ pub open spec fn page_size_spec<C: PagingConstsTrait>(level: PagingLevel) -> usi
     (C::BASE_PAGE_SIZE * pow2((nr_subpage_per_huge::<C>().ilog2() * (level - 1)) as nat)) as usize
 }
 
-// /// The page size
-// pub const PAGE_SIZE: usize = page_size::<PagingConsts>(1);
 /// The page size at a given level.
 #[verifier::when_used_as_spec(page_size_spec)]
 pub const fn page_size<C: PagingConstsTrait>(level: PagingLevel) -> (ret: usize)
@@ -261,6 +265,18 @@ pub const fn nr_subpage_per_huge<C: PagingConstsTrait>() -> usize
     C::BASE_PAGE_SIZE / C::PTE_SIZE
 }
 
+/// The number of base pages in a huge page at a given level.
+#[expect(dead_code)]
+pub(crate) const fn nr_base_per_page<C: PagingConstsTrait>(level: PagingLevel) -> usize
+    requires
+        1 <= level <= C::NR_LEVELS + 1,
+{
+    proof {
+        C::lemma_paging_consts_properties();
+    }
+    page_size::<C>(level) / C::BASE_PAGE_SIZE
+}
+
 /// The maximum virtual address of user space (non inclusive).
 ///
 /// Typical 64-bit systems have at least 48-bit virtual address space.
@@ -271,26 +287,13 @@ pub const fn nr_subpage_per_huge<C: PagingConstsTrait>() -> usize
 /// for some x86_64 CPUs' bugs. See
 /// <https://github.com/torvalds/linux/blob/480e035fc4c714fb5536e64ab9db04fedc89e910/arch/x86/include/asm/page_64.h#L68-L78>
 /// for the rationale.
-pub const MAX_USERSPACE_VADDR: Vaddr = 0x0000_8000_0000_0000_usize - PAGE_SIZE;
+pub const MAX_USERSPACE_VADDR: Vaddr = 0x0000_8000_0000_0000 - PAGE_SIZE;
 
 /// The kernel address space.
 ///
 /// There are the high canonical addresses defined in most 48-bit width
 /// architectures.
-pub const KERNEL_VADDR_RANGE: Range<Vaddr> =
-    0xffff_8000_0000_0000_usize..0xffff_ffff_ffff_0000_usize;
-
-/// Gets physical address trait
-pub trait HasPaddr {
-    /// Returns the physical address.
-    fn paddr(&self) -> Paddr;
-}
-
-/// Memory objects that have a length in bytes.
-pub trait HasSize {
-    /// Returns the size of the memory object in bytes.
-    fn size(&self) -> usize;
-}
+pub const KERNEL_VADDR_RANGE: Range<Vaddr> = 0xffff_8000_0000_0000..0xffff_ffff_ffff_0000;
 
 /// Checks if the given address is page-aligned.
 pub const fn is_page_aligned(p: usize) -> bool {

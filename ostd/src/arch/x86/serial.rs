@@ -165,9 +165,6 @@ pub(crate) unsafe fn init(early_cmdline: &EarlyCmdline) {
     let mut serial = Ns16550aUart::new(access);
     serial.init();
 
-    /* The VOSTD lock constructor also takes its ghost invariant and resource.
-     * Origin Rust: SERIAL_PORT.call_once(|| SpinLock::new(serial));
-     */
     SERIAL_PORT.call_once(|| verus_exec_expr! { SpinLock::new(serial, Ghost(()), Tracked(())) });
 }
 reserve_io_port_range!(0x3F8..0x400);

@@ -1,25 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
 
-/*
-use alloc::boxed::Box;
+/*use alloc::boxed::Box;*/
 
-use bit_field::BitField;
+/*use bit_field::BitField;*/
 use spin::Once;
 
 use crate::{
-    cpu::PinCurrentCpu,
-    cpu_local,
+    /*cpu::PinCurrentCpu,
+    cpu_local,*/
     io::{IoMem, IoMemAllocatorBuilder, Sensitive},
 };
-*/
 
 mod x2apic;
 mod xapic;
 
-/*
 static APIC_TYPE: Once<ApicType> = Once::new();
 
+/*
 /// Returns a reference to the local APIC instance of the current CPU.
 ///
 /// The reference to the APIC instance will not outlive the given
@@ -145,12 +143,10 @@ pub(in crate::arch) trait ApicTimer {
     fn set_timer_div_config(&self, div_config: DivideConfig);
 }
 
-/*
 enum ApicType {
     XApic(IoMem<Sensitive>),
     X2Apic,
 }
-*/
 
 /// The inter-processor interrupt control register.
 ///
@@ -567,7 +563,7 @@ pub(in crate::arch) enum DivideConfig {
     Divide128 = 0b1010,
 }
 
-/*
+} // verus!
 pub(in crate::arch) fn init(io_mem_builder: &IoMemAllocatorBuilder) -> Result<(), ApicInitError> {
     if x2apic::X2Apic::has_x2apic() {
         crate::info!("x2APIC found!");
@@ -588,7 +584,8 @@ pub(in crate::arch) fn init(io_mem_builder: &IoMemAllocatorBuilder) -> Result<()
         Err(ApicInitError::NoApic)
     }
 }
-*/
+
+verus! {
 
 // ICR encoding helpers; bit-vector lemmas isolate enum casts.
 /// Combines the shifted destination with the encoded control fields.

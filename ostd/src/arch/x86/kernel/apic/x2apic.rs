@@ -79,8 +79,7 @@ impl super::Apic for X2Apic {
         unsafe { wrmsr(IA32_X2APIC_EOI, 0) };
     }
 
-    /* The polling loop terminates only on hardware action; whole op unverified. */
-    #[verus_verify(external_body)]
+    #[verifier::exec_allows_no_decreases_clause]
     unsafe fn send_ipi(&self, icr: super::Icr) {
         let _guard = crate::irq::disable_local();
 

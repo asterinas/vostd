@@ -13,9 +13,26 @@ use super::cpuid::cpuid;
 
 /// Detects available x86 ISA extensions.
 pub(in crate::arch) fn init() {
-    /* Verify the table traversal before the boot-time log and publication.
+    /* Verify the table traversal separately from logging and spin::Once publication.
      * Origin Rust:
      * let mut global_isa_extensions = IsaExtensions::empty();
+     *
+     * for ext_leaf in EXTENSION_TABLE.iter() {
+     *     let Some(CpuidResult { ebx, ecx, edx, .. }) = cpuid(ext_leaf.leaf, ext_leaf.subleaf) else {
+     *         continue;
+     *     };
+     *
+     *     for ext_data in ext_leaf.data.iter() {
+     *         let bits = match ext_data.reg {
+     *             Reg::Ebx => ebx,
+     *             Reg::Ecx => ecx,
+     *             Reg::Edx => edx,
+     *         };
+     *         if bits & (1 << ext_data.bit) != 0 {
+     *             global_isa_extensions |= ext_data.flag;
+     *         }
+     *     }
+     * }
      */
     let global_isa_extensions = detect();
     crate::info!("Detected ISA extensions: {:?}", global_isa_extensions);
