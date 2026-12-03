@@ -27,7 +27,7 @@ use crate::{
     sync::{PreemptDisabled, RwArc, RwLockReadGuard},
 };
 
-use super::{DmaError, HasDaddr, check_and_insert_dma_mapping, is_valid_daddr};
+use super::{DmaError, HasDaddr, check_and_insert_dma_mapping};
 
 verus! {
 
@@ -85,8 +85,7 @@ impl<M: AnyUFrameMeta + ?Sized> Inv for DmaCoherent<M> {
 
 impl<M: AnyUFrameMeta + ?Sized> Inv for DmaCoherentInner<M> {
     open spec fn inv(self) -> bool {
-        &&& self.segment.inv()
-        &&& is_valid_daddr(self.start_daddr)
+        self.segment.inv()
     }
 }
 
