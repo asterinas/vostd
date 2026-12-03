@@ -58,6 +58,7 @@ pub mod irq;
 pub mod log;
 pub mod mm;
 /*pub mod panic;*/
+/*pub mod power;*/
 pub mod prelude;
 /*pub mod smp;*/
 pub mod sync;

@@ -1,339 +1,36 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index bfbd085dc..ce876f0e4 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1410,8 +1410,10 @@ dependencies = [
+  "acpi",
+  "align_ext",
+  "bit_field",
++ "bitflags 1.3.2",
+  "bitflags 2.13.0",
+  "bitvec",
++ "cfg-if",
+  "fdt",
+  "gimli 0.28.1",
+  "id-alloc",
 diff --git a/ostd/Cargo.toml b/ostd/Cargo.toml
-index 2523e77a6..37d1e1610 100644
+index 2523e77a6..958f293e8 100644
 --- a/ostd/Cargo.toml
 +++ b/ostd/Cargo.toml
-@@ -1,12 +1,12 @@
- [package]
- name = "ostd"
-+version = "0.16.0"
-+edition = "2021"
- description = "Rust OS framework that facilitates the development of and innovation in OS kernels"
--documentation = "https://asterinas.github.io/api-docs"
-+license = "MPL-2.0"
- readme = "README.md"
--version.workspace = true
--repository.workspace = true
--license.workspace = true
--edition.workspace = true
-+repository = "https://github.com/asterinas/asterinas"
-+documentation = "https://asterinas.github.io/api-docs"
- 
- # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
- 
-@@ -16,21 +16,29 @@ default-target = "x86_64-unknown-none"
- targets = ["x86_64-unknown-none"]
- 
+@@ -18,6 +18,8 @@ targets = ["x86_64-unknown-none"]
  [dependencies]
--align_ext.workspace = true
--bitflags.workspace = true
--bitvec.workspace = true
--gimli.workspace = true
--id-alloc.workspace = true
--inherit-methods-macro.workspace = true
--log.workspace = true
--minicov = { workspace = true, optional = true }
--num-traits.workspace = true
--ostd-macros.workspace = true
--ostd-pod.workspace = true
--ostd-test.workspace = true
--smallvec.workspace = true
--spin.workspace = true
--zerocopy.workspace = true
-+align_ext = { path = "libs/align_ext", version = "0.1.0" }
-+bit_field = "0.10.1"
-+buddy_system_allocator = { version = "0.10", default-features = false, features = ["alloc"] }
-+bitflags = "1.3"
-+bitflags2 = { package = "bitflags", version = "2.9" }
-+cfg-if = "1.0"
-+gimli = { version = "0.28", default-features = false, features = ["read-core"] }
-+id-alloc = { path = "libs/id-alloc", version = "0.1.0" }
-+inherit-methods-macro = { git = "https://github.com/asterinas/inherit-methods-macro", rev = "98f7e3e", version = "0.1.0" }
-+int-to-c-enum = { path = "libs/int-to-c-enum" }
-+intrusive-collections = { version = "0.9.6", features = ["nightly"] }
-+linux-boot-params = { path = "libs/linux-bzimage/boot-params" }
-+log = "0.4"
-+num-traits = { version = "0.2", default-features = false }
-+ostd-macros = { path = "libs/ostd-macros" }
-+ostd-test = { path = "libs/ostd-test" }
-+ostd-pod = { git = "https://github.com/asterinas/ostd-pod", rev = "c4644be", version = "0.1.1" }
-+spin = "0.9.4"
-+smallvec = "1.13.2"
-+volatile = "0.6.1"
-+bitvec = { version = "1.0", default-features = false, features = ["alloc"] }
-+
-+minicov = { version = "0.3", optional = true }
- 
- # The targets are chosen to prevent the generated machine code from using any
- # vector or floating-point registers.
-@@ -42,41 +50,51 @@ zerocopy.workspace = true
- # - `loongarch64-unknown-none-softfloat` is rather self-explaining.
- 
- [target.x86_64-unknown-none.dependencies]
--acpi.workspace = true
--bit_field.workspace = true
--int-to-c-enum.workspace = true
--linux-boot-params.workspace = true
--multiboot2.workspace = true
--tdx-guest = { workspace = true, optional = true }
--unwinding = { workspace = true, features = ["fde-gnu-eh-frame-hdr"] }
--volatile.workspace = true
--x86.workspace = true
--x86_64.workspace = true
-+x86_64 = "0.14.13"
-+x86 = "0.52.0"
-+acpi = "=5.2.0" # This upstream often bump minor versions with API changes
-+multiboot2 = "0.24.0"
-+iced-x86 = { version = "1.21.0", default-features = false, features = [
-+    "no_std",
-+    "decoder",
-+    "gas",
-+], optional = true }
-+tdx-guest = { version = "0.2.1", optional = true }
-+unwinding = { version = "=0.2.5", default-features = false, features = ["fde-gnu-eh-frame-hdr", "hide-trace", "panic", "personality", "unwinder"] }
- 
- [target.riscv64imac-unknown-none-elf.dependencies]
--bit_field.workspace = true
--fdt.workspace = true
--riscv.workspace = true
--sbi-rt.workspace = true
--unwinding = { workspace = true, features = ["fde-static"] }
-+riscv = { version = "0.11.1", features = ["s-mode"] }
-+sbi-rt = "0.0.3"
-+fdt = { version = "0.1.5", features = ["pretty-printing"] }
-+unwinding = { version = "=0.2.5", default-features = false, features = ["fde-gnu-eh-frame-hdr", "hide-trace", "panic", "personality", "unwinder"] }
- 
- [target.loongarch64-unknown-none-softfloat.dependencies]
--fdt.workspace = true
--int-to-c-enum.workspace = true
--loongArch64.workspace = true
--unwinding = { workspace = true, features = ["fde-gnu-eh-frame-hdr"] }
--
--[target.aarch64-unknown-none-softfloat.dependencies]
--fdt.workspace = true
--unwinding = { workspace = true, features = ["fde-static"] }
-+loongArch64 = "0.2.5"
-+fdt = { version = "0.1.5", features = ["pretty-printing"] }
- 
- [features]
- default = ["cvm_guest"]
- # The guest OS support for Confidential VMs (CVMs), e.g., Intel TDX
--cvm_guest = ["dep:tdx-guest"]
-+cvm_guest = ["dep:tdx-guest", "dep:iced-x86"]
- coverage = ["minicov"]
--pvh_boot = []
--riscv_sv39_mode = []
- 
- [lints]
- workspace = true
-+
-+[workspace]
-+resolver = "2"
-+
-+[workspace.package]
-+version = "0.19.0"
-+edition = "2021"
-+repository = "https://github.com/asterinas/asterinas"
-+license = "MPL-2.0"
-+
-+[workspace.dependencies]
-+int-to-c-enum-derive = { path = "libs/int-to-c-enum/derive" }
-+bitvec = { version = "1.0", default-features = false, features = ["alloc"] }
-+proc-macro2 = { version = "1.0.95", features = ["span-locations"] }
-+quote = "1.0.35"
-+syn = { version = "2.0.77", features = ["full", "parsing", "fold", "visit-mut"] }
-+
-+[workspace.lints]
-diff --git a/ostd/libs/ostd-macros/Cargo.toml b/ostd/libs/ostd-macros/Cargo.toml
-index ad3665e04..03c1a88b7 100644
---- a/ostd/libs/ostd-macros/Cargo.toml
-+++ b/ostd/libs/ostd-macros/Cargo.toml
-@@ -14,7 +14,7 @@ proc-macro = true
- [dependencies]
- proc-macro2.workspace = true
- quote.workspace = true
--rand = { workspace = true, features = ["thread_rng"] }
-+rand = "0.8.5"
- syn.workspace = true
- 
- [lints]
-diff --git a/ostd/src/panic.rs b/ostd/src/panic.rs
-index 3a62d30e7..76897ea22 100644
---- a/ostd/src/panic.rs
-+++ b/ostd/src/panic.rs
-@@ -5,7 +5,6 @@
- use core::ffi::c_void;
-
- use crate::{
--    arch::qemu::{exit_qemu, QemuExitCode},
-     early_print, early_println,
-     sync::SpinLock,
- };
-@@ -43,7 +42,10 @@ pub fn __ostd_panic_handler(info: &core::panic::PanicInfo) -> ! {
-
- /// Aborts the QEMU
- pub fn abort() -> ! {
--    exit_qemu(QemuExitCode::Failed);
-+    crate::arch::power::try_poweroff(crate::power::ExitCode::Failure);
-+    loop {
-+        core::hint::spin_loop();
-+    }
- }
-
- #[cfg(not(target_arch = "loongarch64"))]
-@@ -128,3 +130,13 @@ pub fn print_stack_trace() {
-     // TODO: Support stack trace print in LoongArch.
-     early_println!("Printing stack trace:");
- }
-+
-+#[cfg(doc)]
-+pub(crate) struct PanicGuard;
-+
-+#[cfg(doc)]
-+impl PanicGuard {
-+    pub(crate) fn new() -> Self {
-+        Self
-+    }
-+}
-diff --git a/ostd/src/cpu/local/dyn_cpu_local.rs b/ostd/src/cpu/local/dyn_cpu_local.rs
-index 30c30d315..3abfe8bb1 100644
---- a/ostd/src/cpu/local/dyn_cpu_local.rs
-+++ b/ostd/src/cpu/local/dyn_cpu_local.rs
-@@ -203,7 +203,7 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
-     pub fn try_dealloc<T>(
-         &mut self,
-         mut cpu_local: CpuLocal<T, DynamicStorage<T>>,
--    ) -> Result<(), CpuLocal<T, DynamicStorage<T>>> {
-+    ) -> core::result::Result<(), CpuLocal<T, DynamicStorage<T>>> {
-         let Some(index) = self.get_item_index(&cpu_local) else {
-             return Err(cpu_local);
-         };
-diff --git a/ostd/src/cpu/local/mod.rs b/ostd/src/cpu/local/mod.rs
-index 02ca88c47..864f880f7 100644
---- a/ostd/src/cpu/local/mod.rs
-+++ b/ostd/src/cpu/local/mod.rs
-@@ -292,8 +292,8 @@ mod is_used {
-     //!
-     //! [`copy_bsp_for_ap`]: super::copy_bsp_for_ap
-
--    cfg_select! {
--        debug_assertions => {
-+    cfg_if::cfg_if! {
-+        if #[cfg(debug_assertions)] {
-             use core::sync::atomic::{AtomicBool, Ordering};
-
-             static IS_USED: AtomicBool = AtomicBool::new(false);
-@@ -305,8 +305,7 @@ mod is_used {
-             pub(super) fn debug_assert_false() {
-                 debug_assert!(!IS_USED.load(Ordering::Relaxed));
-             }
--        }
--        _ => {
-+        } else {
-             pub(super) fn debug_set_true() {}
-
-             pub(super) fn debug_assert_false() {}
-diff --git a/ostd/src/lib.rs b/ostd/src/lib.rs
-index c48dd595c..db5b331a1 100644
---- a/ostd/src/lib.rs
-+++ b/ostd/src/lib.rs
-@@ -13,6 +13,7 @@
- #![feature(iter_from_coroutine)]
- #![feature(let_chains)]
- #![feature(linkage)]
-+#![feature(macro_metavar_expr)]
- #![feature(min_specialization)]
- #![feature(negative_impls)]
- #![feature(ptr_metadata)]
-@@ -20,12 +21,27 @@
- #![feature(sync_unsafe_cell)]
- #![feature(trait_upcasting)]
- #![feature(unbounded_shifts)]
-+#![feature(unsigned_is_multiple_of)]
- #![expect(internal_features)]
- #![no_std]
- #![warn(missing_docs)]
-
- extern crate alloc;
-
-+use log::{debug, error, info, warn};
-+
-+// Types referenced by the synced x86 code but missing from this baseline.
-+mod power {
-+    pub enum ExitCode {
-+        Success,
-+        Failure,
-+    }
-+}
-+
-+mod vm {
-+    pub type Gpaddr = usize;
-+}
-+
- #[cfg(target_arch = "x86_64")]
- #[path = "arch/x86/mod.rs"]
- pub mod arch;
-diff --git a/ostd/src/mm/vm_space.rs b/ostd/src/mm/vm_space.rs
-index bf19b24d7..1b0365e3a 100644
---- a/ostd/src/mm/vm_space.rs
-+++ b/ostd/src/mm/vm_space.rs
-@@ -12,7 +12,7 @@ use core::{ops::Range, sync::atomic::Ordering};
-
- use crate::{
-     arch::mm::{current_page_table_paddr, PageTableEntry, PagingConsts},
--    cpu::{AtomicCpuSet, CpuSet, PinCurrentCpu},
-+    cpu::{local::CpuLocalPtr, AtomicCpuSet, CpuSet, PinCurrentCpu},
-     cpu_local_cell,
-     mm::{
-         io::Fallible,
-@@ -119,7 +119,7 @@ impl VmSpace {
-         let preempt_guard = disable_preempt();
-         let cpu = preempt_guard.current_cpu();
-
--        let last_ptr = ACTIVATED_VM_SPACE.load();
-+        let last_ptr = ACTIVATED_VM_SPACE.load().as_ptr();
-
-         if last_ptr == Arc::as_ptr(self) {
-             return;
-@@ -130,7 +130,7 @@ impl VmSpace {
-         self.cpus.add(cpu, Ordering::Acquire);
-
-         let self_ptr = Arc::into_raw(Arc::clone(self)) as *mut VmSpace;
--        ACTIVATED_VM_SPACE.store(self_ptr);
-+        ACTIVATED_VM_SPACE.store(CpuLocalPtr::new(self_ptr));
-
-         if !last_ptr.is_null() {
-             // SAFETY: The pointer is cast from an `Arc` when it's activated
-@@ -408,12 +408,12 @@ cpu_local_cell! {
-     // TODO: If we are enabling ASID, we need to maintain the TLB state of each
-     // CPU, rather than merely the activated `VmSpace`. When ASID is enabled,
-     // the non-active `VmSpace`s can still have their TLB entries in the CPU!
--    static ACTIVATED_VM_SPACE: *const VmSpace = core::ptr::null();
-+    static ACTIVATED_VM_SPACE: CpuLocalPtr<VmSpace> = CpuLocalPtr::null();
- }
-
- #[cfg(ktest)]
- pub(super) fn get_activated_vm_space() -> *const VmSpace {
--    ACTIVATED_VM_SPACE.load()
-+    ACTIVATED_VM_SPACE.load().as_ptr()
- }
-
- /// The item that can be mapped into the [`VmSpace`].
+ align_ext.workspace = true
+ bitflags.workspace = true
++bitflags1 = { package = "bitflags", version = "1" }
++cfg-if = "1"
+ bitvec.workspace = true
+ gimli.workspace = true
+ id-alloc.workspace = true
 diff --git a/ostd/src/arch/x86/cpu/context/mod.rs b/ostd/src/arch/x86/cpu/context/mod.rs
-index ba577f1bb..ba30a375e 100644
+index ba577f1bb..339dbde3d 100644
 --- a/ostd/src/arch/x86/cpu/context/mod.rs
 +++ b/ostd/src/arch/x86/cpu/context/mod.rs
-@@ -5,8 +5,8 @@
- use alloc::boxed::Box;
- use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};
-
--use bitflags::bitflags;
--use ostd_pod::{FromZeros, IntoBytes};
-+use bitflags2::bitflags;
-+use ostd_pod::Pod;
- use spin::Once;
- use x86::bits64::segmentation::{rdfsbase, rdgsbase, swapgs, wrfsbase, wrgsbase};
- use x86_64::registers::{
-@@ -24,11 +24,11 @@ use crate::{
+@@ -24,7 +24,7 @@ use crate::{
      debug,
      irq::{DisabledLocalIrqGuard, call_irq_callback_functions},
      mm::Vaddr,
@@ -341,13 +38,7 @@ index ba577f1bb..ba30a375e 100644
 +    user::{ReturnReason, UserContextApi, UserContextApiInternal},
  };
 
--cfg_select! {
--    feature = "cvm_guest" => {
-+cfg_if::cfg_if! {
-+    if #[cfg(feature = "cvm_guest")] {
-         mod tdx;
-
-         use tdx::VirtualizationExceptionHandler;
+ cfg_select! {
 @@ -360,7 +360,7 @@ impl UserContext {
  }
 
@@ -374,11 +65,10 @@ index ba577f1bb..ba30a375e 100644
                  break ReturnReason::KernelEvent;
              }
          }
-@@ -519,6 +518,17 @@ bitflags! {
+@@ -519,6 +518,16 @@ bitflags! {
  }
 
  impl UserContextApi for UserContext {
-+    // These methods bridge the older trait during the rustdoc build.
 +    #[doc(hidden)]
 +    fn trap_number(&self) -> usize {
 +        self.user_context.trap_num
@@ -392,52 +82,6 @@ index ba577f1bb..ba30a375e 100644
      fn set_instruction_pointer(&mut self, ip: usize) {
          self.set_rip(ip);
      }
-@@ -634,7 +644,7 @@ impl FpuContext {
-
-     /// Returns the FPU context as a mutable byte slice.
-     pub fn as_bytes_mut(&mut self) -> &mut [u8] {
--        &mut self.xsave_area.as_mut_bytes()[..self.area_size]
-+        &mut self.xsave_area.as_bytes_mut()[..self.area_size]
-     }
-
-     /// Returns the legacy x87/SSE state area.
-@@ -754,7 +764,7 @@ pub struct FxSaveArea {
- /// XSAVE state-component flags (`XSTATE_BV`).
- ///
- /// Reference: <https://elixir.bootlin.com/linux/v6.16.5/source/arch/x86/include/asm/fpu/types.h#L133-L134>.
--#[repr(transparent)]
-+#[repr(C)]
- #[derive(Clone, Copy, Debug, Pod)]
- pub struct XStateFeatures(u64);
-
-diff --git a/ostd/src/arch/x86/cpu/extension.rs b/ostd/src/arch/x86/cpu/extension.rs
-index f5410c266..ff8a2731c 100644
---- a/ostd/src/arch/x86/cpu/extension.rs
-+++ b/ostd/src/arch/x86/cpu/extension.rs
-@@ -4,7 +4,7 @@
-
- use core::arch::x86_64::CpuidResult;
-
--use bitflags::bitflags;
-+use bitflags2::bitflags;
- use spin::Once;
-
- use super::cpuid::cpuid;
-diff --git a/ostd/src/arch/x86/trap/mod.rs b/ostd/src/arch/x86/trap/mod.rs
-index c9f2fc643..bb726566a 100644
---- a/ostd/src/arch/x86/trap/mod.rs
-+++ b/ostd/src/arch/x86/trap/mod.rs
-@@ -31,8 +31,8 @@ use crate::{
-     mm::fault::TrapFrameApi,
- };
-
--cfg_select! {
--    feature = "cvm_guest" => {
-+cfg_if::cfg_if! {
-+    if #[cfg(feature = "cvm_guest")] {
-         use tdx_guest::{handle_virtual_exception, tdcall};
-
-         use crate::arch::tdx_guest::TrapFrameWrapper;
 diff --git a/ostd/src/arch/x86/io/io_mem.rs b/ostd/src/arch/x86/io/io_mem.rs
 index c4f0add33..333ba5708 100644
 --- a/ostd/src/arch/x86/io/io_mem.rs
@@ -550,15 +194,41 @@ index 9acd818ad..ceb61d11b 100644
          if !Self::has_xapic() {
              return None;
          }
+diff --git a/ostd/src/arch/x86/mm/mod.rs b/ostd/src/arch/x86/mm/mod.rs
+index b5f87f40b..40d01e44a 100644
+--- a/ostd/src/arch/x86/mm/mod.rs
++++ b/ostd/src/arch/x86/mm/mod.rs
+@@ -34,7 +34,7 @@ impl PagingConstsTrait for PagingConsts {
+     const PTE_SIZE: usize = core::mem::size_of::<PageTableEntry>();
+ }
+
+-bitflags::bitflags! {
++bitflags1::bitflags! {
+     #[derive(Pod)]
+     #[repr(C)]
+     /// Possible flags for a page table entry.
+diff --git a/ostd/src/arch/x86/mm/util.rs b/ostd/src/arch/x86/mm/util.rs
+index e2c51ef4c..fc1098a1b 100644
+--- a/ostd/src/arch/x86/mm/util.rs
++++ b/ostd/src/arch/x86/mm/util.rs
+@@ -3,7 +3,7 @@
+ core::arch::global_asm!(include_str!("memcpy_fallible.S"));
+ core::arch::global_asm!(include_str!("memset_fallible.S"));
+
+-extern "C" {
++unsafe extern "C" {
+     /// Copies `size` bytes from `src` to `dst`. This function works with exception handling
+     /// and can recover from page fault.
+     /// Returns number of bytes that failed to copy.
 diff --git a/ostd/src/arch/x86/mod.rs b/ostd/src/arch/x86/mod.rs
-index ca6635c03..8e2766ad0 100644
+index ca6635c03..d532864ef 100644
 --- a/ostd/src/arch/x86/mod.rs
 +++ b/ostd/src/arch/x86/mod.rs
 @@ -6,10 +6,17 @@ pub(crate) mod boot;
  pub mod cpu;
  pub mod device;
  pub(crate) mod io;
-+// The private IOMMU driver targets a newer page-table interface.
++// The private IOMMU driver requires a newer page-table interface.
 +#[cfg(not(doc))]
  pub(crate) mod iommu;
 +#[cfg(doc)]
@@ -572,54 +242,21 @@ index ca6635c03..8e2766ad0 100644
  pub mod power;
  pub mod serial;
  pub(crate) mod task;
-@@ -20,10 +27,10 @@ pub mod vm;
- #[cfg(feature = "cvm_guest")]
- pub(crate) mod tdx_guest;
+diff --git a/ostd/src/arch/x86/vm/exit.rs b/ostd/src/arch/x86/vm/exit.rs
+index 05adaeacd..d9feb5167 100644
+--- a/ostd/src/arch/x86/vm/exit.rs
++++ b/ostd/src/arch/x86/vm/exit.rs
+@@ -4,7 +4,9 @@ use int_to_c_enum::TryFromInt;
+ use x86::vmx::vmcs::ro;
 
--#[cfg(feature = "cvm_guest")]
-+#[cfg(all(feature = "cvm_guest", not(doc)))]
- use crate::mm::frame::unaccepted;
+ use super::vmx::vmcs::CurrentVmcs;
+-use crate::{Error, prelude::*, vm::Gpaddr};
++use crate::{Error, prelude::*};
++
++type Gpaddr = usize;
 
--#[cfg(feature = "cvm_guest")]
-+#[cfg(all(feature = "cvm_guest", not(doc)))]
- pub(crate) fn init_cvm_guest(boot_params: &linux_boot_params::BootParams) {
-     use ::tdx_guest::{
-         SeptVeError, disable_sept_ve, init_tdx, metadata, reduce_unnecessary_ve,
-diff --git a/ostd/src/arch/x86/tdx_guest.rs b/ostd/src/arch/x86/tdx_guest.rs
-index 91d94d33b..bf2383f1d 100644
---- a/ostd/src/arch/x86/tdx_guest.rs
-+++ b/ostd/src/arch/x86/tdx_guest.rs
-@@ -1,7 +1,7 @@
- // SPDX-License-Identifier: MPL-2.0
-
- use tdx_guest::{
--    TdxTrapFrame, shared_mask,
-+    TdxTrapFrame, SHARED_MASK,
-     tdcall::{TdCallError, accept_page},
-     tdvmcall::{TdVmcallError, map_gpa},
- };
-@@ -87,7 +87,7 @@ impl TargetPageState {
-     fn as_gpa_mask(self) -> u64 {
-         match self {
-             Self::Private => 0,
--            Self::Shared => shared_mask(),
-+            Self::Shared => SHARED_MASK,
-         }
-     }
- }
-diff --git a/ostd/src/arch/x86/vm/context.rs b/ostd/src/arch/x86/vm/context.rs
-index 52f3f983b..4ef8d5cff 100644
---- a/ostd/src/arch/x86/vm/context.rs
-+++ b/ostd/src/arch/x86/vm/context.rs
-@@ -9,7 +9,7 @@ use super::{
-     vmx::{VmxGuard, vmcs::Vmcs},
-     x86::write_cr2_raw,
- };
--use crate::{Error, arch::cpu::context::GsBase, irq::DisabledLocalIrqGuard, prelude::*};
-+use crate::{error, Error, arch::cpu::context::GsBase, irq::DisabledLocalIrqGuard, prelude::*};
-
- /// The guest-visible architectural state of an x86 vCPU.
- ///
+ /// A VM exit that needs handling by the kernel client.
+ #[derive(Clone, Copy, Debug)]
 diff --git a/ostd/src/arch/x86/vm/guest_mode.rs b/ostd/src/arch/x86/vm/guest_mode.rs
 index 9e734ae7d..739f6edb7 100644
 --- a/ostd/src/arch/x86/vm/guest_mode.rs
@@ -660,19 +297,27 @@ index 8444062c0..ab17c218e 100644
  pub(crate) mod memory;
  mod types;
  mod vmcs;
-diff --git a/ostd/src/console/uart_ns16650a.rs b/ostd/src/console/uart_ns16650a.rs
-index b7f53147a..62c56c73e 100644
---- a/ostd/src/console/uart_ns16650a.rs
-+++ b/ostd/src/console/uart_ns16650a.rs
-@@ -9,7 +9,7 @@
-
- use core::fmt;
-
--use bitflags::bitflags;
-+use bitflags2::bitflags;
-
- /// Registers of a NS16550A UART.
- #[repr(u8)]
+diff --git a/ostd/src/lib.rs b/ostd/src/lib.rs
+index 78ce7c9f8..35814f11e 100644
+--- a/ostd/src/lib.rs
++++ b/ostd/src/lib.rs
+@@ -13,6 +13,7 @@
+ #![feature(iter_from_coroutine)]
+ #![feature(let_chains)]
+ #![feature(linkage)]
++#![feature(macro_metavar_expr)]
+ #![feature(min_specialization)]
+ #![feature(negative_impls)]
+ #![feature(ptr_metadata)]
+@@ -165,7 +166,7 @@ pub(crate) static IN_BOOTSTRAP_CONTEXT: AtomicBool = AtomicBool::new(true);
+ /// The component system uses this function to call the initialization functions of
+ /// the components.
+ fn invoke_ffi_init_funcs() {
+-    extern "C" {
++    unsafe extern "C" {
+         fn __sinit_array();
+         fn __einit_array();
+     }
 diff --git a/ostd/src/mm/dma/mod.rs b/ostd/src/mm/dma/mod.rs
 index e7da6e080..2d5bb0cd4 100644
 --- a/ostd/src/mm/dma/mod.rs
@@ -686,19 +331,91 @@ index e7da6e080..2d5bb0cd4 100644
 
  /// The device address.
  ///
-diff --git a/ostd/src/mm/frame/mod.rs b/ostd/src/mm/frame/mod.rs
-index ece4ce0d5..74af14788 100644
---- a/ostd/src/mm/frame/mod.rs
-+++ b/ostd/src/mm/frame/mod.rs
-@@ -38,7 +38,7 @@ pub mod segment;
- pub mod unique;
- pub mod untyped;
+diff --git a/ostd/src/mm/frame/allocator.rs b/ostd/src/mm/frame/allocator.rs
+index 632b58620..a65d884e3 100644
+--- a/ostd/src/mm/frame/allocator.rs
++++ b/ostd/src/mm/frame/allocator.rs
+@@ -175,7 +175,7 @@ pub trait GlobalFrameAllocator: Sync {
+     fn add_free_memory(&self, addr: Paddr, size: usize);
+ }
 
--#[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
-+#[cfg(all(target_arch = "x86_64", feature = "cvm_guest", not(doc)))]
- pub(crate) mod unaccepted;
+-extern "Rust" {
++unsafe extern "Rust" {
+     /// The global frame allocator's reference exported by
+     /// [`crate::global_frame_allocator`].
+     static __GLOBAL_FRAME_ALLOCATOR_REF: &'static dyn GlobalFrameAllocator;
+diff --git a/ostd/src/mm/heap/mod.rs b/ostd/src/mm/heap/mod.rs
+index 6718f67f3..0afbeedd0 100644
+--- a/ostd/src/mm/heap/mod.rs
++++ b/ostd/src/mm/heap/mod.rs
+@@ -51,7 +51,7 @@ pub trait GlobalHeapAllocator: Sync {
+     fn dealloc(&self, slot: HeapSlot) -> Result<(), AllocError>;
+ }
 
- mod frame_ref;
+-extern "Rust" {
++unsafe extern "Rust" {
+     /// The reference to the global heap allocator generated by the
+     /// [`crate::global_heap_allocator`] attribute.
+     static __GLOBAL_HEAP_ALLOCATOR_REF: &'static dyn GlobalHeapAllocator;
+diff --git a/ostd/src/mm/page_prop.rs b/ostd/src/mm/page_prop.rs
+index 069b2d4ff..696da9290 100644
+--- a/ostd/src/mm/page_prop.rs
++++ b/ostd/src/mm/page_prop.rs
+@@ -4,7 +4,7 @@
+
+ use core::fmt::Debug;
+
+-use bitflags::bitflags;
++use bitflags1::bitflags;
+
+ /// The property of a mapped virtual memory page.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+diff --git a/ostd/src/mm/vm_space.rs b/ostd/src/mm/vm_space.rs
+index bf19b24d7..1b0365e3a 100644
+--- a/ostd/src/mm/vm_space.rs
++++ b/ostd/src/mm/vm_space.rs
+@@ -12,7 +12,7 @@ use core::{ops::Range, sync::atomic::Ordering};
+
+ use crate::{
+     arch::mm::{current_page_table_paddr, PageTableEntry, PagingConsts},
+-    cpu::{AtomicCpuSet, CpuSet, PinCurrentCpu},
++    cpu::{local::CpuLocalPtr, AtomicCpuSet, CpuSet, PinCurrentCpu},
+     cpu_local_cell,
+     mm::{
+         io::Fallible,
+@@ -119,7 +119,7 @@ impl VmSpace {
+         let preempt_guard = disable_preempt();
+         let cpu = preempt_guard.current_cpu();
+
+-        let last_ptr = ACTIVATED_VM_SPACE.load();
++        let last_ptr = ACTIVATED_VM_SPACE.load().as_ptr();
+
+         if last_ptr == Arc::as_ptr(self) {
+             return;
+@@ -130,7 +130,7 @@ impl VmSpace {
+         self.cpus.add(cpu, Ordering::Acquire);
+
+         let self_ptr = Arc::into_raw(Arc::clone(self)) as *mut VmSpace;
+-        ACTIVATED_VM_SPACE.store(self_ptr);
++        ACTIVATED_VM_SPACE.store(CpuLocalPtr::new(self_ptr));
+
+         if !last_ptr.is_null() {
+             // SAFETY: The pointer is cast from an `Arc` when it's activated
+@@ -408,12 +408,12 @@ cpu_local_cell! {
+     // TODO: If we are enabling ASID, we need to maintain the TLB state of each
+     // CPU, rather than merely the activated `VmSpace`. When ASID is enabled,
+     // the non-active `VmSpace`s can still have their TLB entries in the CPU!
+-    static ACTIVATED_VM_SPACE: *const VmSpace = core::ptr::null();
++    static ACTIVATED_VM_SPACE: CpuLocalPtr<VmSpace> = CpuLocalPtr::null();
+ }
+
+ #[cfg(ktest)]
+ pub(super) fn get_activated_vm_space() -> *const VmSpace {
+-    ACTIVATED_VM_SPACE.load()
++    ACTIVATED_VM_SPACE.load().as_ptr()
+ }
+
+ /// The item that can be mapped into the [`VmSpace`].
 diff --git a/ostd/src/user.rs b/ostd/src/user.rs
 index 351112199..cde26b869 100644
 --- a/ostd/src/user.rs

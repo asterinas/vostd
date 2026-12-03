@@ -173,8 +173,10 @@ def api_group(filename: str) -> str:
     return (Path(filename).parent.as_posix() or ".")
 
 
-def collect_verified_apis(doc_json_path: Path) -> tuple[int, list[dict[str, str]]]:
-    """Verified APIs in a rustdoc JSON tree (``dv doc --json-output``).
+def collect_verified_apis(
+    doc_json_path: Path, *, mainline: bool = False,
+) -> tuple[int, list[dict[str, str]]]:
+    """Collect APIs from Verusdoc or the native mainline rustdoc JSON.
 
     Returns the count plus one entry per API (qualified name, source group,
     location, documentation path) for the site's list view.
@@ -208,6 +210,7 @@ def collect_verified_apis(doc_json_path: Path) -> tuple[int, list[dict[str, str]
     root_id = str(payload.get("root", ""))
     root = index.get(root_id, {})
     crate_name = root.get("name") or "ostd"
+    crate_id = root.get("crate_id")
     visit_module(root_id, [crate_name])
 
     def doc_path(item_id: str) -> str | None:
@@ -261,6 +264,9 @@ def collect_verified_apis(doc_json_path: Path) -> tuple[int, list[dict[str, str]
 
     entries: list[dict[str, str]] = []
     for item in index.values():
+        # Rustdoc includes blanket impl methods defined in dependencies such as core.
+        if item.get("crate_id") != crate_id:
+            continue
         name = item.get("name")
         if name is None:
             continue
@@ -276,7 +282,9 @@ def collect_verified_apis(doc_json_path: Path) -> tuple[int, list[dict[str, str]
             continue
         if not_exec_code(item) or not_verified(item):
             continue
-        if is_trait_impl_without_body(item):
+        # Native rustdoc uses Inline(Hint) for ordinary #[inline] methods.
+        # Its has_body field above identifies declarations without bodies.
+        if not mainline and is_trait_impl_without_body(item):
             continue
 
         item_id = str(item.get("id"))
@@ -288,9 +296,8 @@ def collect_verified_apis(doc_json_path: Path) -> tuple[int, list[dict[str, str]
         if item_id in owner_docs:
             url = f"{owner_docs[item_id]}#method.{name}"
         source = trim_source_path(span.get("filename", ""))
-        # The standalone mainline manifest gives rustdoc crate-relative spans.
-        if (source.startswith("src/") and crate_name == "ostd"
-                and item.get("crate_id") == root.get("crate_id")):
+        # Some rustdoc versions emit crate-relative spans.
+        if source.startswith("src/") and crate_name == "ostd":
             source = f"ostd/{source}"
         # Link foreign-type impls to their bodies in the Verusdoc source view.
         if not url or not url.startswith(f"{crate_name}/"):
@@ -791,7 +798,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
 
     mainline_apis = None
     if args.mainline_doc_json:
-        total, mainline_apis = collect_verified_apis(args.mainline_doc_json)
+        total, mainline_apis = collect_verified_apis(args.mainline_doc_json, mainline=True)
         print(f"Mainline APIs: {total:,}")
 
     sha = args.sha or git_output(REPO_ROOT, "rev-parse", "HEAD")
