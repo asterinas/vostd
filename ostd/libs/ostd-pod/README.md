@@ -162,23 +162,6 @@ fn main() {
 }
 ```
 
-## Verus integration in VOSTD
-
-The executable implementation and macros are synchronized with Asterinas
-[`f540f1254a1649be12341920adc5b7e70af210e2`](https://github.com/asterinas/asterinas/tree/f540f1254a1649be12341920adc5b7e70af210e2/ostd/libs/ostd-pod).
-The default `verification` feature supplies the external zerocopy models from
-`vstd_extra`. Their contracts are available only for audited default
-implementations; a `Pod` bound alone does not grant those proof guarantees.
-
-Run the ordinary Rust runtime tests without proof dependencies:
-
-```sh
-cargo test -p ostd-pod --no-default-features --features macros --target x86_64-unknown-linux-gnu
-cargo test -p ostd-pod-macros --target x86_64-unknown-linux-gnu
-```
-
-Use `cargo dv verify --package ostd-pod` to verify the conversion methods.
-
 ## License
 
 This project is licensed under MPL-2.0.

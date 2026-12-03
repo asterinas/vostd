@@ -19,7 +19,6 @@ syn.workspace = true
 
 [dev-dependencies]
 ostd-pod = { path = "../", default-features = false }
-trybuild = "1.0"
 zerocopy.workspace = true
 
 [lints]
