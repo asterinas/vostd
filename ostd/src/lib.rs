@@ -31,6 +31,13 @@
 
 extern crate alloc;
 
+/*// Set this crate's log prefix for `ostd::log`.
+macro_rules! __log_prefix {
+    () => {
+        ""
+    };
+}*/
+
 #[cfg(target_arch = "x86_64")]
 #[path = "arch/x86/mod.rs"]
 pub mod arch;
@@ -46,9 +53,10 @@ pub mod bus;
 pub mod cpu;
 pub mod error;
 pub mod io;
-/*pub mod logger;*/
+/*pub mod log;*/
 pub mod mm;
-/*pub mod panic;*/
+/*pub mod panic;
+pub mod power;*/
 pub mod prelude;
 /*pub mod smp;*/
 pub mod sync;
@@ -60,11 +68,14 @@ pub mod trap;
 pub mod specs;
 pub mod util;
 
-/*use core::sync::atomic::{AtomicBool, Ordering};
+/*#[cfg(feature = "coverage")]
+mod coverage;
+
+use core::sync::atomic::{AtomicBool, Ordering};
 
 pub use ostd_macros::{
-    global_frame_allocator, global_heap_allocator, global_heap_allocator_slot_map, main,
-    panic_handler,
+    early_cmdline_parser, global_frame_allocator, global_heap_allocator,
+    global_heap_allocator_slot_map, main, panic_handler,
 };*/
 pub use ostd_pod::Pod;
 
@@ -91,6 +102,8 @@ unsafe fn init() {
     // and after memory regions are initialized.
     unsafe { mm::frame::allocator::init_early_allocator() };
 
+    let early_cmdline = boot::parse_early_cmdline();
+
     #[cfg(target_arch = "x86_64")]
     arch::if_tdx_enabled!({
     } else {
@@ -99,7 +112,7 @@ unsafe fn init() {
     #[cfg(not(target_arch = "x86_64"))]
     arch::serial::init();
 
-    logger::init();
+    log::init(&early_cmdline);
 
     // SAFETY:
     // 1. They are only called once in the boot context of the BSP.
