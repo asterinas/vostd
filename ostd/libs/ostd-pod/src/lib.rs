@@ -1,71 +1,50 @@
-//! This crate defines a marker trait for plain old data (POD).
+// SPDX-License-Identifier: MPL-2.0
 
+#![doc = include_str!("../README.md")]
 #![no_std]
+#![deny(unsafe_code)]
 
-use core::mem::MaybeUninit;
+pub use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout};
 
-/// A marker trait for plain old data (POD).
+pub mod array_helper;
+
+/// A trait for plain old data (POD).
 ///
-/// A POD type `T:Pod` supports converting to and from arbitrary
-/// `mem::size_of::<T>()` bytes _safely_.
-/// For example, simple primitive types like `u8` and `i16`
-/// are POD types. But perhaps surprisingly, `bool` is not POD
-/// because Rust compiler makes implicit assumption that
-/// a byte of `bool` has a value of either `0` or `1`.
-/// Interpreting a byte of value `3` has a `bool` value has
-/// undefined behavior.
+/// A POD type `T: Pod` can be safely converted to and from an arbitrary byte
+/// sequence of length [`size_of::<T>()`].
+/// For example, primitive types such as `u8` and `i16` are POD types.
 ///
-/// # Safety
+/// See the crate-level documentation for design notes and usage guidance.
 ///
-/// Marking a non-POD type as POD may cause undefined behaviors.
-pub unsafe trait Pod: Copy + Sized {
-    /// Creates a new instance of Pod type that is filled with zeroes.
-    fn new_zeroed() -> Self {
-        // SAFETY. An all-zero value of `T: Pod` is always valid.
-        unsafe { core::mem::zeroed() }
-    }
-
-    /// Creates a new instance of Pod type with uninitialized content.
-    fn new_uninit() -> Self {
-        // SAFETY. A value of `T: Pod` can have arbitrary bits.
-        #[allow(clippy::uninit_assumed_init)]
-        unsafe {
-            MaybeUninit::uninit().assume_init()
-        }
-    }
-
+/// [`size_of::<T>()`]: size_of
+pub trait Pod: FromBytes + IntoBytes + KnownLayout + Immutable + Copy {
     /// Creates a new instance from the given bytes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `bytes.len() != size_of::<Self>()`.
+    #[track_caller]
     fn from_bytes(bytes: &[u8]) -> Self {
-        let mut new_self = Self::new_uninit();
-        let copy_len = new_self.as_bytes().len();
-        new_self.as_bytes_mut().copy_from_slice(&bytes[..copy_len]);
-        new_self
+        <Self as FromBytes>::read_from_bytes(bytes).unwrap()
     }
 
-    /// As a slice of bytes.
-    fn as_bytes(&self) -> &[u8] {
-        let ptr = self as *const Self as *const u8;
-        let len = core::mem::size_of::<Self>();
-        unsafe { core::slice::from_raw_parts(ptr, len) }
-    }
-
-    /// As a mutable slice of bytes.
-    fn as_bytes_mut(&mut self) -> &mut [u8] {
-        let ptr = self as *mut Self as *mut u8;
-        let len = core::mem::size_of::<Self>();
-        unsafe { core::slice::from_raw_parts_mut(ptr, len) }
+    /// Creates a new instance by copying the first `size_of::<Self>()` bytes from `bytes`.
+    ///
+    /// This is useful when `bytes` contains a larger buffer (e.g., a header followed by
+    /// payload) and you only want to interpret the prefix as `Self`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `bytes.len() < size_of::<Self>()`.
+    #[track_caller]
+    fn from_first_bytes(bytes: &[u8]) -> Self {
+        <Self as FromBytes>::read_from_prefix(bytes).unwrap().0
     }
 }
 
-macro_rules! impl_pod_for {
-    ($($pod_ty:ty),*) => {
-        $(unsafe impl Pod for $pod_ty {})*
-    };
-}
-// impl Pod for primitive types
-impl_pod_for!(u8, u16, u32, u64, u128, i8, i16, i32, i64, i128, isize, usize);
-// impl Pod for array
-unsafe impl<T: Pod, const N: usize> Pod for [T; N] {}
+impl<T: FromBytes + IntoBytes + KnownLayout + Immutable + Copy> Pod for T {}
 
-#[cfg(feature = "derive")]
-pub use ostd_pod_derive::*;
+#[cfg(feature = "macros")]
+pub use ostd_pod_macros::{derive, pod_union};
+#[cfg(feature = "macros")]
+pub use padding_struct::padding_struct;
