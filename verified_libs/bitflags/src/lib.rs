@@ -203,7 +203,6 @@ macro_rules! bitflags {
             // Put the standard trait implementations on the backing type so callers
             // can choose which traits to implement on the public flags type.
             #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-            #[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
             #[derive($crate::__zerocopy::FromBytes, $crate::__zerocopy::IntoBytes, $crate::__zerocopy::Immutable, $crate::__zerocopy::KnownLayout)]
             #[repr(transparent)]
             // `KnownLayout` exposes the backing type in an associated type.

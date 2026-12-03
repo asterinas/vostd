@@ -30,6 +30,8 @@
 #![allow(non_snake_case)]
 
 extern crate alloc;
+#[macro_use(derive)]
+extern crate ostd_pod;
 
 #[cfg(target_arch = "x86_64")]
 #[path = "arch/x86/mod.rs"]

@@ -87,8 +87,7 @@ bitflags::bitflags! {
     #[derive(Clone, Copy, Debug)]
     #[repr(C)]
     /// Possible flags for a page table entry.
-    #[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-    #[ostd_pod::derive(Pod)]
+    #[derive(Pod)]
     pub struct PageTableFlags: usize {
         /// Specifies whether the mapped frame is valid.
         const VALID = 1 << 0;
@@ -200,8 +199,7 @@ pub fn current_page_table_paddr() -> Paddr {
 }
 
 #[verus_verify]
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Clone, Copy, Pod /*, Default*/)]
+#[derive(Clone, Copy, Pod /*, Default*/)]
 #[repr(C)]
 pub struct PageTableEntry(usize);
 

@@ -189,12 +189,13 @@ impl<T: FromBytes, const N: usize> FromBytesSpecImpl for [T; N] {
 macro_rules! trusted_zerocopy_as_bytes {
     ($module:ident, $($ty:ident),+ $(,)?) => {
         mod $module {
-            use super::{ $($ty),+ };
             use ::vstd::prelude::*;
+            pub(super) use $crate::external::zerocopy::object_bytes;
+            use $crate::external::zerocopy::IntoBytesSpecImpl;
+
+            use super::{ $($ty),+ };
 
             verus! {
-                pub use $crate::external::zerocopy::{object_bytes, IntoBytesSpecImpl};
-
                 $(impl IntoBytesSpecImpl for $ty {
                     open spec fn audited_size_of(&self) -> Option<nat> {
                         Some(::vstd::layout::size_of::<Self>())

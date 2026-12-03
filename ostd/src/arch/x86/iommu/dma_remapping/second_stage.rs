@@ -55,8 +55,7 @@ impl PagingConstsTrait for PagingConsts {
 bitflags::bitflags! {
     #[derive(Clone, Copy, Debug)]
     #[repr(C)]
-    #[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-    #[ostd_pod::derive(Pod)]
+    #[derive(Pod)]
     pub struct PageTableFlags: u64 {
         /// Whether accesses to this page must snoop processor caches.
         const SNOOP =           1 << 11;
@@ -85,8 +84,7 @@ bitflags::bitflags! {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Debug, Clone, Copy, Pod, Default)]
+#[derive(Debug, Clone, Copy, Pod, Default)]
 #[repr(C)]
 pub struct PageTableEntry(u64);
 

@@ -3,17 +3,14 @@
 #![no_std]
 #![deny(unsafe_code)]
 
+use vstd::prelude::*;
+use vstd_extra::external::zerocopy::{FromBytesSpec, FromZerosSpec, IntoBytesSpec, decode_pod};
+
 pub use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout};
 
 pub mod array_helper;
 
-use vstd::prelude::*;
 verus! {
-
-#[cfg(verus_keep_ghost)]
-use vstd_extra::external::zerocopy::{FromBytesSpec, FromZerosSpec, IntoBytesSpec};
-#[cfg(verus_keep_ghost)]
-pub use vstd_extra::external::zerocopy::{pod_bytes, decode_pod};
 
 /// Whether byte conversion contracts are available for this audited Pod type.
 pub open spec fn obeys_pod_model<T: Pod>() -> bool {

@@ -40,7 +40,7 @@
 //! results, such as unexpected bytes being copied, but do not cause soundness problems.
 use ostd_pod::obeys_pod_model;
 use vstd::{arithmetic::power2::is_pow2, math::min, prelude::*};
-use vstd_extra::ownership::Inv;
+use vstd_extra::{external::zerocopy::pod_bytes, ownership::Inv};
 
 pub use crate::specs::mm::io::{
     VmIoMemView, VmIoOwner, axiom_kernel_mem_view, axiom_slice_in_kernel,
@@ -981,7 +981,7 @@ impl<'a> VmReader<'a, Infallible> {
                     &&& old(self).cursor.vaddr % align_of::<T>() == 0
                     &&& final(self).remain() == old(self).remain() - size_of::<T>()
                     &&& final(self).cursor.vaddr == old(self).cursor.vaddr + size_of::<T>()
-                    &&& ostd_pod::pod_bytes::<T>(v)
+                    &&& pod_bytes::<T>(v)
                         == VmIoOwner::read_view_of(*old(owner))
                             .read_bytes(old(self).cursor.vaddr, size_of::<T>())
                     &&& forall|va: usize|

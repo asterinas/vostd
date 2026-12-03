@@ -15,8 +15,9 @@ use vstd::{
     },
     utf8::{encode_utf8, valid_utf8},
 };
+use vstd_extra::external::zerocopy::decode_pod;
 
-use ostd_pod::{decode_pod, from_bytes_spec};
+use ostd_pod::from_bytes_spec;
 
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 use core::fmt::Debug;
@@ -47,8 +48,7 @@ impl Drhd {
 verus! {
 
 #[repr(C)]
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
+#[derive(Debug, Clone, Copy, Pod)]
 pub struct DrhdHeader {
     typ: u16,
     length: u16,
@@ -70,8 +70,7 @@ pub struct Rmrr {
 }
 
 #[repr(C)]
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
+#[derive(Debug, Clone, Copy, Pod)]
 pub struct RmrrHeader {
     typ: u16,
     length: u16,
@@ -92,8 +91,7 @@ pub struct Atsr {
 }
 
 #[repr(C)]
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
+#[derive(Debug, Clone, Copy, Pod)]
 pub struct AtsrHeader {
     typ: u16,
     length: u16,
@@ -109,8 +107,7 @@ pub struct AtsrHeader {
 /// This optional structure provides the association between each Remapping hardware unit (identified
 /// by its espective Base Address) and the proximity domain to which that hardware unit belongs.
 #[repr(C)]
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
+#[derive(Debug, Clone, Copy, Pod)]
 pub struct Rhsa {
     typ: u16,
     length: u16,
@@ -138,8 +135,7 @@ impl Andd {
 }
 
 #[repr(C)]
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
+#[derive(Debug, Clone, Copy, Pod)]
 pub struct AnddHeader {
     typ: u16,
     length: u16,
@@ -158,8 +154,7 @@ pub struct Satc {
 }
 
 #[repr(C)]
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
+#[derive(Debug, Clone, Copy, Pod)]
 pub struct SatcHeader {
     typ: u16,
     length: u16,
@@ -180,8 +175,7 @@ pub struct Sidp {
 }
 
 #[repr(C)]
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
+#[derive(Debug, Clone, Copy, Pod)]
 pub struct SidpHeader {
     typ: u16,
     length: u16,
@@ -205,8 +199,7 @@ impl DeviceScope {
 }
 
 #[repr(C)]
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Debug, Clone, Copy, Pod)]
+#[derive(Debug, Clone, Copy, Pod)]
 pub struct DeviceScopeHeader {
     typ: u8,
     length: u8,

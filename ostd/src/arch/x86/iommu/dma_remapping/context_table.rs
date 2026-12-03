@@ -21,8 +21,7 @@ use crate::{
 
 /// Bit 0 is `Present` bit, indicating whether this entry is present.
 /// Bit 63:12 is the context-table pointer pointing to this bus's context-table.
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Pod, Clone, Copy)]
+#[derive(Pod, Clone, Copy)]
 #[repr(C)]
 pub struct RootEntry(u128);
 
@@ -176,8 +175,7 @@ impl RootTable {
 /// 0-----0: Present
 /// ```
 ///
-#[cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
-#[ostd_pod::derive(Pod, Clone, Copy)]
+#[derive(Pod, Clone, Copy)]
 #[repr(C)]
 pub struct ContextEntry(u128);
 

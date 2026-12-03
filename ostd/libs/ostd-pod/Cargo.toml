@@ -14,15 +14,13 @@ edition.workspace = true
 
 [dependencies]
 vstd.workspace = true
-vstd_extra = { workspace = true, optional = true }
+vstd_extra.workspace = true
 ostd-pod-macros = { workspace = true, optional = true }
 padding-struct = { workspace = true, optional = true }
 zerocopy.workspace = true
 
 [features]
-default = ["macros", "verification"]
-# Disable proof dependencies when running ordinary Rust runtime tests.
-verification = ["dep:vstd_extra"]
+default = ["macros"]
 macros = ["ostd-pod-macros", "padding-struct"]
 
 [lints]
