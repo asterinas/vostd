@@ -12,10 +12,17 @@ two conditional workflow checks, in
 The skill has three modes:
 
 ```text
-$vostd-code-review diff [<base>] <output> [--overwrite]
-$vostd-code-review files <target[:lines] ...> <output> [--overwrite]
-$vostd-code-review pr <pr-link> <output> [--overwrite]
+$vostd-code-review diff [<base>] <output> [--overwrite] [--batch-chars N] [--persona-chars N] [--rules-per-pass K]
+$vostd-code-review files <target[:lines] ...> <output> [--overwrite] [--batch-chars N] [--persona-chars N] [--rules-per-pass K]
+$vostd-code-review pr <pr-link> <output> [--overwrite] [--batch-chars N] [--persona-chars N] [--rules-per-pass K]
 ```
+
+All modes accept `--batch-chars N`, a positive character limit per batch of captured
+review text (default 24,000). For example, add `--batch-chars 12000` to any invocation.
+
+When a persona file exceeds `--persona-chars N` (default 8,000 Unicode characters),
+each agent receives at most `--rules-per-pass K` assigned rule IDs (default 8)
+and the corresponding persona and guideline excerpts. Both options take positive integers.
 
 Examples:
 
