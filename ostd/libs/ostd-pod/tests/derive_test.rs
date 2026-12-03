@@ -61,7 +61,7 @@ impl<T: Pod> IntoBytesSpecImpl for Item<T> {
 }
 
 impl<T: Pod> FromBytesSpecImpl for Item<T> {
-    open spec fn obeys_read_spec() -> bool {
+    open spec fn obeys_from_bytes_spec() -> bool {
         obeys_pod_model::<T>()
     }
 }

@@ -15,6 +15,9 @@ verus! {
 #[verifier::reject_recursive_types(Dst)]
 pub struct ExSizeError<Src, Dst: ?Sized>(zerocopy::SizeError<Src, Dst>);
 
+/// Canonical byte image for the audited, padding-free types admitted below.
+/// A `FromBytes` bound alone does not grant this model: padded types may have
+/// multiple byte representations and would need a relation instead.
 pub uninterp spec fn object_bytes<T: ?Sized>(value: &T) -> Seq<u8>;
 
 pub open spec fn pod_bytes<T>(value: T) -> Seq<u8> {
@@ -52,15 +55,15 @@ pub trait ExPaddingFree<T: ?Sized, const PADDING_BYTES: usize> {
 pub unsafe trait ExFromZeros: TryFromBytes {
     type ExternalTraitSpecificationFor: FromZeros;
 
-    open spec fn obeys_zeroed_spec() -> bool {
+    open spec fn obeys_from_zero_spec() -> bool {
         false
     }
 
     fn new_zeroed() -> Self where Self: Sized
         requires
-            Self::obeys_zeroed_spec(),
+            Self::obeys_from_zero_spec(),
         opens_invariants none
-        no_unwind when Self::obeys_zeroed_spec()
+        no_unwind when Self::obeys_from_zero_spec()
     ;
 }
 
@@ -69,7 +72,7 @@ pub unsafe trait ExFromZeros: TryFromBytes {
 pub unsafe trait ExFromBytes: FromZeros {
     type ExternalTraitSpecificationFor: FromBytes;
 
-    open spec fn obeys_read_spec() -> bool {
+    open spec fn obeys_from_bytes_spec() -> bool {
         false
     }
 
@@ -77,13 +80,13 @@ pub unsafe trait ExFromBytes: FromZeros {
         Self: Sized,
 
         requires
-            Self::obeys_read_spec(),
+            Self::obeys_from_bytes_spec(),
         ensures
             r is Ok <==> source.len() == size_of::<Self>(),
             r matches Ok(value) ==> value == decode_pod::<Self>(source@) && pod_bytes(value)
                 == source@,
         opens_invariants none
-        no_unwind when Self::obeys_read_spec()
+        no_unwind when Self::obeys_from_bytes_spec()
     ;
 
     fn read_from_prefix(source: &[u8]) -> (r: Result<
@@ -91,7 +94,7 @@ pub unsafe trait ExFromBytes: FromZeros {
         zerocopy::SizeError<&[u8], Self>,
     >) where Self: Sized
         requires
-            Self::obeys_read_spec(),
+            Self::obeys_from_bytes_spec(),
         ensures
             r is Ok <==> source.len() >= size_of::<Self>(),
             r matches Ok((value, rest)) ==> value == decode_pod::<Self>(
@@ -100,7 +103,7 @@ pub unsafe trait ExFromBytes: FromZeros {
                 Self,
             >()..],
         opens_invariants none
-        no_unwind when Self::obeys_read_spec()
+        no_unwind when Self::obeys_from_bytes_spec()
     ;
 }
 
@@ -146,10 +149,10 @@ macro_rules! trusted_zerocopy_pod {
             open spec fn audited_size_of(&self) -> Option<nat> { Some(::vstd::layout::size_of::<Self>()) }
         }
         impl $crate::external::zerocopy::FromZerosSpecImpl for $ty {
-            open spec fn obeys_zeroed_spec() -> bool { true }
+            open spec fn obeys_from_zero_spec() -> bool { true }
         }
         impl $crate::external::zerocopy::FromBytesSpecImpl for $ty {
-            open spec fn obeys_read_spec() -> bool { true }
+            open spec fn obeys_from_bytes_spec() -> bool { true }
         })+
     }
 };
@@ -172,14 +175,14 @@ impl<T: IntoBytes, const N: usize> IntoBytesSpecImpl for [T; N] {
 }
 
 impl<T: FromZeros, const N: usize> FromZerosSpecImpl for [T; N] {
-    open spec fn obeys_zeroed_spec() -> bool {
-        T::obeys_zeroed_spec()
+    open spec fn obeys_from_zero_spec() -> bool {
+        T::obeys_from_zero_spec()
     }
 }
 
 impl<T: FromBytes, const N: usize> FromBytesSpecImpl for [T; N] {
-    open spec fn obeys_read_spec() -> bool {
-        T::obeys_read_spec()
+    open spec fn obeys_from_bytes_spec() -> bool {
+        T::obeys_from_bytes_spec()
     }
 }
 
