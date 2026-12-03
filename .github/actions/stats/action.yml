@@ -57,7 +57,8 @@ runs:
         patch_file="../tools/mainline-rustdoc.patch"
         git apply "$patch_file"
         trap 'git apply -R "$patch_file"' EXIT
-        cargo rustdoc --locked --target-dir target --target x86_64-unknown-none --package ostd --lib \
+        cp Cargo.lock ostd/Cargo.lock
+        cargo rustdoc --manifest-path ostd/Cargo.toml --target-dir target --target x86_64-unknown-none --package ostd --lib \
           -- -Z unstable-options --output-format json
 
     - name: Take verification snapshot

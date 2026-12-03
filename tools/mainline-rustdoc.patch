@@ -14,20 +14,20 @@ index bfbd085dc..ce876f0e4 100644
   "gimli 0.28.1",
   "id-alloc",
 diff --git a/ostd/Cargo.toml b/ostd/Cargo.toml
-index 2523e77a6..958f293e8 100644
+index 2523e77a6..89df2e163 100644
 --- a/ostd/Cargo.toml
 +++ b/ostd/Cargo.toml
 @@ -18,6 +18,8 @@ targets = ["x86_64-unknown-none"]
  [dependencies]
  align_ext.workspace = true
  bitflags.workspace = true
-+bitflags1 = { package = "bitflags", version = "1" }
++bitflags1 = { package = "bitflags", version = "1.3" }
 +cfg-if = "1"
  bitvec.workspace = true
  gimli.workspace = true
  id-alloc.workspace = true
 diff --git a/ostd/src/arch/x86/cpu/context/mod.rs b/ostd/src/arch/x86/cpu/context/mod.rs
-index ba577f1bb..339dbde3d 100644
+index ba577f1bb..b17715da4 100644
 --- a/ostd/src/arch/x86/cpu/context/mod.rs
 +++ b/ostd/src/arch/x86/cpu/context/mod.rs
 @@ -24,7 +24,7 @@ use crate::{
@@ -65,16 +65,14 @@ index ba577f1bb..339dbde3d 100644
                  break ReturnReason::KernelEvent;
              }
          }
-@@ -519,6 +518,16 @@ bitflags! {
+@@ -519,6 +518,14 @@ bitflags! {
  }
 
  impl UserContextApi for UserContext {
-+    #[doc(hidden)]
 +    fn trap_number(&self) -> usize {
 +        self.user_context.trap_num
 +    }
 +
-+    #[doc(hidden)]
 +    fn trap_error_code(&self) -> usize {
 +        self.user_context.error_code
 +    }
@@ -107,6 +105,63 @@ index 72c8e17f4..678f965fe 100644
  pub(crate) mod cvm;
 
  /// Initializes the allocatable MMIO area based on the x86-64 memory distribution map.
+diff --git a/ostd/src/arch/x86/iommu/interrupt_remapping/table.rs b/ostd/src/arch/x86/iommu/interrupt_remapping/table.rs
+index 30ac8edd4..dd975bfa7 100644
+--- a/ostd/src/arch/x86/iommu/interrupt_remapping/table.rs
++++ b/ostd/src/arch/x86/iommu/interrupt_remapping/table.rs
+@@ -8,7 +8,7 @@ use int_to_c_enum::TryFromInt;
+
+ use super::IrtEntryHandle;
+ use crate::{
+-    mm::{FrameAllocOptions, HasPaddr, PAGE_SIZE, Segment, io::util::HasVmReaderWriter},
++    mm::{FrameAllocOptions, HasPaddr, PAGE_SIZE, Segment},
+     sync::{LocalIrqDisabled, SpinLock},
+ };
+
+diff --git a/ostd/src/arch/x86/iommu/mod.rs b/ostd/src/arch/x86/iommu/mod.rs
+index 2749c4c42..c5c193e63 100644
+--- a/ostd/src/arch/x86/iommu/mod.rs
++++ b/ostd/src/arch/x86/iommu/mod.rs
+@@ -9,12 +9,14 @@ macro_rules! __log_prefix {
+     };
+ }
+
++#[cfg(not(doc))]
+ mod dma_remapping;
+ mod fault;
+ mod interrupt_remapping;
+ mod invalidate;
+ mod registers;
+
++#[cfg(not(doc))]
+ pub(crate) use dma_remapping::{IommuPtConfig, has_dma_remapping, map, unmap};
+ pub(in crate::arch) use interrupt_remapping::{
+     IrtEntryHandle, alloc_irt_entry, has_interrupt_remapping,
+diff --git a/ostd/src/arch/x86/iommu/registers/mod.rs b/ostd/src/arch/x86/iommu/registers/mod.rs
+index 0cff3c00b..6e53bd2a9 100644
+--- a/ostd/src/arch/x86/iommu/registers/mod.rs
++++ b/ostd/src/arch/x86/iommu/registers/mod.rs
+@@ -24,7 +24,7 @@ use volatile::{
+ };
+
+ use super::{
+-    IommuError, dma_remapping::RootTable, interrupt_remapping::IntRemappingTable,
++    IommuError, interrupt_remapping::IntRemappingTable,
+     invalidate::queue::Queue,
+ };
+ use crate::{
+@@ -107,9 +107,10 @@ impl IommuRegisters {
+     }
+
+     /// Enables DMA remapping with static RootTable
++    #[cfg(not(doc))]
+     pub(super) fn enable_dma_remapping(
+         &mut self,
+-        root_table: &'static SpinLock<RootTable, LocalIrqDisabled>,
++        root_table: &'static SpinLock<super::dma_remapping::RootTable, LocalIrqDisabled>,
+     ) {
+         // Set root table address
+         self.root_table_address
 diff --git a/ostd/src/arch/x86/irq/chip/ioapic.rs b/ostd/src/arch/x86/irq/chip/ioapic.rs
 index b52ce6152..eef453d6f 100644
 --- a/ostd/src/arch/x86/irq/chip/ioapic.rs
@@ -129,19 +184,6 @@ index b52ce6152..eef453d6f 100644
  }
 
  impl IoApicAccess {
-diff --git a/ostd/src/arch/x86/irq/remapping.rs b/ostd/src/arch/x86/irq/remapping.rs
-index 03bf9f91b..1dd5f285c 100644
---- a/ostd/src/arch/x86/irq/remapping.rs
-+++ b/ostd/src/arch/x86/irq/remapping.rs
-@@ -2,7 +2,7 @@
-
- use spin::once::Once;
-
--use crate::arch::iommu::{IrtEntryHandle, alloc_irt_entry, has_interrupt_remapping};
-+use crate::arch::iommu::IrtEntryHandle;
-
- pub(crate) struct IrqRemapping {
-     entry: Once<IrtEntryHandle>,
 diff --git a/ostd/src/arch/x86/kernel/apic/mod.rs b/ostd/src/arch/x86/kernel/apic/mod.rs
 index 87df7cd20..f1057a914 100644
 --- a/ostd/src/arch/x86/kernel/apic/mod.rs
@@ -165,18 +207,18 @@ index 87df7cd20..f1057a914 100644
  }
 
 diff --git a/ostd/src/arch/x86/kernel/apic/xapic.rs b/ostd/src/arch/x86/kernel/apic/xapic.rs
-index 9acd818ad..ceb61d11b 100644
+index 9acd818ad..4b2ea8ddd 100644
 --- a/ostd/src/arch/x86/kernel/apic/xapic.rs
 +++ b/ostd/src/arch/x86/kernel/apic/xapic.rs
-@@ -6,14 +6,11 @@ use x86::{
- };
+@@ -7,13 +7,13 @@ use x86::{
 
  use super::ApicTimer;
--use crate::{
+ use crate::{
 -    io::{IoMem, Sensitive},
 -    mm::{HasPaddr, HasSize},
--};
-+use crate::{io::IoMem, mm::HasPaddr};
++    io::{IoMem},
++    mm::HasPaddr,
+ };
 
  #[derive(Debug)]
  pub(super) struct XApic {
@@ -185,7 +227,7 @@ index 9acd818ad..ceb61d11b 100644
  }
 
  // The APIC instance can be shared among threads running on the same CPU, but not among those
-@@ -22,7 +19,7 @@ impl !Send for XApic {}
+@@ -22,7 +22,7 @@ impl !Send for XApic {}
  impl !Sync for XApic {}
 
  impl XApic {
@@ -221,20 +263,10 @@ index e2c51ef4c..fc1098a1b 100644
      /// and can recover from page fault.
      /// Returns number of bytes that failed to copy.
 diff --git a/ostd/src/arch/x86/mod.rs b/ostd/src/arch/x86/mod.rs
-index ca6635c03..d532864ef 100644
+index ca6635c03..bb4f61d5f 100644
 --- a/ostd/src/arch/x86/mod.rs
 +++ b/ostd/src/arch/x86/mod.rs
-@@ -6,10 +6,17 @@ pub(crate) mod boot;
- pub mod cpu;
- pub mod device;
- pub(crate) mod io;
-+// The private IOMMU driver requires a newer page-table interface.
-+#[cfg(not(doc))]
- pub(crate) mod iommu;
-+#[cfg(doc)]
-+pub(crate) mod iommu {
-+    pub(in crate::arch) struct IrtEntryHandle;
-+}
+@@ -10,6 +10,7 @@ pub(crate) mod iommu;
  pub mod irq;
  pub mod kernel;
  pub(crate) mod mm;
@@ -243,20 +275,27 @@ index ca6635c03..d532864ef 100644
  pub mod serial;
  pub(crate) mod task;
 diff --git a/ostd/src/arch/x86/vm/exit.rs b/ostd/src/arch/x86/vm/exit.rs
-index 05adaeacd..d9feb5167 100644
+index 05adaeacd..2b8b8ba61 100644
 --- a/ostd/src/arch/x86/vm/exit.rs
 +++ b/ostd/src/arch/x86/vm/exit.rs
-@@ -4,7 +4,9 @@ use int_to_c_enum::TryFromInt;
+@@ -4,7 +4,7 @@ use int_to_c_enum::TryFromInt;
  use x86::vmx::vmcs::ro;
 
  use super::vmx::vmcs::CurrentVmcs;
 -use crate::{Error, prelude::*, vm::Gpaddr};
 +use crate::{Error, prelude::*};
-+
-+type Gpaddr = usize;
 
  /// A VM exit that needs handling by the kernel client.
  #[derive(Clone, Copy, Debug)]
+@@ -16,7 +16,7 @@ pub struct GuestExitInfo {
+     /// Architecture-specific exit qualification.
+     pub exit_qualification: u64,
+     /// The guest physical address for an EPT exit, or zero otherwise.
+-    pub guest_phys_addr: Gpaddr,
++    pub guest_phys_addr: usize,
+     /// VM-exit interruption information for an exception or NMI, or zero otherwise.
+     pub interruption_info: u32,
+     /// The exception error code, if indicated by `interruption_info`.
 diff --git a/ostd/src/arch/x86/vm/guest_mode.rs b/ostd/src/arch/x86/vm/guest_mode.rs
 index 9e734ae7d..739f6edb7 100644
 --- a/ostd/src/arch/x86/vm/guest_mode.rs
@@ -298,17 +337,17 @@ index 8444062c0..ab17c218e 100644
  mod types;
  mod vmcs;
 diff --git a/ostd/src/lib.rs b/ostd/src/lib.rs
-index 78ce7c9f8..35814f11e 100644
+index 78ce7c9f8..d5f3fa360 100644
 --- a/ostd/src/lib.rs
 +++ b/ostd/src/lib.rs
-@@ -13,6 +13,7 @@
- #![feature(iter_from_coroutine)]
- #![feature(let_chains)]
- #![feature(linkage)]
+@@ -22,6 +22,7 @@
+ #![feature(unbounded_shifts)]
+ #![expect(internal_features)]
+ #![no_std]
 +#![feature(macro_metavar_expr)]
- #![feature(min_specialization)]
- #![feature(negative_impls)]
- #![feature(ptr_metadata)]
+ #![warn(missing_docs)]
+
+ extern crate alloc;
 @@ -165,7 +166,7 @@ pub(crate) static IN_BOOTSTRAP_CONTEXT: AtomicBool = AtomicBool::new(true);
  /// The component system uses this function to call the initialization functions of
  /// the components.
@@ -319,14 +358,16 @@ index 78ce7c9f8..35814f11e 100644
          fn __einit_array();
      }
 diff --git a/ostd/src/mm/dma/mod.rs b/ostd/src/mm/dma/mod.rs
-index e7da6e080..2d5bb0cd4 100644
+index e7da6e080..adf1b035b 100644
 --- a/ostd/src/mm/dma/mod.rs
 +++ b/ostd/src/mm/dma/mod.rs
-@@ -13,7 +13,7 @@ use inherit_methods_macro::inherit_methods;
+@@ -13,7 +13,9 @@ use inherit_methods_macro::inherit_methods;
  use spin::Once;
 
  use super::Paddr;
 -use crate::{arch::iommu::has_dma_remapping, mm::PAGE_SIZE, sync::SpinLock};
++#[cfg(not(doc))]
++use crate::arch::iommu::has_dma_remapping;
 +use crate::{mm::PAGE_SIZE, sync::SpinLock};
 
  /// The device address.
@@ -371,53 +412,19 @@ index 069b2d4ff..696da9290 100644
  /// The property of a mapped virtual memory page.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 diff --git a/ostd/src/mm/vm_space.rs b/ostd/src/mm/vm_space.rs
-index bf19b24d7..1b0365e3a 100644
+index bf19b24d7..0ecc79593 100644
 --- a/ostd/src/mm/vm_space.rs
 +++ b/ostd/src/mm/vm_space.rs
-@@ -12,7 +12,7 @@ use core::{ops::Range, sync::atomic::Ordering};
-
- use crate::{
-     arch::mm::{current_page_table_paddr, PageTableEntry, PagingConsts},
--    cpu::{AtomicCpuSet, CpuSet, PinCurrentCpu},
-+    cpu::{local::CpuLocalPtr, AtomicCpuSet, CpuSet, PinCurrentCpu},
-     cpu_local_cell,
-     mm::{
-         io::Fallible,
-@@ -119,7 +119,7 @@ impl VmSpace {
-         let preempt_guard = disable_preempt();
-         let cpu = preempt_guard.current_cpu();
-
--        let last_ptr = ACTIVATED_VM_SPACE.load();
-+        let last_ptr = ACTIVATED_VM_SPACE.load().as_ptr();
-
-         if last_ptr == Arc::as_ptr(self) {
-             return;
-@@ -130,7 +130,7 @@ impl VmSpace {
-         self.cpus.add(cpu, Ordering::Acquire);
-
-         let self_ptr = Arc::into_raw(Arc::clone(self)) as *mut VmSpace;
--        ACTIVATED_VM_SPACE.store(self_ptr);
-+        ACTIVATED_VM_SPACE.store(CpuLocalPtr::new(self_ptr));
-
-         if !last_ptr.is_null() {
-             // SAFETY: The pointer is cast from an `Arc` when it's activated
-@@ -408,12 +408,12 @@ cpu_local_cell! {
-     // TODO: If we are enabling ASID, we need to maintain the TLB state of each
-     // CPU, rather than merely the activated `VmSpace`. When ASID is enabled,
-     // the non-active `VmSpace`s can still have their TLB entries in the CPU!
--    static ACTIVATED_VM_SPACE: *const VmSpace = core::ptr::null();
-+    static ACTIVATED_VM_SPACE: CpuLocalPtr<VmSpace> = CpuLocalPtr::null();
+@@ -401,6 +401,7 @@ impl<'a> CursorMut<'a> {
+     }
  }
 
- #[cfg(ktest)]
- pub(super) fn get_activated_vm_space() -> *const VmSpace {
--    ACTIVATED_VM_SPACE.load()
-+    ACTIVATED_VM_SPACE.load().as_ptr()
- }
-
- /// The item that can be mapped into the [`VmSpace`].
++#[cfg(not(doc))]
+ cpu_local_cell! {
+     /// The `Arc` pointer to the activated VM space on this CPU. If the pointer
+     /// is NULL, it means that the activated page table is merely the kernel
 diff --git a/ostd/src/user.rs b/ostd/src/user.rs
-index 351112199..cde26b869 100644
+index 351112199..168c6726f 100644
 --- a/ostd/src/user.rs
 +++ b/ostd/src/user.rs
 @@ -2,7 +2,7 @@
@@ -425,7 +432,7 @@ index 351112199..cde26b869 100644
  //! User mode.
 
 -use crate::{arch::trap::TrapFrame, cpu::context::UserContext};
-+use crate::arch::{cpu::context::UserContext, trap::TrapFrame};
++use crate::{arch::trap::TrapFrame, arch::cpu::context::UserContext};
 
  /// Specific architectures need to implement this trait. This should only used in [`UserMode`]
  ///
