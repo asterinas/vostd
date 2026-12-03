@@ -4,7 +4,9 @@
 #![deny(unsafe_code)]
 
 use vstd::prelude::*;
-use vstd_extra::external::zerocopy::{FromBytesSpec, FromZerosSpec, IntoBytesSpec, decode_pod};
+use vstd_extra::external::zerocopy::{
+    FromBytesSpec, FromZerosSpec, IntoBytesSpec, decode_pod, pod_bytes,
+};
 
 pub use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout};
 
@@ -40,6 +42,7 @@ pub trait Pod: FromBytes + IntoBytes + KnownLayout + Immutable + Copy {
     /// Panics if `bytes.len() != size_of::<Self>()`.
     #[verus_spec(
         requires Self::obeys_read_spec(), bytes.len() == size_of::<Self>(),
+        ensures pod_bytes(decode_pod::<Self>(bytes@)) == bytes@,
         returns decode_pod::<Self>(bytes@),
     )]
     #[track_caller]

@@ -5,6 +5,8 @@
 //! for creating arrays with specific alignment requirements.
 //! It's primarily used internally to support Pod unions
 //! that need to maintain precise memory layouts with guaranteed alignment.
+use vstd::prelude::verus;
+
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
 /// A transparent wrapper around `[u8; N]` with guaranteed 1-byte alignment.
@@ -25,18 +27,24 @@ pub struct U16Array<const N: usize>([u16; N]);
 
 const _: () = assert!(align_of::<U16Array<0>>() == 2);
 
+verus! {
+
 /// A transparent wrapper around `[u32; N]` with guaranteed 4-byte alignment.
 #[repr(transparent)]
 #[derive(Clone, Copy, FromBytes, Immutable, IntoBytes, KnownLayout)]
 pub struct U32Array<const N: usize>([u32; N]);
 
+} // verus!
 const _: () = assert!(align_of::<U32Array<0>>() == 4);
+
+verus! {
 
 /// A transparent wrapper around `[u64; N]` with guaranteed 8-byte alignment.
 #[repr(transparent)]
 #[derive(Clone, Copy, FromBytes, Immutable, IntoBytes, KnownLayout)]
 pub struct U64Array<const N: usize>([u64; N]);
 
+} // verus!
 const _: () = assert!(align_of::<U64Array<0>>() == 8);
 
 /// A type-level factory for creating aligned arrays based on alignment requirements.
