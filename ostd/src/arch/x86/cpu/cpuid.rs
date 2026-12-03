@@ -2,18 +2,55 @@
 //! CPU information from the CPUID instruction.
 use vstd::prelude::*;
 
-use crate::specs::context::{CpuFeatureModel, cpu_feature_model};
+use vstd_extra::{
+    once::OnceImpl,
+    resource_invariant::{TrivialResourceInvariant, ValueInvariant},
+};
 
-use core::arch::x86_64::{__cpuid_count, CpuidResult};
+use crate::specs::context::{CpuFeatureModel, cpu_feature_model, cpuid_consistent};
 
-/*
-use spin::Once;
+use core::arch::x86_64::CpuidResult;
 
-static MAX_LEAF: Once<u32> = Once::new();
-static MAX_HYPERVISOR_LEAF: Once<u32> = Once::new();
-static MAX_EXTENDED_LEAF: Once<u32> = Once::new();
+verus! {
 
+ghost struct BasicLeaf;
+
+impl ValueInvariant<u32> for BasicLeaf {
+    open spec fn inv(value: u32) -> bool {
+        value == cpu_feature_model().max_basic_leaf
+    }
+}
+
+/* OnceImpl carries the invariant of each cached value.
+ * Origin Rust: static MAX_LEAF: Once<u32> = Once::new();
+ * static MAX_HYPERVISOR_LEAF: Once<u32> = Once::new();
+ * static MAX_EXTENDED_LEAF: Once<u32> = Once::new();
+ */
+
+exec static MAX_LEAF: OnceImpl<u32, BasicLeaf>
+    ensures
+        MAX_LEAF.wf(),
+{
+    OnceImpl::new(Ghost(BasicLeaf))
+}
+
+exec static MAX_HYPERVISOR_LEAF: OnceImpl<u32, TrivialResourceInvariant>
+    ensures
+        MAX_HYPERVISOR_LEAF.wf(),
+{
+    OnceImpl::new(Ghost(TrivialResourceInvariant))
+}
+
+exec static MAX_EXTENDED_LEAF: OnceImpl<u32, TrivialResourceInvariant>
+    ensures
+        MAX_EXTENDED_LEAF.wf(),
+{
+    OnceImpl::new(Ghost(TrivialResourceInvariant))
+}
+
+} // verus!
 #[repr(u32)]
+#[verus_verify]
 enum Leaf {
     Base = 0x00,
     Xstate = 0x0d,
@@ -27,20 +64,34 @@ enum Leaf {
 /// Executes the CPUID instruction for the given leaf and subleaf.
 ///
 /// This method will return `None` if the leaf is not supported.
+#[verus_spec(ret =>
+    ensures
+        leaf < 0x4000_0000 ==> (ret is Some) == (leaf <= cpu_feature_model().max_basic_leaf),
+        ret matches Some(result) ==> cpuid_consistent(cpu_feature_model(), leaf, subleaf, result),
+)]
 pub fn cpuid(leaf: u32, subleaf: u32) -> Option<CpuidResult> {
+    #[verus_spec(ret => ensures cpuid_consistent(cpu_feature_model(), leaf, subleaf, ret))]
     fn raw_cpuid(leaf: u32, subleaf: u32) -> CpuidResult {
         core::arch::x86_64::__cpuid_count(leaf, subleaf)
     }
 
     let max_leaf = if leaf < Leaf::HypervisorBase as u32 {
         // Standard leaves (0x0000_0000 - 0x3FFF_FFFF)
-        *MAX_LEAF.call_once(|| raw_cpuid(Leaf::Base as u32, 0).eax)
+        #[verus_spec(returns cpu_feature_model().max_basic_leaf)]
+        fn read_max_leaf() -> u32 {
+            raw_cpuid(Leaf::Base as u32, 0).eax
+        }
+        *super::cached(&MAX_LEAF, read_max_leaf)
     } else if leaf < Leaf::ExtBase as u32 {
         // Hypervisor leaves (0x4000_0000 - 0x7FFF_FFFF)
-        *MAX_HYPERVISOR_LEAF.call_once(|| raw_cpuid(Leaf::HypervisorBase as u32, 0).eax)
+        *super::cached(&MAX_HYPERVISOR_LEAF, || {
+            raw_cpuid(Leaf::HypervisorBase as u32, 0).eax
+        })
     } else {
         // Extended leaves (0x8000_0000 - 0xFFFF_FFFF)
-        *MAX_EXTENDED_LEAF.call_once(|| raw_cpuid(Leaf::ExtBase as u32, 0).eax)
+        *super::cached(&MAX_EXTENDED_LEAF, || {
+            raw_cpuid(Leaf::ExtBase as u32, 0).eax
+        })
     };
 
     if leaf > max_leaf {
@@ -49,7 +100,6 @@ pub fn cpuid(leaf: u32, subleaf: u32) -> Option<CpuidResult> {
         Some(raw_cpuid(leaf, subleaf))
     }
 }
-*/
 
 verus! {
 
@@ -75,24 +125,12 @@ impl CpuFeatureModel {
 /// `None` if it is not supported.
 #[verus_spec(returns cpu_feature_model().tsc_frequency_hz())]
 pub(in crate::arch) fn query_tsc_freq() -> Option<u64> {
-    /* The trusted CPUID contracts tie these reads to the shared CPU model.
-     * Origin Rust:
-     * let CpuidResult {
-     *     eax: denominator,
-     *     ebx: numerator,
-     *     ecx: crystal_freq,
-     *     ..
-     * } = cpuid(Leaf::Tsc as u32, 0)?;
-     */
-    if __cpuid_count(0, 0).eax < 0x15 {
-        return None;
-    }
     let CpuidResult {
         eax: denominator,
         ebx: numerator,
         ecx: crystal_freq,
         ..
-    } = __cpuid_count(0x15, 0);
+    } = cpuid(Leaf::Tsc as u32, 0)?;
 
     if denominator == 0 || numerator == 0 {
         return None;

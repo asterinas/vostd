@@ -10,6 +10,7 @@ use x86::msr::{
 };
 
 use super::ApicTimer;
+use crate::arch::cpu::extension::{IsaExtensions, has_extensions};
 
 verus! {
 
@@ -39,16 +40,7 @@ impl X2Apic {
 
     #[verus_spec(returns cpu_feature_model().supports_x2apic)]
     pub(super) fn has_x2apic() -> bool {
-        // Read the CPUID leaf directly to relate its bit to the CPU feature model.
-        // Origin Rust: has_extensions(IsaExtensions::X2APIC)
-        if unsafe { core::arch::x86_64::__cpuid(0) }.eax < 1 {
-            return false;
-        }
-        let value = unsafe { core::arch::x86_64::__cpuid(1) };
-        proof! {
-            assert(1u32 << 21 == 0x20_0000u32) by (compute);
-        }
-        value.ecx & 0x20_0000 != 0
+        has_extensions(IsaExtensions::X2APIC)
     }
 
     pub(super) fn enable(&mut self) {

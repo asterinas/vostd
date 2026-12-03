@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Interrupts.
 mod ops;
-pub(crate) use ops::{disable_local, is_local_enabled};
+pub(crate) use ops::{disable_local, enable_local, is_local_enabled};
 
 /*
 // Set this module's log prefix for `ostd::log`.

@@ -14,9 +14,10 @@ pub mod memory_region;
     vec::Vec,
 }; */
 
-use log::LevelFilter;
 use memory_region::{MemoryRegion, MemoryRegionArray};
 use spin::Once;
+
+use crate::log::LevelFilter;
 
 /*
 /// The boot information provided by the bootloader.

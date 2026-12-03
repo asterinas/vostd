@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The timer support.
-pub use crate::timer::TIMER_FREQ;
-
 /*
 use core::{
     arch::asm,
@@ -13,6 +11,7 @@ use spin::Once;
 use crate::{
     arch::{self, boot::DEVICE_TREE, cpu::extension::IsaExtensions, trap::TrapFrame},
     irq::IrqLine,
+    timer::TIMER_FREQ,
 };
 
 pub(super) static TIMER_IRQ: Once<IrqLine> = Once::new();

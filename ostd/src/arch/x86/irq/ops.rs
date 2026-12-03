@@ -2,7 +2,6 @@
 //! Interrupt operations.
 use x86_64::registers::rflags::{self, RFlags};
 
-/*
 // FIXME: Mark this as unsafe. See
 // <https://github.com/asterinas/asterinas/issues/1120#issuecomment-2748696592>.
 pub(crate) fn enable_local() {
@@ -13,6 +12,7 @@ pub(crate) fn enable_local() {
     x86_64::instructions::nop();
 }
 
+/*
 /// Enables local IRQs and halts the CPU to wait for interrupts.
 ///
 /// This method guarantees that no interrupts can occur in the middle. In other words, IRQs must

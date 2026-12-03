@@ -428,9 +428,8 @@ impl ApicId {
             ApicId::XApic(id) => id as u32,
             ApicId::X2Apic(id) => id,
         };
-        /* `bit_field::BitField::get_bits` is a provided trait method, so it
-         * cannot be given a Verus specification; the bit extraction is
-         * rewritten in the equivalent arithmetic form.
+        /* The third-party `BitField::get_bits` has no Verus contract. Extract
+         * the same field directly so its value and bounds can be proved.
          * Origin Rust: apic_id.get_bits(4..=19)
          */
         proof! {
@@ -454,9 +453,8 @@ impl ApicId {
             ApicId::XApic(id) => id as u32,
             ApicId::X2Apic(id) => id,
         };
-        /* `bit_field::BitField::get_bits` is a provided trait method, so it
-         * cannot be given a Verus specification; the bit extraction is
-         * rewritten in the equivalent arithmetic form.
+        /* The third-party `BitField::get_bits` has no Verus contract. Extract
+         * the same field directly so its value and bounds can be proved.
          * Origin Rust: apic_id.get_bits(0..=3)
          */
         proof! {

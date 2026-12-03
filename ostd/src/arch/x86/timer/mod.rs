@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The timer support.
-pub use crate::timer::TIMER_FREQ;
-
 /*
 // Set this module's log prefix for `ostd::log`.
 macro_rules! __log_prefix {

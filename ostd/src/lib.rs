@@ -10,6 +10,7 @@
 #![feature(iter_advance_by)]
 #![feature(iter_from_coroutine)]
 #![feature(linkage)]
+#![feature(macro_metavar_expr)]
 #![feature(min_specialization)]
 //#![feature(negative_impls)]
 #![feature(ptr_metadata)]
@@ -31,6 +32,13 @@
 
 extern crate alloc;
 
+// Set this crate's log prefix for `ostd::log`.
+macro_rules! __log_prefix {
+    () => {
+        ""
+    };
+}
+
 #[cfg(target_arch = "x86_64")]
 #[path = "arch/x86/mod.rs"]
 pub mod arch;
@@ -47,7 +55,7 @@ pub mod cpu;
 pub mod error;
 pub mod io;
 pub mod irq;
-/*pub mod logger;*/
+pub mod log;
 pub mod mm;
 /*pub mod panic;*/
 pub mod prelude;
@@ -55,7 +63,6 @@ pub mod prelude;
 pub mod sync;
 pub mod task;
 pub mod timer;
-pub mod trap;
 // pub mod user;
 #[path = "../specs/mod.rs"]
 pub mod specs;
@@ -103,7 +110,7 @@ unsafe fn init() {
     #[cfg(not(target_arch = "x86_64"))]
     arch::serial::init(&early_cmdline);
 
-    logger::init();
+    log::init(&early_cmdline);
 
     // SAFETY:
     // 1. They are only called once in the boot context of the BSP.

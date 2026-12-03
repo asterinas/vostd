@@ -13,7 +13,7 @@ pub(crate) mod pci;
 // pub mod power;
 // pub mod serial;
 pub(crate) mod task;
-pub mod timer;
+mod timer;
 // pub mod trap;
 
 /*

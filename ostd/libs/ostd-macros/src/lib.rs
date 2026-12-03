@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-#![feature(proc_macro_span)]
-
 use proc_macro::TokenStream;
 use quote::quote;
-use rand::{Rng, distributions::Alphanumeric};
+use rand::{Rng, distr::Alphanumeric};
 use syn::{Expr, Ident, ItemFn, parse_macro_input};
 
 /// A macro attribute to mark the kernel entry point.
@@ -299,7 +297,7 @@ pub fn ktest(_attr: TokenStream, item: TokenStream) -> TokenStream {
     );
 
     // Generate a random identifier to avoid name conflicts.
-    let fn_id: String = rand::thread_rng()
+    let fn_id: String = rand::rng()
         .sample_iter(&Alphanumeric)
         .take(8)
         .map(char::from)
@@ -362,7 +360,8 @@ pub fn ktest(_attr: TokenStream, item: TokenStream) -> TokenStream {
         quote! {
             #[cfg(ktest)]
             #[used]
-            #[link_section = ".ktest_array"]
+            // SAFETY: This is properly handled in the linker script.
+            #[unsafe(link_section = ".ktest_array")]
             static #fn_ktest_item_name: ostd_test::KtestItem = ostd_test::KtestItem::new(
                 #fn_name,
                 (#should_panic, #expectation_tokens),
@@ -380,7 +379,8 @@ pub fn ktest(_attr: TokenStream, item: TokenStream) -> TokenStream {
         quote! {
             #[cfg(ktest)]
             #[used]
-            #[link_section = ".ktest_array"]
+            // SAFETY: This is properly handled in the linker script.
+            #[unsafe(link_section = ".ktest_array")]
             static #fn_ktest_item_name: ostd::ktest::KtestItem = ostd::ktest::KtestItem::new(
                 #fn_name,
                 (#should_panic, #expectation_tokens),

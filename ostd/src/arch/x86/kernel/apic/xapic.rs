@@ -12,6 +12,7 @@ use x86::{
 };
 
 use super::ApicTimer;
+use crate::arch::cpu::extension::{IsaExtensions, has_extensions};
 use crate::mm;
 
 verus! {
@@ -158,14 +159,7 @@ impl XApic {
 
     #[verus_spec(returns cpu_feature_model().supports_xapic)]
     pub(super) fn has_xapic() -> bool {
-        // Read the CPUID leaf directly to relate its bit to the CPU feature model.
-        // Origin Rust: has_extensions(IsaExtensions::XAPIC)
-        if unsafe { core::arch::x86_64::__cpuid(0) }.eax < 1 {
-            return false;
-        }
-        let value = unsafe { core::arch::x86_64::__cpuid(1) };
-        // asterinas/asterinas#2395 corrected this check from EDX[8] (CMPXCHG8B) to EDX[9] (APIC).
-        value.edx & (1 << 9) != 0
+        has_extensions(IsaExtensions::XAPIC)
     }
 }
 

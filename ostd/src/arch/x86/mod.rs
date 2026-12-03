@@ -11,14 +11,14 @@ pub mod cpu;
 pub mod device;
 pub(crate) mod io;
 // pub(crate) mod iommu;
-pub(crate) mod irq;
-pub(crate) mod kernel;
+pub mod irq;
+pub mod kernel;
 pub(crate) mod mm;
 pub(crate) mod pci;
 // pub mod power;
-pub(crate) mod serial;
+pub mod serial;
 pub(crate) mod task;
-pub mod timer;
+mod timer;
 pub mod trap;
 // pub mod vm;
 
@@ -166,18 +166,11 @@ pub fn read_tsc() -> u64 {
         !cpu_feature_model().supports_rdrand ==> ret is None,
 )]
 pub fn read_random() -> Option<u64> {
-    use core::arch::x86_64::{__cpuid, _rdrand64_step};
+    use core::arch::x86_64::_rdrand64_step;
 
-    /* The CPUID contracts establish the hardware precondition of _rdrand64_step.
-     * Origin Rust:
-     * if !has_extensions(IsaExtensions::RDRAND) {
-     *     return None;
-     * }
-     */
-    if __cpuid(0).eax < 1 {
-        return None;
-    }
-    if __cpuid(1).ecx & (1 << 30) == 0 {
+    use cpu::extension::{IsaExtensions, has_extensions};
+
+    if !has_extensions(IsaExtensions::RDRAND) {
         return None;
     }
 

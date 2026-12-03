@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The timer support.
-pub use crate::timer::TIMER_FREQ;
-
 /*
 use super::trap::TrapFrame;
 

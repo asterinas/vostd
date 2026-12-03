@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
+// Set this module's log prefix for `ostd::log`.
+macro_rules! __log_prefix {
+    () => {
+        "acpi: "
+    };
+}
+
 pub(in crate::arch) mod dmar;
 pub(in crate::arch) mod remapping;
 
 use core::ptr::NonNull;
 
 use acpi::{AcpiHandler, AcpiTables, rsdp::Rsdp};
-use log::warn;
 use spin::Once;
 
 use crate::{
     boot::{self, BootloaderAcpiArg},
     mm::paddr_to_vaddr,
+    warn,
 };
 
 #[derive(Clone, Debug)]
