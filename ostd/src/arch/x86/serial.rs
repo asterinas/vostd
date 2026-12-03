@@ -33,10 +33,6 @@ verus! {
 
 broadcast use group_io_port_models;
 
-/// Makes the upstream register variants available to the x86 port proofs.
-#[verifier::external_type_specification]
-pub struct ExNs16550aRegister(Ns16550aRegister);
-
 impl View for SerialAccess {
     type V = Seq<u16>;
 

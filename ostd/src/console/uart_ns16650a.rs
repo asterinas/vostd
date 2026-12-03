@@ -14,6 +14,7 @@ use bitflags::bitflags;
 /// Registers of a NS16550A UART.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug)]
+#[verus_verify]
 pub enum Ns16550aRegister {
     /// Receive/Transmit Data Register or Divisor Latch Low.
     DataOrDivisorLo,

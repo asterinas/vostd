@@ -167,9 +167,7 @@ impl<R, T: Repr<R>> ReprPtr<R, T> {
             final(perm).wf(),
             final(perm).value() == *final(v),
     {
-        /* `Repr` conversions need not preserve layout; project through the representation.
-         * Origin Rust: unsafe { &mut *(self.ptr.addr() as *mut T) }
-         */
+        // Repr conversions need not preserve layout. Project through the representation.
         T::from_borrowed_mut(self.ptr.borrow_mut(Tracked(&mut perm.points_to)))
     }
 }

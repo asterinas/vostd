@@ -13,12 +13,7 @@ use crate::{
 
 /// The primary serial port, which serves as an early console.
 pub(crate) static SERIAL_PORT: Once<SpinLock<SbiSerial, LocalIrqDisabled>> =
-    /* SpinLock::new takes erased invariant arguments.
-     * Origin Rust: Once::initialized(SpinLock::new(SbiSerial::new()));
-     */
-    Once::initialized(
-        verus_exec_expr! { SpinLock::new(SbiSerial::new(), Ghost(()), Tracked(())) },
-    );
+    Once::initialized(verus_exec_expr! { SpinLock::new(SbiSerial::new(), Ghost(()), Tracked(())) });
 
 /// A serial port that is implemented via RISC-V SBI.
 pub(crate) struct SbiSerial {

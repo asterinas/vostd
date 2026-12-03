@@ -428,13 +428,13 @@ impl ApicId {
             ApicId::XApic(id) => id as u32,
             ApicId::X2Apic(id) => id,
         };
+        proof! {
+            assert(((apic_id >> 4) & 0xffff) < 0x10000) by (bit_vector);
+        }
         /* The third-party `BitField::get_bits` has no Verus contract. Extract
          * the same field directly so its value and bounds can be proved.
          * Origin Rust: apic_id.get_bits(4..=19)
          */
-        proof! {
-            assert(((apic_id >> 4) & 0xffff) < 0x10000) by (bit_vector);
-        }
         (apic_id >> 4) & 0xffff
     }
 
@@ -453,13 +453,13 @@ impl ApicId {
             ApicId::XApic(id) => id as u32,
             ApicId::X2Apic(id) => id,
         };
+        proof! {
+            assert((apic_id & 0xf) < 0x10) by (bit_vector);
+        }
         /* The third-party `BitField::get_bits` has no Verus contract. Extract
          * the same field directly so its value and bounds can be proved.
          * Origin Rust: apic_id.get_bits(0..=3)
          */
-        proof! {
-            assert((apic_id & 0xf) < 0x10) by (bit_vector);
-        }
         apic_id & 0xf
     }
 }

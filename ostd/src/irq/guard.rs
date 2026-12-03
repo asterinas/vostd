@@ -2,7 +2,7 @@
 //! The IRQ disabling guard.
 use vstd::prelude::*;
 
-use crate::{arch::irq, sync::GuardTransfer};
+use crate::{arch::irq as arch_irq, sync::GuardTransfer, task::atomic_mode::InAtomicMode};
 
 verus! {
 
@@ -17,15 +17,18 @@ verus! {
 ///
 /// [`SpinLock`]: crate::sync::SpinLock
 ///
-/// # Example
+/// # Examples
 ///
 /// ```rust
+/// # fn work_with_irq_disabled() {}
+/// #
 /// use ostd::irq;
 ///
-/// {
-///     let _ = irq::disable_local();
-///     todo!("do something when irqs are disabled");
-/// }
+/// let guard = irq::disable_local();
+/// // Do something with IRQs disabled.
+/// work_with_irq_disabled();
+/// // Re-enable IRQs if they were previously enabled.
+/// drop(guard);
 /// ```
 pub fn disable_local() -> DisabledLocalIrqGuard {
     DisabledLocalIrqGuard::new()
@@ -48,9 +51,12 @@ impl !Sync for DisabledLocalIrqGuard {
 
 }
 
-// SAFETY: The guard disables local IRQs, which meets the first
-// sufficient condition for atomic mode.
-/* unsafe impl InAtomicMode for DisabledLocalIrqGuard {} */
+// SAFETY:
+// 1. The guard disables local IRQs;
+// 2. The guard cannot be moved to or used by other tasks.
+unsafe impl InAtomicMode for DisabledLocalIrqGuard {
+
+}
 
 impl DisabledLocalIrqGuard {
     /// Whether this guard recorded that local IRQs were enabled.
@@ -58,27 +64,11 @@ impl DisabledLocalIrqGuard {
         self.was_enabled
     }
 
-    /*
-    /// Creates a guard for already-disabled local IRQs.
-    ///
-    /// Dropping this guard enables local IRQs.
-    ///
-    /// # Safety
-    ///
-    /// Local IRQs must already be disabled.
-    /// The caller must ensure that it is safe to enable them when the guard is dropped,
-    /// including that no other live guard requires them to remain disabled at that point.
-    pub(crate) unsafe fn assume_disabled() -> Self {
-        debug_assert!(!irq::is_local_enabled());
-        Self { was_enabled: true }
-    }
-
-    */
     #[verifier::external_body]
     fn new() -> Self {
-        let was_enabled = irq::is_local_enabled();
+        let was_enabled = arch_irq::is_local_enabled();
         if was_enabled {
-            irq::disable_local();
+            arch_irq::disable_local();
         }
         Self { was_enabled }
     }
@@ -100,14 +90,30 @@ impl GuardTransfer for DisabledLocalIrqGuard {
 }
 
 } // verus!
-/*impl Drop for DisabledLocalIrqGuard {
+impl DisabledLocalIrqGuard {
+    /// Creates a guard for already-disabled local IRQs.
+    ///
+    /// Dropping this guard enables local IRQs.
+    ///
+    /// # Safety
+    ///
+    /// Local IRQs must already be disabled.
+    /// The caller must ensure that it is safe to enable them when the guard is dropped,
+    /// including that no other live guard requires them to remain disabled at that point.
+    pub(crate) unsafe fn assume_disabled() -> Self {
+        debug_assert!(!arch_irq::is_local_enabled());
+        Self { was_enabled: true }
+    }
+}
+
+impl Drop for DisabledLocalIrqGuard {
     fn drop(&mut self) {
         if self.was_enabled {
-            irq::enable_local();
+            arch_irq::enable_local();
         }
     }
-} */
-/*
+}
+
 #[cfg(ktest)]
 mod test {
     use super::*;
@@ -115,20 +121,19 @@ mod test {
 
     #[ktest]
     fn assumed_guard_restores_irqs() {
-        assert!(irq::is_local_enabled());
+        assert!(arch_irq::is_local_enabled());
         core::mem::forget(disable_local());
 
         // SAFETY: We just disabled IRQs and forgot the only guard responsible for
         // re-enabling them. No other guard requires IRQs to remain disabled.
         let guard = unsafe { DisabledLocalIrqGuard::assume_disabled() };
-        assert!(!irq::is_local_enabled());
+        assert!(!arch_irq::is_local_enabled());
 
         let nested_guard = disable_local();
         drop(nested_guard);
-        assert!(!irq::is_local_enabled());
+        assert!(!arch_irq::is_local_enabled());
 
         drop(guard);
-        assert!(irq::is_local_enabled());
+        assert!(arch_irq::is_local_enabled());
     }
 }
-*/

@@ -4,23 +4,21 @@ use vstd::prelude::*;
 
 use crate::specs::context::cpu_feature_model;
 
-use core::sync::atomic::Ordering;
-
-// pub(crate) mod boot;
+/*pub(crate) mod boot;*/
 pub mod cpu;
 pub mod device;
 pub(crate) mod io;
-// pub(crate) mod iommu;
+/*pub(crate) mod iommu;*/
 pub mod irq;
 pub mod kernel;
 pub(crate) mod mm;
 pub(crate) mod pci;
-// pub mod power;
+/*pub mod power;*/
 pub mod serial;
 pub(crate) mod task;
 mod timer;
 pub mod trap;
-// pub mod vm;
+/*pub mod vm;*/
 
 /*
 #[cfg(feature = "cvm_guest")]
@@ -146,6 +144,8 @@ pub(crate) unsafe fn init_on_ap() {
 /// Returns the frequency of TSC. The unit is Hz.
 #[verus_spec(no_unwind)]
 pub fn tsc_freq() -> u64 {
+    use core::sync::atomic::Ordering;
+
     kernel::tsc::TSC_FREQ.load(Ordering::Acquire)
 }
 
@@ -161,18 +161,23 @@ pub fn read_tsc() -> u64 {
 /// Reads a hardware generated 64-bit random value.
 ///
 /// Returns `None` if no random value was generated.
-#[verus_spec(ret =>
-    ensures
-        !cpu_feature_model().supports_rdrand ==> ret is None,
-)]
 pub fn read_random() -> Option<u64> {
-    use core::arch::x86_64::_rdrand64_step;
-
     use cpu::extension::{IsaExtensions, has_extensions};
 
     if !has_extensions(IsaExtensions::RDRAND) {
         return None;
     }
+
+    /* Verify the original bounded retry loop under the hardware requirement
+     * checked above. The mainline spin::Once lookup can panic before boot init.
+     * Origin Rust: <none; new executable code>
+     */
+    read_random_after_feature_check()
+}
+
+#[verus_spec(requires cpu_feature_model().supports_rdrand)]
+fn read_random_after_feature_check() -> Option<u64> {
+    use core::arch::x86_64::_rdrand64_step;
 
     // Recommendation from "Intel(R) Digital Random Number Generator (DRNG) Software
     // Implementation Guide" - Section 5.2.1 and "Intel(R) 64 and IA-32 Architectures
@@ -191,36 +196,6 @@ pub fn read_random() -> Option<u64> {
         }
     }
     None
-}
-
-#[verus_spec(returns cpu_feature_model().supports_avx)]
-fn has_avx() -> bool {
-    use core::arch::x86_64::{__cpuid, __cpuid_count};
-
-    let cpuid_result = unsafe { __cpuid(0) };
-    if cpuid_result.eax < 1 {
-        // CPUID function 1 is not supported
-        return false;
-    }
-
-    let cpuid_result = unsafe { __cpuid_count(1, 0) };
-    // Check for AVX (bit 28 of ecx)
-    cpuid_result.ecx & (1 << 28) != 0
-}
-
-#[verus_spec(returns cpu_feature_model().supports_avx512f)]
-fn has_avx512() -> bool {
-    use core::arch::x86_64::{__cpuid, __cpuid_count};
-
-    let cpuid_result = unsafe { __cpuid(0) };
-    if cpuid_result.eax < 7 {
-        // CPUID function 7 is not supported
-        return false;
-    }
-
-    let cpuid_result = unsafe { __cpuid_count(7, 0) };
-    // Check for AVX-512 Foundation (bit 16 of ebx)
-    cpuid_result.ebx & (1 << 16) != 0
 }
 
 /*

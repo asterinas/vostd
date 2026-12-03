@@ -9,14 +9,14 @@ use vstd::prelude::*;
 use alloc::{sync::Arc, vec::Vec};
 
 use crate::{
-    arch::pci::{MSIX_DEFAULT_MSG_ADDR, construct_remappable_msix_address},
+    arch::pci::{construct_remappable_msix_address, MSIX_DEFAULT_MSG_ADDR},
     bus::pci::{
         cfg_space::{Bar, Command, MemoryBar},
         common_device::PciCommonDevice,
         device_info::PciDeviceLocation,
     },
-    mm::VmIoOnce,
     irq::IrqLine,
+    mm::VmIoOnce,
 };
 
 /// MSI-X capability. It will set the BAR space it uses to be hidden.

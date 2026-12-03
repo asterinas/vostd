@@ -130,13 +130,116 @@ pub open spec fn ptr_mut_add_spec<T: PointeeSized + Sized>(p: *mut T, count: usi
 }
 
 } // verus!
+trait VolatileAccess: Sized {
+    unsafe fn read(ptr: *const Self) -> Self;
+    unsafe fn write(ptr: *mut Self, value: Self);
+}
+
+impl<T> VolatileAccess for T {
+    default unsafe fn read(ptr: *const T) -> T {
+        // SAFETY: the caller upholds read_volatile's requirements.
+        unsafe { core::ptr::read_volatile(ptr) }
+    }
+
+    default unsafe fn write(ptr: *mut T, value: T) {
+        // SAFETY: the caller upholds write_volatile's requirements.
+        unsafe { core::ptr::write_volatile(ptr, value) }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[repr(transparent)]
+#[verus_verify]
+struct X86Mmio<T>(T);
+
+#[cfg(target_arch = "x86_64")]
+impl<T> VolatileAccess for X86Mmio<T> {
+    unsafe fn read(ptr: *const Self) -> Self {
+        let ptr = ptr.cast::<T>();
+        Self(unsafe { read_x86_mmio_raw(ptr) })
+    }
+
+    unsafe fn write(ptr: *mut Self, value: Self) {
+        let ptr = ptr.cast::<T>();
+        unsafe { write_x86_mmio_raw(ptr, value.0) }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+unsafe fn read_x86_mmio_raw<T>(ptr: *const T) -> T {
+    debug_assert!(ptr.is_aligned());
+    let mut val: u64 = 0;
+
+    // SAFETY: The caller guarantees `ptr` is valid for reads.
+    unsafe {
+        // EFFICIENCY: The match should be optimized out for release builds.
+        //
+        // This match is resolved at compile-time via monomorphization.
+        // Since `size_of::<T>()` is a constant for each concrete instance of this
+        // function, the compiler eliminates the branch and only emits the
+        // `MOV` instruction for the matching size.
+        match size_of::<T>() {
+            1 => {
+                core::arch::asm!("mov {0:l}, [{1}]", out(reg) val, in(reg) ptr, options(nostack, readonly, preserves_flags))
+            }
+            2 => {
+                core::arch::asm!("mov {0:x}, [{1}]", out(reg) val, in(reg) ptr, options(nostack, readonly, preserves_flags))
+            }
+            4 => {
+                core::arch::asm!("mov {0:e}, [{1}]", out(reg) val, in(reg) ptr, options(nostack, readonly, preserves_flags))
+            }
+            8 => {
+                core::arch::asm!("mov {0}, [{1}]", out(reg) val, in(reg) ptr, options(nostack, readonly, preserves_flags))
+            }
+            _ => core::hint::unreachable_unchecked(),
+        }
+        // EFFICIENCY: This should compile to a no-op for release builds.
+        // This is because both the source and destination locations fit in a register.
+        // So it only _re-interprets_ bits and no copying is needed.
+        core::ptr::read((&val as *const u64).cast::<T>())
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+unsafe fn write_x86_mmio_raw<T>(ptr: *mut T, val: T) {
+    debug_assert!(ptr.is_aligned());
+    let mut tmp: u64 = 0;
+
+    // SAFETY: The caller guarantees `ptr` is valid for writes.
+    unsafe {
+        // EFFICIENCY: This should be a no-op for release build.
+        // This is because both the source and destination locations fit in a register.
+        // So it only _re-interprets_ bits and no copying is needed.
+        core::ptr::write((&mut tmp as *mut u64).cast::<T>(), val);
+
+        // EFFICIENCY: The match here has no overhead for release build.
+        //
+        // This match is resolved at compile-time via monomorphization.
+        // Since `size_of::<T>()` is a constant for each concrete instance of this
+        // function, the compiler eliminates the branch and only emits the
+        // `MOV` instruction for the matching size.
+        match size_of::<T>() {
+            1 => {
+                core::arch::asm!("mov [{0}], {1:l}", in(reg) ptr, in(reg) tmp, options(nostack, preserves_flags))
+            }
+            2 => {
+                core::arch::asm!("mov [{0}], {1:x}", in(reg) ptr, in(reg) tmp, options(nostack, preserves_flags))
+            }
+            4 => {
+                core::arch::asm!("mov [{0}], {1:e}", in(reg) ptr, in(reg) tmp, options(nostack, preserves_flags))
+            }
+            8 => {
+                core::arch::asm!("mov [{0}], {1}", in(reg) ptr, in(reg) tmp, options(nostack, preserves_flags))
+            }
+            _ => core::hint::unreachable_unchecked(),
+        }
+    }
+}
+
 /// Volatile read with optional Rust allocation permission.
 ///
 /// # Safety
 /// Classify the pointer correctly and uphold [`core::ptr::read_volatile`]'s requirements.
-/* Trusted: extra permission arguments require wrappers.
- * Origin Rust: <none; new executable wrappers>
- */
 #[verus_verify(external_body)]
 #[verus_spec(ret =>
     with
@@ -160,7 +263,7 @@ pub open spec fn ptr_mut_add_spec<T: PointeeSized + Sized>(p: *mut T, count: usi
 )]
 pub unsafe fn read_volatile_wrapper<T>(ptr: *const T) -> T {
     // SAFETY: guaranteed by the caller.
-    unsafe { core::ptr::read_volatile(ptr) }
+    unsafe { T::read(ptr) }
 }
 
 /// Volatile write with optional Rust allocation permission.
@@ -186,7 +289,58 @@ pub unsafe fn read_volatile_wrapper<T>(ptr: *const T) -> T {
 )]
 pub unsafe fn write_volatile_wrapper<T>(ptr: *mut T, value: T) {
     // SAFETY: guaranteed by the caller.
-    unsafe { core::ptr::write_volatile(ptr, value) }
+    unsafe { T::write(ptr, value) }
+}
+
+/// Reads an aligned x86 MMIO register with a single MOV.
+///
+/// # Safety
+/// `T` must have size 1, 2, 4, or 8, and the address must designate a device
+/// register on which this read is valid.
+#[cfg(target_arch = "x86_64")]
+#[verus_spec(requires
+    ptr.addr() % align_of::<T>() == 0,
+    size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>() == 8,
+)]
+pub unsafe fn read_x86_mmio<T>(ptr: *const T) -> T {
+    // SAFETY: the caller supplies an aligned, readable device register.
+    if align_of::<X86Mmio<T>>() == align_of::<T>() {
+        unsafe {
+            #[verus_spec(with Ghost(false), Tracked(None))]
+            read_volatile_wrapper(ptr.cast::<X86Mmio<T>>())
+        }
+        .0
+    } else {
+        unsafe {
+            #[verus_spec(with Ghost(false), Tracked(None))]
+            read_volatile_wrapper(ptr)
+        }
+    }
+}
+
+/// Writes an aligned x86 MMIO register with a single MOV.
+///
+/// # Safety
+/// `T` must have size 1, 2, 4, or 8, and the address must designate a device
+/// register on which this write is valid.
+#[cfg(target_arch = "x86_64")]
+#[verus_spec(requires
+    ptr.addr() % align_of::<T>() == 0,
+    size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>() == 8,
+)]
+pub unsafe fn write_x86_mmio<T>(ptr: *mut T, value: T) {
+    // SAFETY: the caller supplies an aligned, writable device register.
+    if align_of::<X86Mmio<T>>() == align_of::<T>() {
+        unsafe {
+            #[verus_spec(with Ghost(false), Tracked(None))]
+            write_volatile_wrapper(ptr.cast::<X86Mmio<T>>(), X86Mmio(value));
+        }
+    } else {
+        unsafe {
+            #[verus_spec(with Ghost(false), Tracked(None))]
+            write_volatile_wrapper(ptr, value);
+        }
+    }
 }
 
 /// Temporary xAPIC workaround until vstd supports `wrapping_add`. Do not reuse elsewhere.

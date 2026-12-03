@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The timer support.
-/*
-use core::{
+/*use core::{
     arch::asm,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -133,5 +132,4 @@ fn get_next_when() -> u64 {
 
 pub(crate) fn get_timebase_freq() -> u64 {
     TIMEBASE_FREQ.load(Ordering::Relaxed)
-}
-*/
+}*/

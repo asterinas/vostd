@@ -34,8 +34,6 @@ pub fn __write_log_record(record: &Record) {
     if let Some(logger) = __logger() {
         logger.log(record);
     } else {
-        // The LoongArch serial module is disabled in this build.
-        #[cfg(any(target_arch = "x86_64", target_arch = "riscv64"))]
         crate::console::early_print(format_args!(
             "{}: {}{}\n",
             record.level(),

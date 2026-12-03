@@ -60,8 +60,7 @@ pub(crate) fn with_borrow<F, R>(f: F) -> Result<R, ()> where
     Ok(r)
 }
 
-/* Not yet supporting multiple CPUs
-/// Dismiss the boot page table.
+/*/// Dismiss the boot page table.
 ///
 /// By calling it on a CPU, the caller claims that the boot page table is no
 /// longer needed on this CPU.
@@ -71,7 +70,7 @@ pub(crate) fn with_borrow<F, R>(f: F) -> Result<R, ()> where
 /// The caller should ensure that:
 ///  - another legitimate page table is activated on this CPU;
 ///  - this function should be called only once per CPU;
-///  - no [`with_borrow`] calls are performed on this CPU after this dismissal.
+///  - no [`with_borrow`] calls are performed on this CPU after this dismissal;
 pub(crate) unsafe fn dismiss() {
     IS_DISMISSED.store(true);
     if DISMISS_COUNT.fetch_add(1, Ordering::AcqRel) as usize == num_cpus() - 1 {

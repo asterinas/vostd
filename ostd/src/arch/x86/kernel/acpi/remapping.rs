@@ -48,7 +48,7 @@ verus! {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod)]
-pub(super) struct DrhdHeader {
+struct DrhdHeader {
     typ: u16,
     length: u16,
     flags: u8,
@@ -70,7 +70,7 @@ pub(in crate::arch) struct Rmrr {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod)]
-pub(super) struct RmrrHeader {
+struct RmrrHeader {
     typ: u16,
     length: u16,
     reserved: u16,
@@ -91,7 +91,7 @@ pub(in crate::arch) struct Atsr {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod)]
-pub(super) struct AtsrHeader {
+struct AtsrHeader {
     typ: u16,
     length: u16,
     flags: u8,
@@ -126,6 +126,17 @@ pub(in crate::arch) struct Andd {
 }
 
 impl Andd {
+    pub(super) closed spec fn valid_bytes(bytes: Seq<u8>) -> bool {
+        &&& bytes.len() >= size_of::<AnddHeader>()
+        &&& from_bytes_spec::<AnddHeader>(bytes).length_spec() == bytes.len()
+        &&& valid_utf8(bytes[size_of::<AnddHeader>()..])
+    }
+
+    pub(super) closed spec fn parsed_from(self, bytes: Seq<u8>) -> bool {
+        &&& self.header_spec() == decode_pod::<AnddHeader>(bytes[..size_of::<AnddHeader>()])
+        &&& encode_utf8(self.acpi_object_name_spec()) == bytes[size_of::<AnddHeader>()..]
+    }
+
     /// The characters of the ACPI object name.
     pub(super) closed spec fn acpi_object_name_spec(self) -> Seq<char> {
         self.acpi_object_name@
@@ -134,7 +145,7 @@ impl Andd {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod)]
-pub(super) struct AnddHeader {
+struct AnddHeader {
     typ: u16,
     length: u16,
     reserved: [u8; 3],
@@ -153,7 +164,7 @@ pub(in crate::arch) struct Satc {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod)]
-pub(super) struct SatcHeader {
+struct SatcHeader {
     typ: u16,
     length: u16,
     flags: u8,
@@ -174,7 +185,7 @@ pub(in crate::arch) struct Sidp {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod)]
-pub(super) struct SidpHeader {
+struct SidpHeader {
     typ: u16,
     length: u16,
     reserved: u16,
@@ -198,7 +209,7 @@ impl DeviceScope {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod)]
-pub(super) struct DeviceScopeHeader {
+struct DeviceScopeHeader {
     typ: u8,
     length: u8,
     flags: u8,
@@ -213,7 +224,7 @@ pub open spec fn path_pairs_spec(bytes: Seq<u8>, start: int, end: int) -> Seq<(u
 }
 
 /// Whether `bytes` is a sequence of complete device-scope entries.
-pub(super) open spec fn valid_device_scopes(bytes: Seq<u8>) -> bool
+spec fn valid_device_scopes(bytes: Seq<u8>) -> bool
     decreases bytes.len(),
 {
     if bytes.len() == 0 {
@@ -233,7 +244,7 @@ macro_rules! impl_header_spec {
         verus! {
             $(impl $struct {
                 #[doc = concat!("The header of [`", stringify!($struct), "`].")]
-                pub(super) closed spec fn header_spec(self) -> $header {
+                closed spec fn header_spec(self) -> $header {
                     self.header
                 }
             })*
@@ -275,7 +286,22 @@ impl_length_spec!(
 );
 macro_rules! impl_from_bytes {
     ($(($struct:tt, $header_struct:tt),)*) => {
-        $(#[verus_verify]
+        $(verus! {
+            impl $struct {
+                pub(super) closed spec fn valid_bytes(bytes: Seq<u8>) -> bool {
+                    &&& bytes.len() >= size_of::<$header_struct>()
+                    &&& from_bytes_spec::<$header_struct>(bytes).length_spec() == bytes.len()
+                    &&& valid_device_scopes(bytes[size_of::<$header_struct>()..])
+                }
+
+                pub(super) closed spec fn parsed_from(self, bytes: Seq<u8>) -> bool {
+                    self.header_spec() == decode_pod::<$header_struct>(
+                        bytes[..size_of::<$header_struct>()],
+                    )
+                }
+            }
+        }
+#[verus_verify]
         impl $struct {
             #[doc = concat!("Parses a [`", stringify!($struct), "`] from bytes.")]
             ///
@@ -287,16 +313,13 @@ macro_rules! impl_from_bytes {
                 "`].",
             )]
             #[verus_spec(ret =>
-                requires
-                    bytes@.len() >= size_of::<$header_struct>(),
-                    from_bytes_spec::<$header_struct>(bytes@).length_spec() == bytes@.len(),
-                    valid_device_scopes(bytes@[size_of::<$header_struct>()..]),
-                ensures
-                    ret.header_spec() == decode_pod::<$header_struct>(
-                        bytes@[..size_of::<$header_struct>()],
-                    ),
+                requires Self::valid_bytes(bytes@),
+                ensures ret.parsed_from(bytes@),
             )]
             pub(super) fn from_bytes(bytes: &[u8]) -> Self {
+                /* The verified Pod 0.1 API reads the leading size_of::<Self>() bytes.
+                 * Origin Rust: let header = $header_struct::from_first_bytes(bytes);
+                 */
                 let header = $header_struct::from_bytes(bytes);
                 debug_assert_eq!(header.length as usize, bytes.len());
 
@@ -362,6 +385,9 @@ impl DeviceScope {
             ),
     )]
     fn from_bytes_prefix(bytes: &[u8]) -> Self {
+        /* The verified Pod 0.1 API reads the leading size_of::<Self>() bytes.
+         * Origin Rust: let header = DeviceScopeHeader::from_first_bytes(bytes);
+         */
         let header = DeviceScopeHeader::from_bytes(bytes);
         debug_assert!((header.length as usize) <= bytes.len());
 
@@ -422,6 +448,9 @@ impl Rhsa {
             decode_pod::<Self>(bytes@[..size_of::<Self>()]),
     )]
     pub(super) fn from_bytes(bytes: &[u8]) -> Self {
+        /* The verified Pod 0.1 API reads the leading size_of::<Self>() bytes.
+         * Origin Rust: let val = <Self as Pod>::from_first_bytes(bytes);
+         */
         let val = <Self as Pod>::from_bytes(bytes);
         debug_assert_eq!(val.length as usize, bytes.len());
 
@@ -437,17 +466,13 @@ impl Andd {
     ///
     /// This method may panic if the bytes do not represent a valid [`Andd`].
     #[verus_spec(ret =>
-        requires
-            bytes@.len() >= size_of::<AnddHeader>(),
-            from_bytes_spec::<AnddHeader>(bytes@).length_spec() == bytes@.len(),
-            valid_utf8(bytes@[size_of::<AnddHeader>()..]),
-        ensures
-            ret.header_spec() == decode_pod::<AnddHeader>(
-                bytes@[..size_of::<AnddHeader>()],
-            ),
-            encode_utf8(ret.acpi_object_name_spec()) =~= bytes@[size_of::<AnddHeader>()..],
+        requires Self::valid_bytes(bytes@),
+        ensures ret.parsed_from(bytes@),
     )]
     pub(super) fn from_bytes(bytes: &[u8]) -> Self {
+        /* The verified Pod 0.1 API reads the leading size_of::<Self>() bytes.
+         * Origin Rust: let header = AnddHeader::from_first_bytes(bytes);
+         */
         let header = AnddHeader::from_bytes(bytes);
         debug_assert_eq!(header.length as usize, bytes.len());
 

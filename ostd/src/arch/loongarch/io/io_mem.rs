@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! I/O memory utilities.
 use crate::{
-    arch::mm::__memcpy_fallible,
-    io::io_mem::util::{copy_from_mmio_val, copy_to_mmio_val, for_aligned_chunks, memset_mmio_val},
+    /* arch::mm::__memcpy_fallible,
+    io::io_mem::util::{copy_from_mmio_val, copy_to_mmio_val, for_aligned_chunks, memset_mmio_val}, */
     mm::PodOnce,
 };
 
@@ -46,7 +46,7 @@ pub(crate) unsafe fn write_once<T: PodOnce>(ptr: *mut T, val: T) {
     unsafe { core::ptr::write_volatile(ptr, val) }
 }
 
-/// Copies from MMIO to regular memory.
+/*/// Copies from MMIO to regular memory.
 ///
 /// # Safety
 ///
@@ -129,4 +129,4 @@ pub(crate) unsafe fn memset_mmio(mut dst_io_ptr: *mut u8, value: u8, count: usiz
         memset_mmio_val(&mut dst_io_ptr, value)
     );
     debug_assert_eq!(written, count);
-}
+}*/

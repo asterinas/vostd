@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Interrupts.
-// pub(super) mod chip;
-// pub(super) mod ipi;
+/*pub(super) mod chip;
+pub(super) mod ipi;*/
 mod ops;
 mod remapping;
 
-// pub use chip::{IRQ_CHIP, InterruptSourceInFdt, IrqChip, MappedIrqLine};
-// pub(crate) use ipi::{HwCpuId, send_ipi};
-pub(crate) use ops::{disable_local, enable_local, enable_local_and_halt, is_local_enabled};
+/*pub use chip::{IRQ_CHIP, InterruptSourceInFdt, IrqChip, MappedIrqLine};
+pub(crate) use ipi::{HwCpuId, send_ipi};*/
+pub(crate) use ops::{
+    disable_local, disable_local_and_halt, enable_local, enable_local_and_halt, is_local_enabled,
+};
 pub(crate) use remapping::IrqRemapping;
 
-// use crate::arch::irq::chip::InterruptSourceOnChip;
+/*use crate::arch::irq::chip::InterruptSourceOnChip;*/
 
 pub(crate) const IRQ_NUM_MIN: u8 = 0;
 pub(crate) const IRQ_NUM_MAX: u8 = 255;
 
-/*
-/// An IRQ line with additional information that helps acknowledge the interrupt
+/*/// An IRQ line with additional information that helps acknowledge the interrupt
 /// on hardware.
 ///
 /// On RISC-V, it's the software that routes the interrupt to the IRQ line.
@@ -61,5 +62,4 @@ impl HwIrqLine {
             }
         }
     }
-}
-*/
+}*/

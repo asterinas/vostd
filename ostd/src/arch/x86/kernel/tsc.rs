@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
 
-use core::sync::atomic::AtomicU64;
+use core::sync::atomic::{/*AtomicBool,*/ AtomicU64 /*, Ordering*/};
 
 /*
-use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{
     arch::{

@@ -2,22 +2,21 @@
 //! Platform-specific code for the LoongArch platform.
 #![expect(dead_code)]
 
-// pub mod boot;
-// pub mod cpu;
-// pub mod device;
-// pub(crate) mod io;
-// pub(crate) mod iommu;
+pub mod boot;
+/*pub mod cpu;
+pub mod device;*/
+pub(crate) mod io;
+/*pub(crate) mod iommu;*/
 pub(crate) mod irq;
 pub(crate) mod mm;
 pub(crate) mod pci;
-// pub mod power;
-// pub mod serial;
+/*pub mod power;*/
+pub mod serial;
 pub(crate) mod task;
 mod timer;
-// pub mod trap;
+/*pub mod trap;*/
 
-/*
-#[cfg(feature = "cvm_guest")]
+/*#[cfg(feature = "cvm_guest")]
 pub(crate) fn init_cvm_guest() {
     // Unimplemented, no-op
 }
@@ -83,5 +82,4 @@ pub fn read_random() -> Option<u64> {
     None
 }
 
-pub(crate) fn enable_cpu_features() {}
-*/
+pub(crate) fn enable_cpu_features() {}*/

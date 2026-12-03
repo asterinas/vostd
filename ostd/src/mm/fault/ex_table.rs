@@ -62,7 +62,7 @@ pub uninterp spec fn table_model() -> Seq<(Vaddr, Vaddr)>;
 /// After that, we can use the API of `ExTable` to resume execution when handling
 /// exceptions caused by `rep movsb` (which `label1` point to) failing.
 #[verus_verify]
-pub(crate) struct ExTable;
+pub(super) struct ExTable;
 
 #[verus_verify]
 impl ExTable {
@@ -83,7 +83,7 @@ impl ExTable {
                 && table_model()[..i].all(|entry: (Vaddr, Vaddr)| entry.0 != inst_addr),
             r is None ==> !table_model().any(|entry: (Vaddr, Vaddr)| entry.0 == inst_addr),
     )]
-    pub fn find_recovery_inst_addr(inst_addr: Vaddr) -> Option<Vaddr> {
+    pub(super) fn find_recovery_inst_addr(inst_addr: Vaddr) -> Option<Vaddr> {
         /* `read_table` isolates linker-symbol casts unsupported by Verus.
          * Origin Rust:
          * let table_size = (__ex_table_end as *const () as usize - __ex_table as *const () as usize)
@@ -114,6 +114,7 @@ impl ExTable {
         None
     }
 }
+
 /// Trusted linker boundary: the section is non-null, aligned, initialized,
 /// readable and immutable for the kernel lifetime, and matches `table_model()`.
 /// Its bounds are ordered; its byte length is an entry-size multiple <= `isize::MAX`.

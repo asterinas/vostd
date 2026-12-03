@@ -9,13 +9,20 @@ macro_rules! __log_prefix {
 pub(in crate::arch) mod dmar;
 pub(in crate::arch) mod remapping;
 
-use core::ptr::NonNull;
+use core::{/*num::NonZeroU8,*/ ptr::NonNull};
 
-use acpi::{AcpiHandler, AcpiTables, rsdp::Rsdp};
+use acpi::{
+    AcpiHandler, AcpiTables,
+    /*address::AddressSpace,
+    fadt::{Fadt, IaPcBootArchFlags},
+    mcfg::Mcfg,*/
+    rsdp::Rsdp,
+};
 use spin::Once;
 
 use crate::{
     boot::{self, BootloaderAcpiArg},
+    /*info,*/
     mm::paddr_to_vaddr,
     warn,
 };
@@ -92,10 +99,6 @@ pub(crate) fn get_acpi_tables() -> Option<&'static AcpiTables<AcpiMemoryHandler>
 }
 
 /*
-use core::num::NonZeroU8;
-use acpi::{address::AddressSpace, fadt::{Fadt, IaPcBootArchFlags}, mcfg::Mcfg};
-use crate::info;
-
 /// The platform information provided by the ACPI tables.
 ///
 /// Currently, this structure contains only a limited set of fields, far fewer than those in all

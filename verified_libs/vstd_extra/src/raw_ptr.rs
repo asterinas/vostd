@@ -65,9 +65,6 @@ pub fn ptr_from_addr<T>(addr: usize, Tracked(perm): Tracked<&ExposedPointsTo<T>>
     proof {
         use_type_invariant(perm);
     }
-    /* vstd requires an erased witness for the exposed provenance of this cast.
-     * Origin Rust: addr as *const T
-     */
     vstd::raw_ptr::with_exposed_provenance(addr, Tracked(perm.exposed)) as *const T
 }
 
@@ -81,9 +78,6 @@ pub fn ptr_ref<'a, T>(ptr: *const T, Tracked(perm): Tracked<&'a ExposedPointsTo<
     opens_invariants none
     no_unwind
 {
-    /* vstd checks raw dereferences through an explicit permission argument.
-     * Origin Rust: unsafe { &*ptr }
-     */
     vstd::raw_ptr::ptr_ref(ptr, Tracked(&perm.points_to))
 }
 
@@ -96,9 +90,6 @@ pub fn ptr_mut_from_addr<T>(addr: usize, Tracked(perm): Tracked<&ExposedPointsTo
     opens_invariants none
     no_unwind
 {
-    /* vstd requires an erased witness for the exposed provenance of this cast.
-     * Origin Rust: addr as *mut T
-     */
     ptr_from_addr::<T>(addr, Tracked(perm)) as *mut T
 }
 
@@ -121,9 +112,6 @@ pub fn ptr_mut_ref<'a, T>(
     proof {
         use_type_invariant(&*perm);
     }
-    /* vstd checks raw mutable dereferences through an exclusive permission borrow.
-     * Origin Rust: unsafe { &mut *ptr }
-     */
     vstd::raw_ptr::ptr_mut_ref(ptr, Tracked(&mut perm.points_to))
 }
 

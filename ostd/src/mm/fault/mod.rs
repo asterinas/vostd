@@ -11,14 +11,9 @@
 //!
 //! [`FallibleVmRead::read_fallible`]: super::FallibleVmRead::read_fallible
 //! [`FallibleVmWrite::write_fallible`]: super::FallibleVmWrite::write_fallible
-#[cfg(target_arch = "x86_64")]
 mod ex_table;
 
-/* Enable with the user-space page fault path, which needs
-   `impl TrapFrameApi for TrapFrame` in arch::trap. That impl stays commented
-   out there until this path is enabled.
-
-use spin::Once;
+/*use spin::Once;
 
 use crate::{
     arch::{cpu::context::CpuException, trap::TrapFrame},

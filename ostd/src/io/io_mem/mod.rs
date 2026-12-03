@@ -3,7 +3,7 @@
 //!
 //! # Verification Design
 //! Verification follows the intended exclusive ownership model: Multiple `IoMem` instances should not overlap, and
-//！the `Clone` and `IoMem::slice` are disabled.
+//! `Clone` and `IoMem::slice` are disabled for insensitive mappings; sensitive mappings allow only unsafe I/O.
 use vstd::{arithmetic::power2::is_pow2, prelude::*};
 
 use crate::specs::{
@@ -14,7 +14,10 @@ use crate::util::range_alloc::FreePermit;
 
 mod allocator;
 
-use core::ops::{Deref, Range};
+use core::{
+    marker::PhantomData,
+    ops::{Deref, Range},
+};
 
 use align_ext::AlignExt;
 
@@ -23,26 +26,47 @@ pub(super) use self::allocator::{init, io_mem_allocator_initialized};
 use crate::{
     Error,
     mm::{
-        FallibleVmRead, FallibleVmWrite, HasPaddr, Infallible, /*PAGE_SIZE, Paddr, */ PodOnce,
-        VmIo, VmIoOnce, VmReader, VmWriter,
+        FallibleVmRead, FallibleVmWrite, HasPaddr, HasSize, Infallible,
+        /*PAGE_SIZE, Paddr, */ PodOnce, VmIo, VmIoOnce, VmReader, VmWriter,
         kspace::kvirt_area::KVirtArea,
         page_prop::{CachePolicy, PageFlags, PageProperty, PrivilegedPageFlags},
     },
     prelude::*,
 };
 
+/// A marker type used for [`IoMem`],
+/// representing that the underlying MMIO is used for security-sensitive operations.
+#[derive(Clone, Debug)]
+#[verus_verify]
+pub(crate) enum Sensitive {
+    // Verus requires an inhabited datatype; the marker is empty after erasure.
+    #[cfg(verus_keep_ghost_body)]
+    VerusMarker,
+}
+
+/// A marker type used for [`IoMem`],
+/// representing that the underlying MMIO is used for security-insensitive operations.
+#[derive(Clone, Debug)]
+#[verus_verify]
+pub enum Insensitive {
+    // Verus requires an inhabited datatype; the marker is empty after erasure.
+    #[cfg(verus_keep_ghost_body)]
+    VerusMarker,
+}
+
 /// I/O memory.
-/* Exclusive ownership does not allow `Clone`
+/* Allocator-issued permissions cannot be cloned for insensitive mappings.
  * Origin Rust: #[derive(Debug, Clone)]
  */
 #[derive(Debug)]
 #[verus_verify]
-pub struct IoMem {
+pub struct IoMem<SecuritySensitivity = Insensitive> {
     kvirt_area: Arc<KVirtArea>,
     // The actually used range for MMIO is `kvirt_area.start + offset..kvirt_area.start + offset + limit`
     offset: usize,
     limit: usize,
     pa: Paddr,
+    phantom: PhantomData<SecuritySensitivity>,
     #[cfg(verus_keep_ghost_body)]
     tracked_perm: Tracked<Option<FreePermit>>,
 }
@@ -50,7 +74,12 @@ pub struct IoMem {
 verus! {
 
 #[verus_verify]
-impl IoMem {
+impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
+    /// Virtual address of the first byte exposed by this mapping.
+    pub closed spec fn mapped_start_spec(&self) -> nat {
+        self.kvirt_area.range.start as nat + self.offset as nat
+    }
+
     /// Logical offset into the page-aligned mapping.
     pub closed spec fn offset_spec(&self) -> usize {
         self.offset
@@ -64,10 +93,18 @@ impl IoMem {
 
 } // verus!
 #[verus_verify]
-impl HasPaddr for IoMem {
+impl<SecuritySensitivity> HasPaddr for IoMem<SecuritySensitivity> {
     #[verus_spec(returns IoMem::paddr(self))]
     fn paddr(&self) -> Paddr {
         self.pa
+    }
+}
+
+#[verus_verify]
+impl<SecuritySensitivity> HasSize for IoMem<SecuritySensitivity> {
+    #[verus_spec(returns self.length())]
+    fn size(&self) -> usize {
+        self.limit
     }
 }
 
@@ -95,7 +132,10 @@ impl IoMem {
             .acquire(range)
             .ok_or(Error::AccessDenied)
     }
+}
 
+#[verus_verify]
+impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
     /// Returns the physical address of the I/O memory.
     #[verus_verify(dual_spec)]
     #[verus_spec(returns self.paddr())]
@@ -200,6 +240,7 @@ impl IoMem {
             offset: range.start - first_page_start,
             limit: range.len(),
             pa: range.start,
+            phantom: PhantomData,
         }
     }
 }
@@ -351,10 +392,119 @@ impl VmIoOnce for IoMem {
 }
 
 } // verus!
-impl Drop for IoMem {
+impl<SecuritySensitivity> Drop for IoMem<SecuritySensitivity> {
     fn drop(&mut self) {
         // TODO: Multiple `IoMem` instances should not overlap, we should refactor the driver code and
         // remove the `Clone` and `IoMem::slice`. After refactoring, the `Drop` can be implemented to recycle
         // the `IoMem`.
     }
 }
+
+/* The sensitive mapping shares its Arc, but allocator-issued FreePermit tokens
+ * must not be duplicated by Clone.
+ * Origin Rust: #[derive(Clone, Debug)]
+ */
+#[verus_verify]
+impl Clone for IoMem<Sensitive> {
+    #[verus_spec(ret => ensures
+        ret.paddr() == self.paddr(),
+        ret.length() == self.length(),
+        ret.mapped_start_spec() == self.mapped_start_spec(),
+        ret.allocation_perm() is None,
+    )]
+    fn clone(&self) -> Self {
+        proof_with! { tracked_perm: Tracked(None) }
+        Self {
+            kvirt_area: self.kvirt_area.clone(),
+            offset: self.offset,
+            limit: self.limit,
+            pa: self.pa,
+            phantom: PhantomData,
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+verus! {
+
+impl IoMem<Sensitive> {
+    /// Reads a value of the `PodOnce` type at the specified offset using one
+    /// non-tearing memory load.
+    ///
+    /// Except that the offset is specified explicitly, the semantics of this
+    /// method is the same as [`VmReader::read_once`].
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure that the offset and the read operation is valid,
+    /// e.g., follows the specification when used for implementing drivers, does
+    /// not cause any out-of-bounds access, and does not cause unsound side
+    /// effects (e.g., corrupting the kernel memory).
+    pub(crate) unsafe fn read_once<T: PodOnce>(&self, offset: usize) -> T
+        requires
+            size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>()
+                == 8,
+            offset + size_of::<T>() <= self.length(),
+            self.mapped_start_spec() + offset + size_of::<T>() <= usize::MAX,
+            (self.mapped_start_spec() + offset) % (align_of::<T>() as int) == 0,
+    {
+        debug_assert!(offset + size_of::<T>() <= self.limit);
+        proof {
+            broadcast use vstd::raw_ptr::axiom_ptr_mut_from_data;
+
+        }
+        /* Verus models integer-to-pointer casts through exposed provenance.
+         * Origin Rust: let ptr = (self.kvirt_area.deref().start() + self.offset + offset) as *const T;
+         */
+        let ptr = vstd::raw_ptr::with_exposed_provenance(
+            self.kvirt_area.deref().start() + self.offset + offset,
+            Tracked(vstd::raw_ptr::IsExposed::null()),
+        );
+        // SAFETY: The safety of the read operation's semantics is upheld by the caller.
+        /* Reuse the verified single-instruction MMIO boundary.
+         * Origin Rust: unsafe { read_once(ptr) }
+         */
+        unsafe { vstd_extra::external::ptr::read_x86_mmio(ptr) }
+    }
+
+    /// Writes a value of the `PodOnce` type at the specified offset using one
+    /// non-tearing memory store.
+    ///
+    /// Except that the offset is specified explicitly, the semantics of this
+    /// method is the same as [`VmWriter::write_once`].
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure that the offset and the write operation is valid,
+    /// e.g., follows the specification when used for implementing drivers, does
+    /// not cause any out-of-bounds access, and does not cause unsound side
+    /// effects (e.g., corrupting the kernel memory).
+    pub(crate) unsafe fn write_once<T: PodOnce>(&self, offset: usize, value: &T)
+        requires
+            size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>()
+                == 8,
+            offset + size_of::<T>() <= self.length(),
+            self.mapped_start_spec() + offset + size_of::<T>() <= usize::MAX,
+            (self.mapped_start_spec() + offset) % (align_of::<T>() as int) == 0,
+    {
+        debug_assert!(offset + size_of::<T>() <= self.limit);
+        proof {
+            broadcast use vstd::raw_ptr::axiom_ptr_mut_from_data;
+
+        }
+        /* Verus models integer-to-pointer casts through exposed provenance.
+         * Origin Rust: let ptr = (self.kvirt_area.deref().start() + self.offset + offset) as *mut T;
+         */
+        let ptr = vstd::raw_ptr::with_exposed_provenance(
+            self.kvirt_area.deref().start() + self.offset + offset,
+            Tracked(vstd::raw_ptr::IsExposed::null()),
+        );
+        // SAFETY: The safety of the write operation's semantics is upheld by the caller.
+        /* Reuse the verified single-instruction MMIO boundary.
+         * Origin Rust: unsafe { write_once(ptr, *value) };
+         */
+        unsafe { vstd_extra::external::ptr::write_x86_mmio(ptr, *value) };
+    }
+}
+
+} // verus!

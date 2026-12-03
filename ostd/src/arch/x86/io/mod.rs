@@ -8,10 +8,10 @@ use align_ext::AlignExt;
 
 use crate::{boot::memory_region::MemoryRegionType, io::IoMemAllocatorBuilder};
 
-// pub(crate) mod io_mem;
+/*pub(crate) mod io_mem;*/
 
-// #[cfg(feature = "cvm_guest")]
-// pub(crate) mod cvm;
+/*#[cfg(feature = "cvm_guest")]
+pub(crate) mod cvm;*/
 
 /// Initializes the allocatable MMIO area based on the x86-64 memory distribution map.
 ///
@@ -88,4 +88,7 @@ pub(super) unsafe fn construct_io_mem_allocator_builder() -> IoMemAllocatorBuild
 
 /// Port I/O definition reference: <https://bochs.sourceforge.io/techspec/PORTS.LST>.
 #[verus_verify]
+/* IoPort's public Verus postconditions name this architectural limit.
+ * Origin Rust: pub(crate) const MAX_IO_PORT: u16 = u16::MAX;
+ */
 pub const MAX_IO_PORT: u16 = u16::MAX;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The console I/O.
+use vstd::prelude::*;
+
 use spin::Once;
 
 use crate::{
@@ -64,7 +66,8 @@ pub(crate) fn init(early_cmdline: &EarlyCmdline) {
     let access = unsafe { SerialAccess::new(paddr_to_daddr(base_address) as *mut u8) };
     let mut serial = Ns16550aUart::new(access);
     serial.init();
-    SERIAL_PORT.call_once(move || SpinLock::new(serial));
+    SERIAL_PORT
+        .call_once(move || verus_exec_expr! { SpinLock::new(serial, Ghost(()), Tracked(())) });
 }
 
 fn lookup_uart_base_address() -> Option<usize> {

@@ -630,20 +630,21 @@ impl RCClone for MappedItem {
 //     }
 //     KERNEL_PAGE_TABLE.call_once(|| kpt);
 // }
-// /// Activates the kernel page table.
-// ///
-// /// All address translation of symbols in the boot sections must be manually
-// /// done from now on.
-// ///
-// /// # Safety
-// /// This function must only be called once per CPU.
-// pub(crate) unsafe fn activate_kernel_page_table() {
-//     let kpt = KERNEL_PAGE_TABLE
-//         .get()
-//         .expect("The kernel page table is not initialized yet");
-//     // SAFETY: The kernel page table is initialized properly.
-//     unsafe {
-//         kpt.first_activate_unchecked();
-//         crate::arch::mm::tlb_flush_all_including_global();
-//     }
-// }
+/*/// Activates the kernel page table.
+///
+/// All address translation of symbols in the boot sections must be manually
+/// done from now on.
+///
+/// # Safety
+///
+/// This function must only be called once per CPU.
+pub(crate) unsafe fn activate_kernel_page_table() {
+    let kpt = KERNEL_PAGE_TABLE
+        .get()
+        .expect("The kernel page table is not initialized yet");
+    // SAFETY: The kernel page table is initialized properly.
+    unsafe {
+        kpt.first_activate_unchecked();
+        crate::arch::mm::tlb_flush_all_including_global();
+    }
+}*/

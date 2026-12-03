@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The LoongArch boot module defines the entrypoints of Asterinas.
-mod efi;
-pub(crate) mod smp;
-
-use core::{arch::global_asm, ffi::CStr};
-
+/*mod efi;
+pub(crate) mod smp;*/
+/*use core::{arch::global_asm, ffi::CStr};*/
 use fdt::Fdt;
 use spin::Once;
 
-use crate::{
+/*use crate::{
     arch::boot::efi::EfiSystemTable,
     boot::{
         BootloaderAcpiArg, BootloaderFramebufferArg,
@@ -19,12 +17,12 @@ use crate::{
 
 global_asm!(include_str!("bsp_boot.S"));
 
-static EFI_SYSTEM_TABLE: Once<&'static EfiSystemTable> = Once::new();
+static EFI_SYSTEM_TABLE: Once<&'static EfiSystemTable> = Once::new();*/
 
 /// The Flattened Device Tree of the platform.
 pub static DEVICE_TREE: Once<Fdt> = Once::new();
 
-fn parse_bootloader_name() -> &'static str {
+/*fn parse_bootloader_name() -> &'static str {
     "Unknown"
 }
 
@@ -185,4 +183,4 @@ unsafe extern "C" fn loongarch_boot(
     // SAFETY: The safety is guaranteed by the safety preconditions and the fact that we call it
     // once after setting up necessary resources.
     unsafe { start_kernel() };
-}
+}*/

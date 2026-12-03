@@ -5,7 +5,7 @@ use vstd::prelude::*;
 pub mod atomic_mode;
 mod kernel_stack;
 mod preempt;
-// mod processor;
+/*mod processor;*/
 pub mod scheduler;
 /*
 mod utils;
@@ -22,16 +22,14 @@ use core::{
 use kernel_stack::KernelStack;
 use processor::current_task;
 use spin::Once;
-use utils::ForceSync;
-
-*/
+use utils::ForceSync;*/
 #[cfg(feature = "irc11")]
 pub use self::preempt::RunningTaskContext;
-pub use self::preempt::{DisabledPreemptGuard, disable_preempt};
-
-/*
-pub use self::{preempt::halt_cpu, scheduler::info::{AtomicCpuId, TaskScheduleInfo}};
-use crate::{
+pub use self::{
+    preempt::{DisabledPreemptGuard, disable_preempt /*, halt_cpu */},
+    /*scheduler::info::{AtomicCpuId, TaskScheduleInfo},*/
+};
+/*use crate::{
     arch::task::TaskContext,
     irq::{DisabledLocalIrqGuard, InterruptLevel},
     prelude::*,

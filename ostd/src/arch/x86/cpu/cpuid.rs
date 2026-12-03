@@ -3,7 +3,7 @@
 use vstd::prelude::*;
 
 use vstd_extra::{
-    once::OnceImpl,
+    once::{OnceImpl, OnceInitializer},
     resource_invariant::{TrivialResourceInvariant, ValueInvariant},
 };
 
@@ -18,6 +18,31 @@ ghost struct BasicLeaf;
 impl ValueInvariant<u32> for BasicLeaf {
     open spec fn inv(value: u32) -> bool {
         value == cpu_feature_model().max_basic_leaf
+    }
+}
+
+/* The verified once cell requires a non-unwinding initializer with a
+ * postcondition for the basic CPUID leaf.
+ * Origin Rust: <none; new executable code>
+ */
+
+struct ReadBasicLeaf;
+
+impl OnceInitializer<u32, BasicLeaf> for ReadBasicLeaf {
+    fn initialize(self) -> u32 {
+        core::arch::x86_64::__cpuid_count(Leaf::Base as u32, 0).eax
+    }
+}
+
+/* Hypervisor and extended base leaves use the same non-unwinding initializer.
+ * Origin Rust: <none; new executable code>
+ */
+
+struct ReadOtherLeaf(u32);
+
+impl OnceInitializer<u32, TrivialResourceInvariant> for ReadOtherLeaf {
+    fn initialize(self) -> u32 {
+        core::arch::x86_64::__cpuid_count(self.0, 0).eax
     }
 }
 
@@ -77,21 +102,22 @@ pub fn cpuid(leaf: u32, subleaf: u32) -> Option<CpuidResult> {
 
     let max_leaf = if leaf < Leaf::HypervisorBase as u32 {
         // Standard leaves (0x0000_0000 - 0x3FFF_FFFF)
-        #[verus_spec(returns cpu_feature_model().max_basic_leaf)]
-        fn read_max_leaf() -> u32 {
-            raw_cpuid(Leaf::Base as u32, 0).eax
-        }
-        *super::cached(&MAX_LEAF, read_max_leaf)
+        /* The verified cell accepts an initializer with a no_unwind contract.
+         * Origin Rust: *MAX_LEAF.call_once(|| raw_cpuid(Leaf::Base as u32, 0).eax)
+         */
+        *MAX_LEAF.call_once(ReadBasicLeaf)
     } else if leaf < Leaf::ExtBase as u32 {
         // Hypervisor leaves (0x4000_0000 - 0x7FFF_FFFF)
-        *super::cached(&MAX_HYPERVISOR_LEAF, || {
-            raw_cpuid(Leaf::HypervisorBase as u32, 0).eax
-        })
+        /* Verus tracks the initializer's no_unwind contract on ReadOtherLeaf.
+         * Origin Rust: *MAX_HYPERVISOR_LEAF.call_once(|| raw_cpuid(Leaf::HypervisorBase as u32, 0).eax)
+         */
+        *MAX_HYPERVISOR_LEAF.call_once(ReadOtherLeaf(Leaf::HypervisorBase as u32))
     } else {
         // Extended leaves (0x8000_0000 - 0xFFFF_FFFF)
-        *super::cached(&MAX_EXTENDED_LEAF, || {
-            raw_cpuid(Leaf::ExtBase as u32, 0).eax
-        })
+        /* Verus tracks the initializer's no_unwind contract on ReadOtherLeaf.
+         * Origin Rust: *MAX_EXTENDED_LEAF.call_once(|| raw_cpuid(Leaf::ExtBase as u32, 0).eax)
+         */
+        *MAX_EXTENDED_LEAF.call_once(ReadOtherLeaf(Leaf::ExtBase as u32))
     };
 
     if leaf > max_leaf {

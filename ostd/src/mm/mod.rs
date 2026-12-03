@@ -286,6 +286,12 @@ pub trait HasPaddr {
     fn paddr(&self) -> Paddr;
 }
 
+/// Memory objects that have a length in bytes.
+pub trait HasSize {
+    /// Returns the size of the memory object in bytes.
+    fn size(&self) -> usize;
+}
+
 /// Checks if the given address is page-aligned.
 pub const fn is_page_aligned(p: usize) -> bool {
     (p & (PAGE_SIZE - 1)) == 0

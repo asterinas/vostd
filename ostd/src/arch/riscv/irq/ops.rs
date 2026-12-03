@@ -31,7 +31,6 @@ pub(crate) fn disable_local() {
     riscv::interrupt::disable();
 }
 
-/*
 /// Disables local IRQs and halts the CPU forever.
 pub(crate) fn disable_local_and_halt() -> ! {
     riscv::interrupt::disable();
@@ -39,8 +38,6 @@ pub(crate) fn disable_local_and_halt() -> ! {
         riscv::asm::wfi();
     }
 }
-
-*/
 
 pub(crate) fn is_local_enabled() -> bool {
     riscv::register::sstatus::read().sie()

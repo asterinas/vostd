@@ -5,7 +5,7 @@
 // to more suitable locations.
 pub(super) mod acpi;
 pub(super) mod apic;
-// pub(super) mod kvm_clock;
+/*pub(super) mod kvm_clock;*/
 pub(super) mod tsc;
 
 /*

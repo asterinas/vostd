@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Local interrupt guards.
-/*
+//! Handling of Interrupt ReQuests (IRQs).
 //!
 //! # Top vs bottom half
 //!
@@ -70,17 +69,14 @@
 //!
 //!   At this level, all local IRQs are disabled to prevent further nesting.
 //!
- */
+/*mod bottom_half;*/
 mod guard;
+/*mod level;
+mod top_half;*/
+
+/*pub use bottom_half::{register_bottom_half_handler_l1, register_bottom_half_handler_l2};*/
 pub use guard::{DisabledLocalIrqGuard, disable_local};
-
-/*
-mod bottom_half;
-mod level;
-mod top_half;
-
-pub use bottom_half::{register_bottom_half_handler_l1, register_bottom_half_handler_l2};
-pub use level::InterruptLevel;
+/*pub use level::InterruptLevel;
 pub use top_half::{IrqCallbackFunction, IrqLine};
 
 use crate::{
@@ -100,5 +96,4 @@ pub(crate) fn call_irq_callback_functions(
         },
         cpu_priv_at_irq,
     );
-}
-*/
+}*/

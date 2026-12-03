@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
 
-use crate::specs::context::cpu_feature_model;
-
 use x86::msr::{
     IA32_APIC_BASE, IA32_X2APIC_APICID, IA32_X2APIC_CUR_COUNT, IA32_X2APIC_DIV_CONF,
     IA32_X2APIC_EOI, IA32_X2APIC_ESR, IA32_X2APIC_ICR, IA32_X2APIC_INIT_COUNT,
@@ -10,7 +8,6 @@ use x86::msr::{
 };
 
 use super::ApicTimer;
-use crate::arch::cpu::extension::{IsaExtensions, has_extensions};
 
 verus! {
 
@@ -25,24 +22,24 @@ pub(super) struct X2Apic {
 impl !Send for X2Apic {}
 impl !Sync for X2Apic {}
 
-#[verus_verify]
 impl X2Apic {
-    #[verus_spec(ret =>
-        ensures
-            (ret is Some) == cpu_feature_model().supports_x2apic,
-    )]
     pub(super) fn new() -> Option<Self> {
         if !Self::has_x2apic() {
             return None;
         }
+
         Some(Self { _private: () })
     }
 
-    #[verus_spec(returns cpu_feature_model().supports_x2apic)]
     pub(super) fn has_x2apic() -> bool {
+        use crate::arch::cpu::extension::{IsaExtensions, has_extensions};
+
         has_extensions(IsaExtensions::X2APIC)
     }
+}
 
+#[verus_verify]
+impl X2Apic {
     pub(super) fn enable(&mut self) {
         const X2APIC_ENABLE_BITS: u64 = {
             // IA32_APIC_BASE MSR's EN bit: xAPIC global enable/disable

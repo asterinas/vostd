@@ -160,7 +160,7 @@ pub(crate) unsafe fn do_inter_processor_call(_trapframe: &TrapFrame) {
 
     let mut queue = CALL_QUEUES.get_on_cpu(this_cpu_id).lock();
     while let Some(call_fn) = queue.pop_front() {
-        crate::debug!(
+        log::debug!(
             "Performing inter-processor call to {:#?} on CPU {:#?}",
             call_fn,
             this_cpu_id,

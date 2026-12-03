@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Interrupts.
-mod ops;
-pub(crate) use ops::{disable_local, enable_local, is_local_enabled};
-
-/*
-// Set this module's log prefix for `ostd::log`.
+/*// Set this module's log prefix for `ostd::log`.
 macro_rules! __log_prefix {
     () => {
         "irq: "
@@ -12,13 +8,16 @@ macro_rules! __log_prefix {
 }
 
 pub(super) mod chip;
-pub(super) mod ipi;
-mod remapping;
+pub(super) mod ipi;*/
+mod ops;
+/*mod remapping;
 
 pub use chip::{IRQ_CHIP, IrqChip, MappedIrqLine};
-pub(crate) use ipi::{HwCpuId, send_ipi};
-pub(crate) use ops::{disable_local_and_halt, enable_local, enable_local_and_halt};
-pub(crate) use remapping::IrqRemapping;
+pub(crate) use ipi::{HwCpuId, send_ipi};*/
+pub(crate) use ops::{
+    disable_local, disable_local_and_halt, enable_local, enable_local_and_halt, is_local_enabled,
+};
+/*pub(crate) use remapping::IrqRemapping;
 
 use crate::arch::{cpu, kernel};
 
@@ -56,5 +55,4 @@ impl HwIrqLine {
         // really necessary here.
         kernel::apic::get_or_init(&crate::task::disable_preempt() as _).eoi();
     }
-}
-*/
+}*/

@@ -31,6 +31,8 @@
 #![allow(non_snake_case)]
 
 extern crate alloc;
+/*#[macro_use]
+extern crate ostd_pod;*/
 
 // Set this crate's log prefix for `ostd::log`.
 macro_rules! __log_prefix {
@@ -69,12 +71,15 @@ pub mod timer;
 pub mod specs;
 pub mod util;
 
-/*use core::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "coverage")]
+mod coverage;
+
+/*use core::sync::atomic::{AtomicBool, Ordering};*/
 
 pub use ostd_macros::{
-    early_cmdline_parser, global_frame_allocator, global_heap_allocator,
-    global_heap_allocator_slot_map, main, panic_handler,
-};*/
+    early_cmdline_parser, /*global_frame_allocator, global_heap_allocator,
+                         global_heap_allocator_slot_map, main, panic_handler,*/
+};
 pub use ostd_pod::Pod;
 
 pub use self::{error::Error, prelude::Result};
@@ -182,6 +187,8 @@ fn invoke_ffi_init_funcs() {
     }
 }
 
+*/
+
 /// Simple unit tests for the ktest framework.
 #[cfg(ktest)]
 mod test {
@@ -217,4 +224,3 @@ pub mod ktest {
     pub use ostd_macros::{test_main as main, test_panic_handler as panic_handler};
     pub use ostd_test::*;
 }
-*/
