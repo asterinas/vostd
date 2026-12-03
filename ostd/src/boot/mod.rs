@@ -14,9 +14,10 @@ use alloc::{
     vec::Vec,
 };
 
-use log::LevelFilter;
 use memory_region::{MemoryRegion, MemoryRegionArray};
 use spin::Once;
+
+use crate::log::LevelFilter;
 
 /// The boot information provided by the bootloader.
 pub struct BootInfo {
