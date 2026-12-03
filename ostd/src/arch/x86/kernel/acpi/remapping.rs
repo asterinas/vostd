@@ -99,23 +99,20 @@ pub(super) struct AtsrHeader {
     segment_num: u16,
 }
 
-/// Remapping Hardware Status Affinity (RHSA).
+/// Remapping Hardware Static Affinity (RHSA).
 ///
 /// It is applicable for platforms supporting non-uniform memory (NUMA),
 /// where Remapping hardware units spans across nodes.
 /// This optional structure provides the association between each Remapping hardware unit (identified
 /// by its respective Base Address) and the proximity domain to which that hardware unit belongs.
-// The derive needs explicit padding, and Verus cannot expand the macro's const offset_of! expressions.
-// Origin Rust: #[padding_struct]
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Clone, Copy, Debug, Pod)]
 pub(in crate::arch) struct Rhsa {
     typ: u16,
     length: u16,
-    flags: u32,
+    reserved: u32,
     register_base_addr: u64,
     proximity_domain: u32,
-    _padding: [u8; 4],
 }
 
 /// ACPI Name-space Device Declaration (ANDD).

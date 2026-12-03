@@ -17,7 +17,7 @@ use crate::{
         // page_prop::{CachePolicy, PageFlags, PageProperty, PrivilegedPageFlags},
     },
     // prelude::*,
-    // trap::irq::DisabledLocalIrqGuard,
+    // irq::DisabledLocalIrqGuard,
 };
 
 verus! {

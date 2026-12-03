@@ -201,7 +201,7 @@ impl super::Apic for XApic {
     /* The polling loop terminates only on hardware action; whole op unverified. */
     #[verus_verify(external_body)]
     unsafe fn send_ipi(&self, icr: super::Icr) {
-        let _guard = crate::trap::irq::disable_local();
+        let _guard = crate::irq::disable_local();
 
         // SAFETY: These operations write the interrupt command to APIC and wait for results. The
         // caller guarantees it's safe to execute this interrupt command.

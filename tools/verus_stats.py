@@ -206,7 +206,9 @@ def collect_verified_apis(doc_json_path: Path) -> tuple[int, list[dict[str, str]
                 visit_module(str(child_id), child_path)
 
     root_id = str(payload.get("root", ""))
-    visit_module(root_id, [index.get(root_id, {}).get("name") or "ostd"])
+    root = index.get(root_id, {})
+    crate_name = root.get("name") or "ostd"
+    visit_module(root_id, [crate_name])
 
     def doc_path(item_id: str) -> str | None:
         summary = paths.get(str(item_id), {})
@@ -285,10 +287,13 @@ def collect_verified_apis(doc_json_path: Path) -> tuple[int, list[dict[str, str]
         url = doc_path(item_id)
         if item_id in owner_docs:
             url = f"{owner_docs[item_id]}#method.{name}"
-        # Foreign-type impls have no local type page. Link to the exact body in
-        # Verusdoc's source view instead of a nonexistent alloc/core HTML page.
-        if not url or not url.startswith(f"{index.get(root_id, {}).get('name') or 'ostd'}/"):
-            source = trim_source_path(span.get("filename", ""))
+        source = trim_source_path(span.get("filename", ""))
+        # The standalone mainline manifest gives rustdoc crate-relative spans.
+        if (source.startswith("src/") and crate_name == "ostd"
+                and item.get("crate_id") == root.get("crate_id")):
+            source = f"ostd/{source}"
+        # Link foreign-type impls to their bodies in the Verusdoc source view.
+        if not url or not url.startswith(f"{crate_name}/"):
             if source.startswith("ostd/src/"):
                 start = span.get("begin", [0])[0]
                 end = span.get("end", [start])[0]
@@ -297,8 +302,8 @@ def collect_verified_apis(doc_json_path: Path) -> tuple[int, list[dict[str, str]
             {
                 **({"doc_path": url} if url else {}),
                 "name": qualified,
-                "group": api_group(span.get("filename", "")),
-                "location": f'{trim_source_path(span.get("filename", ""))}:'
+                "group": api_group(source),
+                "location": f'{source}:'
                 f'{span.get("begin", [0, 0])[0]}:{span.get("begin", [0, 0])[1]}',
             }
         )

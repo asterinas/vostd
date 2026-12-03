@@ -11,6 +11,7 @@
 //!
 //! [`FallibleVmRead::read_fallible`]: super::FallibleVmRead::read_fallible
 //! [`FallibleVmWrite::write_fallible`]: super::FallibleVmWrite::write_fallible
+#[cfg(target_arch = "x86_64")]
 mod ex_table;
 
 /* Enable with the user-space page fault path, which needs

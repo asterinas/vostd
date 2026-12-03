@@ -156,28 +156,31 @@ index ad3665e04..03c1a88b7 100644
  syn.workspace = true
  
  [lints]
-diff --git a/ostd/src/io/io_port/allocator.rs b/ostd/src/io/io_port/allocator.rs
-index d79969d1b..f7a01b754 100644
---- a/ostd/src/io/io_port/allocator.rs
-+++ b/ostd/src/io/io_port/allocator.rs
-@@ -4,11 +4,11 @@
- use core::ops::Range;
- 
- use id_alloc::IdAlloc;
-+use log::debug;
- use spin::Once;
- 
- use super::IoPort;
- use crate::{
--    debug,
-     io::RawIoPortRange,
-     sync::{LocalIrqDisabled, SpinLock},
- };
 diff --git a/ostd/src/panic.rs b/ostd/src/panic.rs
-index 21c50179d..dc130bbae 100644
+index 3a62d30e7..76897ea22 100644
 --- a/ostd/src/panic.rs
 +++ b/ostd/src/panic.rs
-@@ -128,3 +128,13 @@ pub fn print_stack_trace() {
+@@ -5,7 +5,6 @@
+ use core::ffi::c_void;
+
+ use crate::{
+-    arch::qemu::{exit_qemu, QemuExitCode},
+     early_print, early_println,
+     sync::SpinLock,
+ };
+@@ -43,7 +42,10 @@ pub fn __ostd_panic_handler(info: &core::panic::PanicInfo) -> ! {
+
+ /// Aborts the QEMU
+ pub fn abort() -> ! {
+-    exit_qemu(QemuExitCode::Failed);
++    crate::arch::power::try_poweroff(crate::power::ExitCode::Failure);
++    loop {
++        core::hint::spin_loop();
++    }
+ }
+
+ #[cfg(not(target_arch = "loongarch64"))]
+@@ -128,3 +130,13 @@ pub fn print_stack_trace() {
      // TODO: Support stack trace print in LoongArch.
      early_println!("Printing stack trace:");
  }
@@ -191,122 +194,6 @@ index 21c50179d..dc130bbae 100644
 +        Self
 +    }
 +}
-diff --git a/ostd/src/sync/guard.rs b/ostd/src/sync/guard.rs
-index b0a90fd00..4084254f0 100644
---- a/ostd/src/sync/guard.rs
-+++ b/ostd/src/sync/guard.rs
-@@ -1,7 +1,7 @@
- // SPDX-License-Identifier: MPL-2.0
- 
- use crate::{
--    irq::{DisabledLocalIrqGuard, disable_local},
-+    trap::irq::{DisabledLocalIrqGuard, disable_local},
-     task::{DisabledPreemptGuard, atomic_mode::AsAtomicModeGuard, disable_preempt},
- };
- 
-diff --git a/ostd/src/arch/x86/cpu/local.rs b/ostd/src/arch/x86/cpu/local.rs
-index 6610b16e1..57bf7237f 100644
---- a/ostd/src/arch/x86/cpu/local.rs
-+++ b/ostd/src/arch/x86/cpu/local.rs
-@@ -19,7 +19,7 @@ macro_rules! impl_numeric_single_instruction_for {
-     ($([$typ: ty, $inout_type: ident, $register_format: expr])*) => {$(
-
-         impl SingleInstructionAddAssign<$typ> for $typ {
--            unsafe fn add_assign(offset: *mut Self, val: Self) {
-+            unsafe fn add_assign(offset: usize, val: Self) {
-                 // SAFETY:
-                 // 1. `gs` points to the CPU-local region (global invariant).
-                 // 2. `offset` represents the offset of a CPU-local variable
-@@ -40,7 +40,7 @@ macro_rules! impl_numeric_single_instruction_for {
-         }
-
-         impl SingleInstructionSubAssign<$typ> for $typ {
--            unsafe fn sub_assign(offset: *mut Self, val: Self) {
-+            unsafe fn sub_assign(offset: usize, val: Self) {
-                 // SAFETY: Same as `add_assign`.
-                 unsafe {
-                     core::arch::asm!(
-@@ -54,7 +54,7 @@ macro_rules! impl_numeric_single_instruction_for {
-         }
-
-         impl SingleInstructionBitAndAssign<$typ> for $typ {
--            unsafe fn bitand_assign(offset: *mut Self, val: Self) {
-+            unsafe fn bitand_assign(offset: usize, val: Self) {
-                 // SAFETY: Same as `add_assign`.
-                 unsafe {
-                     core::arch::asm!(
-@@ -68,7 +68,7 @@ macro_rules! impl_numeric_single_instruction_for {
-         }
-
-         impl SingleInstructionBitOrAssign<$typ> for $typ {
--            unsafe fn bitor_assign(offset: *mut Self, val: Self) {
-+            unsafe fn bitor_assign(offset: usize, val: Self) {
-                 // SAFETY: Same as `add_assign`.
-                 unsafe {
-                     core::arch::asm!(
-@@ -82,7 +82,7 @@ macro_rules! impl_numeric_single_instruction_for {
-         }
-
-         impl SingleInstructionBitXorAssign<$typ> for $typ {
--            unsafe fn bitxor_assign(offset: *mut Self, val: Self) {
-+            unsafe fn bitxor_assign(offset: usize, val: Self) {
-                 // SAFETY: Same as `add_assign`.
-                 unsafe {
-                     core::arch::asm!(
-@@ -96,7 +96,7 @@ macro_rules! impl_numeric_single_instruction_for {
-         }
-
-         impl SingleInstructionLoad for $typ {
--            unsafe fn load(offset: *const Self) -> Self {
-+            unsafe fn load(offset: usize) -> Self {
-                 let val: Self;
-                 // SAFETY: Same as `add_assign`.
-                 unsafe {
-@@ -112,7 +112,7 @@ macro_rules! impl_numeric_single_instruction_for {
-         }
-
-         impl SingleInstructionStore for $typ {
--            unsafe fn store(offset: *mut Self, val: Self) {
-+            unsafe fn store(offset: usize, val: Self) {
-                 // SAFETY: Same as `add_assign`.
-                 unsafe {
-                     core::arch::asm!(
-@@ -145,7 +145,7 @@ macro_rules! impl_generic_single_instruction_for {
-     ($([<$gen_type:ident $(, $more_gen_type:ident)*>, $typ:ty])*) => {$(
-
-         impl<$gen_type $(, $more_gen_type)*> SingleInstructionLoad for $typ {
--            unsafe fn load(offset: *const Self) -> Self {
-+            unsafe fn load(offset: usize) -> Self {
-                 let val: Self;
-                 // SAFETY: Same as `add_assign`.
-                 unsafe {
-@@ -161,7 +161,7 @@ macro_rules! impl_generic_single_instruction_for {
-         }
-
-         impl<$gen_type $(, $more_gen_type)*> SingleInstructionStore for $typ {
--            unsafe fn store(offset: *mut Self, val: Self) {
-+            unsafe fn store(offset: usize, val: Self) {
-                 // SAFETY: Same as `add_assign`.
-                 unsafe {
-                     core::arch::asm!(
-@@ -187,7 +187,7 @@ impl_generic_single_instruction_for!(
- // Rust reference: <https://doc.rust-lang.org/reference/types/boolean.html>.
-
- impl SingleInstructionLoad for bool {
--    unsafe fn load(offset: *const Self) -> Self {
-+    unsafe fn load(offset: usize) -> Self {
-         let val: u8;
-         // SAFETY: Same as `add_assign`.
-         unsafe {
-@@ -204,7 +204,7 @@ impl SingleInstructionLoad for bool {
- }
-
- impl SingleInstructionStore for bool {
--    unsafe fn store(offset: *mut Self, val: Self) {
-+    unsafe fn store(offset: usize, val: Self) {
-         let val: u8 = if val { 1 } else { 0 };
-         // SAFETY: Same as `add_assign`.
-         unsafe {
 diff --git a/ostd/src/cpu/local/dyn_cpu_local.rs b/ostd/src/cpu/local/dyn_cpu_local.rs
 index 30c30d315..3abfe8bb1 100644
 --- a/ostd/src/cpu/local/dyn_cpu_local.rs
@@ -345,39 +232,46 @@ index 02ca88c47..864f880f7 100644
              pub(super) fn debug_set_true() {}
 
              pub(super) fn debug_assert_false() {}
-diff --git a/ostd/src/cpu/mod.rs b/ostd/src/cpu/mod.rs
-index ebd3208b7..2ca267df8 100644
---- a/ostd/src/cpu/mod.rs
-+++ b/ostd/src/cpu/mod.rs
-@@ -5,6 +5,8 @@
- mod id;
- pub mod local;
-
-+pub use crate::arch::cpu::context;
-+
- pub use id::{AtomicCpuSet, CpuId, CpuIdFromIntError, CpuSet, PinCurrentCpu, all_cpus, num_cpus};
-
- /// The CPU privilege level: user mode or kernel mode.
 diff --git a/ostd/src/lib.rs b/ostd/src/lib.rs
-index a20a2b769..0fefc11a6 100644
+index c48dd595c..db5b331a1 100644
 --- a/ostd/src/lib.rs
 +++ b/ostd/src/lib.rs
-@@ -22,6 +22,7 @@
+@@ -13,6 +13,7 @@
+ #![feature(iter_from_coroutine)]
+ #![feature(let_chains)]
+ #![feature(linkage)]
++#![feature(macro_metavar_expr)]
+ #![feature(min_specialization)]
+ #![feature(negative_impls)]
+ #![feature(ptr_metadata)]
+@@ -20,12 +21,27 @@
+ #![feature(sync_unsafe_cell)]
+ #![feature(trait_upcasting)]
  #![feature(unbounded_shifts)]
++#![feature(unsigned_is_multiple_of)]
  #![expect(internal_features)]
  #![no_std]
-+#![feature(macro_metavar_expr)]
  #![warn(missing_docs)]
 
  extern crate alloc;
-@@ -65,6 +66,7 @@
- pub use ostd_pod::Pod;
 
- pub use self::{error::Error, prelude::Result};
-+use self::trap::irq;
-
- /// Initializes OSTD.
- ///
++use log::{debug, error, info, warn};
++
++// Types referenced by the synced x86 code but missing from this baseline.
++mod power {
++    pub enum ExitCode {
++        Success,
++        Failure,
++    }
++}
++
++mod vm {
++    pub type Gpaddr = usize;
++}
++
+ #[cfg(target_arch = "x86_64")]
+ #[path = "arch/x86/mod.rs"]
+ pub mod arch;
 diff --git a/ostd/src/mm/vm_space.rs b/ostd/src/mm/vm_space.rs
 index bf19b24d7..1b0365e3a 100644
 --- a/ostd/src/mm/vm_space.rs
@@ -424,134 +318,46 @@ index bf19b24d7..1b0365e3a 100644
  }
 
  /// The item that can be mapped into the [`VmSpace`].
-diff --git a/ostd/src/task/processor.rs b/ostd/src/task/processor.rs
-index bc574178a..46cd46b15 100644
---- a/ostd/src/task/processor.rs
-+++ b/ostd/src/task/processor.rs
-@@ -4,15 +4,15 @@ use alloc::sync::Arc;
- use core::{ptr::NonNull, sync::atomic::Ordering};
-
- use super::{context_switch, Task, TaskContext, POST_SCHEDULE_HANDLER, PRE_SCHEDULE_HANDLER};
--use crate::{cpu_local_cell, trap::irq::DisabledLocalIrqGuard};
-+use crate::{cpu::local::CpuLocalPtr, cpu_local_cell, trap::irq::DisabledLocalIrqGuard};
-
- cpu_local_cell! {
-     /// The `Arc<Task>` (casted by [`Arc::into_raw`]) that is the current task.
--    static CURRENT_TASK_PTR: *const Task = core::ptr::null();
-+    static CURRENT_TASK_PTR: CpuLocalPtr<Task> = CpuLocalPtr::null();
-     /// The previous task on the processor before switching to the current task.
-     /// It is used for delayed resource release since it would be the current
-     /// task's job to recycle the previous resources.
--    static PREVIOUS_TASK_PTR: *const Task = core::ptr::null();
-+    static PREVIOUS_TASK_PTR: CpuLocalPtr<Task> = CpuLocalPtr::null();
-     /// An unsafe cell to store the context of the bootstrap code.
-     static BOOTSTRAP_CONTEXT: TaskContext = TaskContext::new();
- }
-@@ -21,7 +21,7 @@ cpu_local_cell! {
- ///
- /// It returns `None` if the function is called in the bootstrap context.
- pub(super) fn current_task() -> Option<NonNull<Task>> {
--    NonNull::new(CURRENT_TASK_PTR.load().cast_mut())
-+    NonNull::new(CURRENT_TASK_PTR.load().as_ptr().cast_mut())
- }
-
- /// Calls this function to switch to other task
-@@ -45,7 +45,7 @@ pub(super) fn switch_to_task(next_task: Arc<Task>) {
-
-     let irq_guard = crate::trap::irq::disable_local();
-
--    let current_task_ptr = CURRENT_TASK_PTR.load();
-+    let current_task_ptr = CURRENT_TASK_PTR.load().as_ptr();
-     let current_task_ctx_ptr = if !current_task_ptr.is_null() {
-         // SAFETY: The pointer is set by `switch_to_task` and is guaranteed to be
-         // built with `Arc::into_raw`. It will only be dropped as a previous task,
-@@ -65,9 +65,9 @@ pub(super) fn switch_to_task(next_task: Arc<Task>) {
-     // CPU, its context can be used exclusively.
-     let next_task_ctx_ptr = next_task.ctx().get().cast_const();
-
--    CURRENT_TASK_PTR.store(Arc::into_raw(next_task));
--    debug_assert!(PREVIOUS_TASK_PTR.load().is_null());
--    PREVIOUS_TASK_PTR.store(current_task_ptr);
-+    CURRENT_TASK_PTR.store(CpuLocalPtr::new(Arc::into_raw(next_task)));
-+    debug_assert!(PREVIOUS_TASK_PTR.load().as_ptr().is_null());
-+    PREVIOUS_TASK_PTR.store(CpuLocalPtr::new(current_task_ptr));
-
-     // We must disable IRQs when switching, see `after_switching_to`.
-     core::mem::forget(irq_guard);
-@@ -112,9 +112,9 @@ fn before_switching_to(next_task: &Task, irq_guard: &DisabledLocalIrqGuard) {
- /// This function must be called only once after switching to a task.
- pub(super) unsafe fn after_switching_to() {
-     // Release the previous task.
--    let prev = PREVIOUS_TASK_PTR.load();
-+    let prev = PREVIOUS_TASK_PTR.load().as_ptr();
-     let prev = if !prev.is_null() {
--        PREVIOUS_TASK_PTR.store(core::ptr::null());
-+        PREVIOUS_TASK_PTR.store(CpuLocalPtr::null());
-
-         // SAFETY: The pointer is set by `switch_to_task` and is guaranteed to
-         // be built with `Arc::into_raw`. We couldn't do it twice since we set
 diff --git a/ostd/src/arch/x86/cpu/context/mod.rs b/ostd/src/arch/x86/cpu/context/mod.rs
-index ba577f1bb..072f8ee12 100644
+index ba577f1bb..ba30a375e 100644
 --- a/ostd/src/arch/x86/cpu/context/mod.rs
 +++ b/ostd/src/arch/x86/cpu/context/mod.rs
-@@ -5,8 +5,9 @@
+@@ -5,8 +5,8 @@
  use alloc::boxed::Box;
  use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};
 
 -use bitflags::bitflags;
 -use ostd_pod::{FromZeros, IntoBytes};
 +use bitflags2::bitflags;
-+use log::debug;
 +use ostd_pod::Pod;
  use spin::Once;
  use x86::bits64::segmentation::{rdfsbase, rdgsbase, swapgs, wrfsbase, wrgsbase};
  use x86_64::registers::{
-@@ -16,24 +17,17 @@
- };
-
- use crate::{
--    arch::{
--        irq::HwIrqLine,
--        trap::{RawUserContext, TrapFrame},
--    },
--    cpu::PrivilegeLevel,
--    debug,
--    irq::{DisabledLocalIrqGuard, call_irq_callback_functions},
-+    arch::trap::{RawUserContext, TrapFrame},
-+    irq::DisabledLocalIrqGuard,
+@@ -24,11 +24,11 @@ use crate::{
+     debug,
+     irq::{DisabledLocalIrqGuard, call_irq_callback_functions},
      mm::Vaddr,
 -    user::{ReturnReason, UserContextApi, UserContextApiInternal, UserModeHooks},
-+    trap::call_irq_callback_functions,
 +    user::{ReturnReason, UserContextApi, UserContextApiInternal},
  };
 
 -cfg_select! {
 -    feature = "cvm_guest" => {
--        mod tdx;
--
--        use tdx::VirtualizationExceptionHandler;
--    }
--}
-+#[cfg(feature = "cvm_guest")]
-+mod tdx;
-+#[cfg(feature = "cvm_guest")]
-+use tdx::VirtualizationExceptionHandler;
++cfg_if::cfg_if! {
++    if #[cfg(feature = "cvm_guest")] {
+         mod tdx;
 
- /// RFLAGS bits that non-privileged code may modify.
- ///
-@@ -360,7 +354,10 @@
+         use tdx::VirtualizationExceptionHandler;
+@@ -360,7 +360,7 @@ impl UserContext {
  }
 
  impl UserContextApiInternal for UserContext {
 -    fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
-+    fn execute<F>(&mut self, mut has_kernel_event: F) -> ReturnReason
-+    where
-+        F: FnMut() -> bool,
-+    {
++    fn execute<F: FnMut() -> bool>(&mut self, mut has_kernel_event: F) -> ReturnReason {
          const SYSCALL_TRAPNUM: usize = 0x100;
 
          // Return when it is syscall or cpu exception type is Fault or Trap.
-@@ -368,7 +365,6 @@
+@@ -368,7 +368,6 @@ impl UserContextApiInternal for UserContext {
              crate::task::scheduler::might_preempt();
 
              let irq_guard = crate::irq::disable_local();
@@ -559,15 +365,7 @@ index ba577f1bb..072f8ee12 100644
              self.user_context.run(&irq_guard);
 
              let exception =
-@@ -401,14 +397,13 @@
-                 None => {
-                     call_irq_callback_functions(
-                         &self.as_trap_frame(),
--                        &HwIrqLine::new(self.as_trap_frame().trap_num as u8),
--                        PrivilegeLevel::User,
-+                        self.user_context.trap_num,
-                     );
-                     drop(irq_guard);
+@@ -408,7 +407,7 @@ impl UserContextApiInternal for UserContext {
                  }
              }
 
@@ -576,14 +374,17 @@ index ba577f1bb..072f8ee12 100644
                  break ReturnReason::KernelEvent;
              }
          }
-@@ -519,6 +514,14 @@
+@@ -519,6 +518,17 @@ bitflags! {
  }
 
  impl UserContextApi for UserContext {
++    // These methods bridge the older trait during the rustdoc build.
++    #[doc(hidden)]
 +    fn trap_number(&self) -> usize {
 +        self.user_context.trap_num
 +    }
 +
++    #[doc(hidden)]
 +    fn trap_error_code(&self) -> usize {
 +        self.user_context.error_code
 +    }
@@ -591,7 +392,7 @@ index ba577f1bb..072f8ee12 100644
      fn set_instruction_pointer(&mut self, ip: usize) {
          self.set_rip(ip);
      }
-@@ -634,7 +637,7 @@
+@@ -634,7 +644,7 @@ impl FpuContext {
 
      /// Returns the FPU context as a mutable byte slice.
      pub fn as_bytes_mut(&mut self) -> &mut [u8] {
@@ -600,7 +401,7 @@ index ba577f1bb..072f8ee12 100644
      }
 
      /// Returns the legacy x87/SSE state area.
-@@ -754,7 +757,7 @@
+@@ -754,7 +764,7 @@ pub struct FxSaveArea {
  /// XSAVE state-component flags (`XSTATE_BV`).
  ///
  /// Reference: <https://elixir.bootlin.com/linux/v6.16.5/source/arch/x86/include/asm/fpu/types.h#L133-L134>.
@@ -610,7 +411,7 @@ index ba577f1bb..072f8ee12 100644
  pub struct XStateFeatures(u64);
 
 diff --git a/ostd/src/arch/x86/cpu/extension.rs b/ostd/src/arch/x86/cpu/extension.rs
-index f5410c266..3c31f0cb5 100644
+index f5410c266..ff8a2731c 100644
 --- a/ostd/src/arch/x86/cpu/extension.rs
 +++ b/ostd/src/arch/x86/cpu/extension.rs
 @@ -4,7 +4,7 @@
@@ -622,87 +423,292 @@ index f5410c266..3c31f0cb5 100644
  use spin::Once;
 
  use super::cpuid::cpuid;
-@@ -30,7 +30,7 @@
-         }
-     }
-
--    crate::info!("Detected ISA extensions: {:?}", global_isa_extensions);
-+    log::info!("Detected ISA extensions: {:?}", global_isa_extensions);
-
-     GLOBAL_ISA_EXTENSIONS.call_once(|| global_isa_extensions);
- }
 diff --git a/ostd/src/arch/x86/trap/mod.rs b/ostd/src/arch/x86/trap/mod.rs
-index c9f2fc643..474b4fb5a 100644
+index c9f2fc643..bb726566a 100644
 --- a/ostd/src/arch/x86/trap/mod.rs
 +++ b/ostd/src/arch/x86/trap/mod.rs
-@@ -24,20 +24,16 @@
- use crate::{
-     arch::{
-         cpu::context::CpuException,
--        irq::{HwIrqLine, disable_local, enable_local},
-+        irq::{disable_local, enable_local},
-     },
--    cpu::PrivilegeLevel,
--    irq::call_irq_callback_functions,
--    mm::fault::TrapFrameApi,
-+    trap::call_irq_callback_functions,
+@@ -31,8 +31,8 @@ use crate::{
+     mm::fault::TrapFrameApi,
  };
 
 -cfg_select! {
 -    feature = "cvm_guest" => {
--        use tdx_guest::{handle_virtual_exception, tdcall};
-+#[cfg(feature = "cvm_guest")]
-+use tdx_guest::{handle_virtual_exception, tdcall};
++cfg_if::cfg_if! {
++    if #[cfg(feature = "cvm_guest")] {
+         use tdx_guest::{handle_virtual_exception, tdcall};
 
--        use crate::arch::tdx_guest::TrapFrameWrapper;
--    }
--}
-+#[cfg(feature = "cvm_guest")]
-+use crate::arch::tdx_guest::TrapFrameWrapper;
+         use crate::arch::tdx_guest::TrapFrameWrapper;
+diff --git a/ostd/src/arch/x86/io/io_mem.rs b/ostd/src/arch/x86/io/io_mem.rs
+index c4f0add33..333ba5708 100644
+--- a/ostd/src/arch/x86/io/io_mem.rs
++++ b/ostd/src/arch/x86/io/io_mem.rs
+@@ -4,6 +4,7 @@
 
- /// Trap frame of kernel interrupt
- ///
-@@ -97,17 +93,7 @@
- // boundary for exceptions and interrupts ("In IA-32e mode, the RSP is aligned
- // to a 16-byte boundary before pushing the stack frame"), so we only need to
- // ensure the size of a `TrapFrame` is also aligned.
--crate::const_assert!(size_of::<TrapFrame>().is_multiple_of(16));
--
--impl TrapFrameApi for TrapFrame {
--    fn set_instruction_pointer(&mut self, ip: usize) {
--        self.rip = ip;
--    }
--
--    fn instruction_pointer(&self) -> usize {
--        self.rip
--    }
--}
-+crate::const_assert!(size_of::<TrapFrame>() % 16 == 0);
+ use core::arch::asm;
 
- /// Initializes interrupt handling on x86_64.
- ///
-@@ -183,11 +169,6 @@
-             *f = *trapframe_wrapper.0;
-             disable_local_if(was_irq_enabled);
++#[cfg(not(doc))]
+ use super::cvm;
+ use crate::{
+     arch::{if_tdx_enabled, mm::__memcpy_fallible},
+diff --git a/ostd/src/arch/x86/io/mod.rs b/ostd/src/arch/x86/io/mod.rs
+index 72c8e17f4..678f965fe 100644
+--- a/ostd/src/arch/x86/io/mod.rs
++++ b/ostd/src/arch/x86/io/mod.rs
+@@ -10,7 +10,7 @@ use crate::{boot::memory_region::MemoryRegionType, io::IoMemAllocatorBuilder};
+
+ pub(crate) mod io_mem;
+
+-#[cfg(feature = "cvm_guest")]
++#[cfg(all(feature = "cvm_guest", not(doc)))]
+ pub(crate) mod cvm;
+
+ /// Initializes the allocatable MMIO area based on the x86-64 memory distribution map.
+diff --git a/ostd/src/arch/x86/irq/chip/ioapic.rs b/ostd/src/arch/x86/irq/chip/ioapic.rs
+index b52ce6152..eef453d6f 100644
+--- a/ostd/src/arch/x86/irq/chip/ioapic.rs
++++ b/ostd/src/arch/x86/irq/chip/ioapic.rs
+@@ -4,7 +4,7 @@ use bit_field::BitField;
+
+ use crate::{
+     Error, Result, info,
+-    io::{IoMem, IoMemAllocatorBuilder, Sensitive},
++    io::{IoMem, IoMemAllocatorBuilder},
+     irq::IrqLine,
+     mm::HasPaddr,
+ };
+@@ -182,7 +182,7 @@ impl IoApic {
+ }
+
+ struct IoApicAccess {
+-    io_mem: IoMem<Sensitive>,
++    io_mem: IoMem,
+ }
+
+ impl IoApicAccess {
+diff --git a/ostd/src/arch/x86/irq/remapping.rs b/ostd/src/arch/x86/irq/remapping.rs
+index 03bf9f91b..1dd5f285c 100644
+--- a/ostd/src/arch/x86/irq/remapping.rs
++++ b/ostd/src/arch/x86/irq/remapping.rs
+@@ -2,7 +2,7 @@
+
+ use spin::once::Once;
+
+-use crate::arch::iommu::{IrtEntryHandle, alloc_irt_entry, has_interrupt_remapping};
++use crate::arch::iommu::IrtEntryHandle;
+
+ pub(crate) struct IrqRemapping {
+     entry: Once<IrtEntryHandle>,
+diff --git a/ostd/src/arch/x86/kernel/apic/mod.rs b/ostd/src/arch/x86/kernel/apic/mod.rs
+index 87df7cd20..f1057a914 100644
+--- a/ostd/src/arch/x86/kernel/apic/mod.rs
++++ b/ostd/src/arch/x86/kernel/apic/mod.rs
+@@ -8,7 +8,7 @@ use spin::Once;
+ use crate::{
+     cpu::PinCurrentCpu,
+     cpu_local,
+-    io::{IoMem, IoMemAllocatorBuilder, Sensitive},
++    io::{IoMem, IoMemAllocatorBuilder},
+ };
+
+ mod x2apic;
+@@ -139,7 +139,7 @@ pub(in crate::arch) trait ApicTimer {
+ }
+
+ enum ApicType {
+-    XApic(IoMem<Sensitive>),
++    XApic(IoMem),
+     X2Apic,
+ }
+
+diff --git a/ostd/src/arch/x86/kernel/apic/xapic.rs b/ostd/src/arch/x86/kernel/apic/xapic.rs
+index 9acd818ad..ceb61d11b 100644
+--- a/ostd/src/arch/x86/kernel/apic/xapic.rs
++++ b/ostd/src/arch/x86/kernel/apic/xapic.rs
+@@ -6,14 +6,11 @@ use x86::{
+ };
+
+ use super::ApicTimer;
+-use crate::{
+-    io::{IoMem, Sensitive},
+-    mm::{HasPaddr, HasSize},
+-};
++use crate::{io::IoMem, mm::HasPaddr};
+
+ #[derive(Debug)]
+ pub(super) struct XApic {
+-    io_mem: IoMem<Sensitive>,
++    io_mem: IoMem,
+ }
+
+ // The APIC instance can be shared among threads running on the same CPU, but not among those
+@@ -22,7 +19,7 @@ impl !Send for XApic {}
+ impl !Sync for XApic {}
+
+ impl XApic {
+-    pub(super) fn new(io_mem: &IoMem<Sensitive>) -> Option<Self> {
++    pub(super) fn new(io_mem: &IoMem) -> Option<Self> {
+         if !Self::has_xapic() {
+             return None;
          }
--        Some(page_fault @ CpuException::PageFault(raw_page_fault_info)) => {
--            enable_local_if(was_irq_enabled);
--            crate::mm::fault::handle_user_page_fault(f, &page_fault, raw_page_fault_info.addr);
--            disable_local_if(was_irq_enabled);
--        }
-         Some(exception) => {
-             enable_local_if(was_irq_enabled);
-             panic!(
-@@ -196,11 +177,7 @@
-             );
-         }
-         None => {
--            call_irq_callback_functions(
--                f,
--                &HwIrqLine::new(f.trap_num as u8),
--                PrivilegeLevel::Kernel,
--            );
-+            call_irq_callback_functions(f, f.trap_num);
+diff --git a/ostd/src/arch/x86/mod.rs b/ostd/src/arch/x86/mod.rs
+index ca6635c03..8e2766ad0 100644
+--- a/ostd/src/arch/x86/mod.rs
++++ b/ostd/src/arch/x86/mod.rs
+@@ -6,10 +6,17 @@ pub(crate) mod boot;
+ pub mod cpu;
+ pub mod device;
+ pub(crate) mod io;
++// The private IOMMU driver targets a newer page-table interface.
++#[cfg(not(doc))]
+ pub(crate) mod iommu;
++#[cfg(doc)]
++pub(crate) mod iommu {
++    pub(in crate::arch) struct IrtEntryHandle;
++}
+ pub mod irq;
+ pub mod kernel;
+ pub(crate) mod mm;
++pub(crate) mod pci;
+ pub mod power;
+ pub mod serial;
+ pub(crate) mod task;
+@@ -20,10 +27,10 @@ pub mod vm;
+ #[cfg(feature = "cvm_guest")]
+ pub(crate) mod tdx_guest;
+
+-#[cfg(feature = "cvm_guest")]
++#[cfg(all(feature = "cvm_guest", not(doc)))]
+ use crate::mm::frame::unaccepted;
+
+-#[cfg(feature = "cvm_guest")]
++#[cfg(all(feature = "cvm_guest", not(doc)))]
+ pub(crate) fn init_cvm_guest(boot_params: &linux_boot_params::BootParams) {
+     use ::tdx_guest::{
+         SeptVeError, disable_sept_ve, init_tdx, metadata, reduce_unnecessary_ve,
+diff --git a/ostd/src/arch/x86/tdx_guest.rs b/ostd/src/arch/x86/tdx_guest.rs
+index 91d94d33b..bf2383f1d 100644
+--- a/ostd/src/arch/x86/tdx_guest.rs
++++ b/ostd/src/arch/x86/tdx_guest.rs
+@@ -1,7 +1,7 @@
+ // SPDX-License-Identifier: MPL-2.0
+
+ use tdx_guest::{
+-    TdxTrapFrame, shared_mask,
++    TdxTrapFrame, SHARED_MASK,
+     tdcall::{TdCallError, accept_page},
+     tdvmcall::{TdVmcallError, map_gpa},
+ };
+@@ -87,7 +87,7 @@ impl TargetPageState {
+     fn as_gpa_mask(self) -> u64 {
+         match self {
+             Self::Private => 0,
+-            Self::Shared => shared_mask(),
++            Self::Shared => SHARED_MASK,
          }
      }
  }
+diff --git a/ostd/src/arch/x86/vm/context.rs b/ostd/src/arch/x86/vm/context.rs
+index 52f3f983b..4ef8d5cff 100644
+--- a/ostd/src/arch/x86/vm/context.rs
++++ b/ostd/src/arch/x86/vm/context.rs
+@@ -9,7 +9,7 @@ use super::{
+     vmx::{VmxGuard, vmcs::Vmcs},
+     x86::write_cr2_raw,
+ };
+-use crate::{Error, arch::cpu::context::GsBase, irq::DisabledLocalIrqGuard, prelude::*};
++use crate::{error, Error, arch::cpu::context::GsBase, irq::DisabledLocalIrqGuard, prelude::*};
+
+ /// The guest-visible architectural state of an x86 vCPU.
+ ///
+diff --git a/ostd/src/arch/x86/vm/guest_mode.rs b/ostd/src/arch/x86/vm/guest_mode.rs
+index 9e734ae7d..739f6edb7 100644
+--- a/ostd/src/arch/x86/vm/guest_mode.rs
++++ b/ostd/src/arch/x86/vm/guest_mode.rs
+@@ -19,7 +19,6 @@ use crate::{
+     },
+     irq::DisabledLocalIrqGuard,
+     prelude::*,
+-    vm::{GuestModeHooks, GuestPhysMemSpace},
+ };
+
+ /// An execution object that keeps VMX operation enabled.
+@@ -42,6 +41,7 @@ impl ArchGuestMode {
+     /// # Panics
+     ///
+     /// Local IRQs must be enabled.
++    #[cfg(not(doc))]
+     pub(crate) fn execute_once<H: GuestModeHooks + ?Sized>(
+         &self,
+         context: &mut GuestContext,
+@@ -71,6 +71,7 @@ impl ArchGuestMode {
+
+ impl CurrentVmcs<'_> {
+     /// Runs a guest and restores host state before returning, including on errors.
++    #[cfg(not(doc))]
+     fn run_guest(
+         &self,
+         arch: &mut VcpuArchState,
+diff --git a/ostd/src/arch/x86/vm/mod.rs b/ostd/src/arch/x86/vm/mod.rs
+index 8444062c0..ab17c218e 100644
+--- a/ostd/src/arch/x86/vm/mod.rs
++++ b/ostd/src/arch/x86/vm/mod.rs
+@@ -5,6 +5,7 @@
+ mod context;
+ mod exit;
+ pub(crate) mod guest_mode;
++#[cfg(not(doc))]
+ pub(crate) mod memory;
+ mod types;
+ mod vmcs;
+diff --git a/ostd/src/console/uart_ns16650a.rs b/ostd/src/console/uart_ns16650a.rs
+index b7f53147a..62c56c73e 100644
+--- a/ostd/src/console/uart_ns16650a.rs
++++ b/ostd/src/console/uart_ns16650a.rs
+@@ -9,7 +9,7 @@
+
+ use core::fmt;
+
+-use bitflags::bitflags;
++use bitflags2::bitflags;
+
+ /// Registers of a NS16550A UART.
+ #[repr(u8)]
+diff --git a/ostd/src/mm/dma/mod.rs b/ostd/src/mm/dma/mod.rs
+index e7da6e080..2d5bb0cd4 100644
+--- a/ostd/src/mm/dma/mod.rs
++++ b/ostd/src/mm/dma/mod.rs
+@@ -13,7 +13,7 @@ use inherit_methods_macro::inherit_methods;
+ use spin::Once;
+
+ use super::Paddr;
+-use crate::{arch::iommu::has_dma_remapping, mm::PAGE_SIZE, sync::SpinLock};
++use crate::{mm::PAGE_SIZE, sync::SpinLock};
+
+ /// The device address.
+ ///
+diff --git a/ostd/src/mm/frame/mod.rs b/ostd/src/mm/frame/mod.rs
+index ece4ce0d5..74af14788 100644
+--- a/ostd/src/mm/frame/mod.rs
++++ b/ostd/src/mm/frame/mod.rs
+@@ -38,7 +38,7 @@ pub mod segment;
+ pub mod unique;
+ pub mod untyped;
+
+-#[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
++#[cfg(all(target_arch = "x86_64", feature = "cvm_guest", not(doc)))]
+ pub(crate) mod unaccepted;
+
+ mod frame_ref;
+diff --git a/ostd/src/user.rs b/ostd/src/user.rs
+index 351112199..cde26b869 100644
+--- a/ostd/src/user.rs
++++ b/ostd/src/user.rs
+@@ -2,7 +2,7 @@
+
+ //! User mode.
+
+-use crate::{arch::trap::TrapFrame, cpu::context::UserContext};
++use crate::arch::{cpu::context::UserContext, trap::TrapFrame};
+
+ /// Specific architectures need to implement this trait. This should only used in [`UserMode`]
+ ///

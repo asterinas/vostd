@@ -30,7 +30,7 @@ use crate::{arch, cpu::CpuId, irq::DisabledLocalIrqGuard, mm::PAGE_SIZE, util::i
 /// # Example
 ///
 /// ```rust
-/// use ostd::{cpu_local, cpu::PinCurrentCpu, task::disable_preempt, trap};
+/// use ostd::{cpu_local, cpu::PinCurrentCpu, irq, task::disable_preempt};
 /// use core::{sync::atomic::{AtomicU32, Ordering}, cell::Cell};
 ///
 /// cpu_local! {

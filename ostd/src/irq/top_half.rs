@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: MPL-2.0
-//! IRQ line and IRQ guards.
-use vstd::prelude::*;
-
+//! The top half of interrupt handling.
 use core::{fmt::Debug, ops::Deref};
 
-// use id_alloc::IdAlloc;
-// use spin::Once;
+use id_alloc::IdAlloc;
+use spin::Once;
 
 use crate::{
+    Error,
     arch::{
-        irq::{self /* , IrqRemapping, IRQ_NUM_MAX, IRQ_NUM_MIN */},
-        /* trap::TrapFrame, */
+        irq::{HwIrqLine, IRQ_NUM_MAX, IRQ_NUM_MIN, IrqRemapping},
+        trap::TrapFrame,
     },
     prelude::*,
-    sync::{GuardTransfer, RwLock, SpinLock /* WriteIrqDisabled */},
-    // task::atomic_mode::InAtomicMode,
-    // Error,
+    sync::{RwLock, SpinLock, WriteIrqDisabled},
 };
-/*
+
 /// A type alias for the IRQ callback function.
 pub type IrqCallbackFunction = dyn Fn(&TrapFrame) + Sync + Send + 'static;
 
@@ -32,8 +29,8 @@ pub type IrqCallbackFunction = dyn Fn(&TrapFrame) + Sync + Send + 'static;
 /// [`alloc`]: Self::alloc
 /// [`alloc_specific`]: Self::alloc_specific
 /// [`on_active`]: Self::on_active
-#[derive(Debug)]
 #[must_use]
+#[derive(Debug)]
 pub struct IrqLine {
     inner: Arc<InnerHandle>,
     callbacks: Vec<CallbackHandle>,
@@ -51,9 +48,10 @@ impl IrqLine {
 
     /// Allocates a specific IRQ line.
     pub fn alloc_specific(irq_num: u8) -> Result<Self> {
+        let irq_index = irq_num.checked_sub(IRQ_NUM_MIN).ok_or(Error::InvalidArgs)?;
         get_or_init_allocator()
             .lock()
-            .alloc_specific((irq_num - IRQ_NUM_MIN) as usize)
+            .alloc_specific(irq_index as usize)
             .map(|id| Self::new(id as u8))
             .ok_or(Error::NotEnoughResources)
     }
@@ -177,110 +175,30 @@ struct CallbackHandle {
 
 impl Drop for CallbackHandle {
     fn drop(&mut self) {
-        let mut callbacks = INNERS[self.irq_index as usize].callbacks.write();
+        // Extract the drop of the removed callback out of the critical region to avoid deadlock.
+        // As the callback is given by an OSTD user,
+        // we cannot rule out the possibility that the callback closure owns an `IrqLine`.
+        // In this case, dropping the callback closure would need the same lock.
+        let removed = {
+            let mut callbacks = INNERS[self.irq_index as usize].callbacks.write();
 
-        let pos = callbacks
-            .iter()
-            .position(|element| core::ptr::from_ref(&**element).addr() == self.callback_addr);
-        let _ = callbacks.swap_remove(pos.unwrap());
+            let pos = callbacks
+                .iter()
+                .position(|element| core::ptr::from_ref(&**element).addr() == self.callback_addr);
+            callbacks.swap_remove(pos.unwrap())
+        };
+        drop(removed);
     }
 }
 
-pub(super) fn process_top_half(trap_frame: &TrapFrame, irq_num: usize) {
-    let inner = &INNERS[irq_num - (IRQ_NUM_MIN as usize)];
+pub(super) fn process(trap_frame: &TrapFrame, hw_irq_line: &HwIrqLine) {
+    let inner = &INNERS[(hw_irq_line.irq_num() - IRQ_NUM_MIN) as usize];
     for callback in &*inner.callbacks.read() {
         callback(trap_frame);
     }
-}*/
-
-// ####### IRQ Guards #######
-verus! {
-
-/// Disables all IRQs on the current CPU (i.e., locally).
-///
-/// This function returns a guard object, which will automatically enable local IRQs again when
-/// it is dropped. This function works correctly even when it is called in a _nested_ way.
-/// The local IRQs shall only be re-enabled when the most outer guard is dropped.
-///
-/// This function can play nicely with [`SpinLock`] as the type uses this function internally.
-/// One can invoke this function even after acquiring a spin lock. And the reversed order is also ok.
-///
-/// [`SpinLock`]: crate::sync::SpinLock
-///
-/// # Example
-///
-/// ```rust
-/// use ostd::trap;
-///
-/// {
-///     let _ = trap::irq::disable_local();
-///     todo!("do something when irqs are disabled");
-/// }
-/// ```
-pub fn disable_local() -> DisabledLocalIrqGuard {
-    DisabledLocalIrqGuard::new()
+    hw_irq_line.ack();
 }
 
-/// A guard for disabled local IRQs.
-#[clippy::has_significant_drop]
-#[must_use]
-#[derive(Debug)]
-pub struct DisabledLocalIrqGuard {
-    was_enabled: bool,
-}
-
-impl !Send for DisabledLocalIrqGuard {
-
-}
-
-// Required by `InAtomicMode`. See the safety section of its doc comments.
-impl !Sync for DisabledLocalIrqGuard {
-
-}
-
-// SAFETY: The guard disables local IRQs, which meets the first
-// sufficient condition for atomic mode.
-/* unsafe impl InAtomicMode for DisabledLocalIrqGuard {} */
-
-impl DisabledLocalIrqGuard {
-    /// Whether this guard recorded that local IRQs were enabled.
-    pub closed spec fn was_enabled_spec(self) -> bool {
-        self.was_enabled
-    }
-
-    #[verifier::external_body]
-    fn new() -> Self {
-        let was_enabled = irq::is_local_enabled();
-        if was_enabled {
-            irq::disable_local();
-        }
-        Self { was_enabled }
-    }
-}
-
-impl GuardTransfer for DisabledLocalIrqGuard {
-    /// # Verified Properties
-    /// ## Postconditions
-    /// - Transfers the recorded IRQ-enable flag to the returned guard and clears the receiver's flag.
-    fn transfer_to(&mut self) -> (ret: Self)
-        ensures
-            ret.was_enabled_spec() == old(self).was_enabled_spec(),
-            !final(self).was_enabled_spec(),
-    {
-        let was_enabled = self.was_enabled;
-        self.was_enabled = false;
-        Self { was_enabled }
-    }
-}
-
-} // verus!
-/*impl Drop for DisabledLocalIrqGuard {
-    fn drop(&mut self) {
-        if self.was_enabled {
-            irq::enable_local();
-        }
-    }
-} */
 #[cfg(ktest)]
 mod test {
     use super::*;

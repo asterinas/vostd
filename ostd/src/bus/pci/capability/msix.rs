@@ -16,7 +16,7 @@ use crate::{
         device_info::PciDeviceLocation,
     },
     mm::VmIoOnce,
-    trap::irq::IrqLine,
+    irq::IrqLine,
 };
 
 /// MSI-X capability. It will set the BAR space it uses to be hidden.
