@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Panic support.
-
 use crate::early_println;
 
 extern crate gimli;

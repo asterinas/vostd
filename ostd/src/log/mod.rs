@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Kernel logging API.
 //!
 //! This module provides the logging facade for OSTD and all OSTD-based crates.
@@ -106,7 +105,6 @@
 //!
 //! An OSTD-based kernel can register a custom [`Log`] implementation via [`inject_logger`].
 //! Before a backend is registered, messages are printed through the early-boot console.
-
 mod bridge;
 mod level;
 mod logger;

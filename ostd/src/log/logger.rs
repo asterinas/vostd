@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Logger backend trait and global state.
-
 use core::{
     fmt,
     sync::atomic::{AtomicU8, Ordering},

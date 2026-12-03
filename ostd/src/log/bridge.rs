@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Bridge that forwards `log` crate messages to the OSTD logger.
-
 use super::{Level, LevelFilter, Record, logger::__logger};
 
 /// Syncs the `log` crate's max level with the given OSTD level filter.

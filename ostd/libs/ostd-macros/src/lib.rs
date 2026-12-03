@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-
 #![feature(proc_macro_diagnostic)]
 
 use proc_macro::{Diagnostic, Level, Span, TokenStream};

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Logging macros.
 //!
 //! Contains the core [`log!`](crate::log!) macro and
 //! level-specific wrappers (`info!`, `warn!`, etc.).
 //! All are `#[macro_export]` so downstream crates can access them
 //! via `use ostd::info;` etc.
-
 /// Logs a message at the [`Emerg`] level.
 ///
 /// [`Emerg`]: crate::log::Level::Emerg
