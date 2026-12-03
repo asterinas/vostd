@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Log level and level filter types.
-
 use core::fmt;
 
 /// Kernel log level, matching the severity levels described in `syslog(2)`.

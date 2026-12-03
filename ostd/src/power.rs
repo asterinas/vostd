@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-
 //! Power management.
-
 use spin::Once;
 
 use crate::{arch::irq::disable_local_and_halt, cpu::CpuSet};
