@@ -309,9 +309,6 @@ pub unsafe fn write_volatile_wrapper<T>(ptr: *mut T, value: T) {
     ptr.addr() % align_of::<T>() == 0,
     size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>() == 8,
 )]
-/* The type bound ensures that any bit pattern returned by the device is valid.
- * Origin Rust: pub unsafe fn read_x86_mmio<T>(ptr: *const T) -> T {
- */
 pub unsafe fn read_x86_mmio<T: X86MmioValue>(ptr: *const T) -> T {
     // SAFETY: the caller supplies an aligned, readable device register.
     if align_of::<X86Mmio<T>>() == align_of::<T>() {
@@ -338,9 +335,6 @@ pub unsafe fn read_x86_mmio<T: X86MmioValue>(ptr: *const T) -> T {
     ptr.addr() % align_of::<T>() == 0,
     size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>() == 8,
 )]
-/* The type bound ensures that every byte copied into the integer operand is initialized.
- * Origin Rust: pub unsafe fn write_x86_mmio<T>(ptr: *mut T, value: T) {
- */
 pub unsafe fn write_x86_mmio<T: X86MmioValue>(ptr: *mut T, value: T) {
     // SAFETY: the caller supplies an aligned, writable device register.
     if align_of::<X86Mmio<T>>() == align_of::<T>() {
