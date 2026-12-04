@@ -48,10 +48,10 @@ pub type CurrentArch = X86Arch;
 
 /// The architecture selected by the current verification target.
 #[cfg(target_arch = "riscv64")]
-pub type CurrentArch = riscv::RiscvArch;
+pub type CurrentArch = RiscvArch;
 
 #[cfg(target_arch = "loongarch64")]
-pub type CurrentArch = loongarch::LoongArch;
+pub type CurrentArch = LoongArch;
 
 /// A base-page-aligned physical address below the modeled architecture bound.
 pub open spec fn valid_arch_paddr(pa: Paddr) -> bool {

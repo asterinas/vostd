@@ -159,9 +159,9 @@ global layout PageTableEntry is size == 8, align == 8;
 impl PageTableEntry {
     pub proof fn lemma_layout()
         ensures
-            core::mem::size_of::<PageTableEntry>() == 8,
-            core::mem::align_of::<PageTableEntry>() == 8,
-            core::mem::size_of::<PageTableEntry>() % core::mem::align_of::<PageTableEntry>() == 0,
+            size_of::<PageTableEntry>() == 8,
+            align_of::<PageTableEntry>() == 8,
+            size_of::<PageTableEntry>() % align_of::<PageTableEntry>() == 0,
     {
         broadcast use VERUS_layout_of_PageTableEntry;
 

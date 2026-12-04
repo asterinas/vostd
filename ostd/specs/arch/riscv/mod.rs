@@ -77,8 +77,8 @@ pub(crate) proof fn lemma_vaddr_range_spec_user()
 {
     reveal(leading_bits_spec);
     lemma_arch_specific_consts_properties::<PagingConsts>();
-    vstd::arithmetic::power2::lemma2_to64();
-    vstd::arithmetic::power2::lemma2_to64_rest();
+    lemma2_to64();
+    lemma2_to64_rest();
 }
 
 /// Checks the kernel address range for RISC-V Sv48.
@@ -92,8 +92,8 @@ pub(crate) proof fn lemma_vaddr_range_spec_kernel()
 {
     reveal(leading_bits_spec);
     lemma_arch_specific_consts_properties::<PagingConsts>();
-    vstd::arithmetic::power2::lemma2_to64();
-    vstd::arithmetic::power2::lemma2_to64_rest();
+    lemma2_to64();
+    lemma2_to64_rest();
     vstd::layout::unsigned_int_max_values();
     assert(nr_page_table_coverage_bits_spec::<PagingConsts>() == 48);
     vaddr_range_proofs::lemma_leading_bits_properties::<KernelPtConfig>();
