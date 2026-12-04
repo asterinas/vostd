@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Log level and level filter types.
+use core::cmp::Ordering;
+use vstd::{
+    prelude::*,
+    std_specs::cmp::{PartialOrdSpec, PartialOrdSpecImpl},
+};
+
 use core::fmt;
 
 /// Kernel log level, matching the severity levels described in `syslog(2)`.
@@ -39,6 +45,7 @@ use core::fmt;
 /// | Info         | Info (6)           | |
 /// | Debug        | Debug (7)          | |
 /// | Trace        | Debug (7)          | Bridge only; no `trace!` macro in OSTD |
+#[verus_verify]
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Level {
@@ -60,10 +67,12 @@ pub enum Level {
     Debug = 7,
 }
 
+#[verus_verify]
 impl Level {
     /// Creates a `Level` from a numeric value (0--7).
     ///
     /// Values > 7 are clamped to `Debug`.
+    #[verus_spec(ret => ensures ret as u8 == if val < 7 { val } else { 7 })]
     pub const fn from_u8(val: u8) -> Self {
         match val {
             0 => Self::Emerg,
@@ -78,6 +87,7 @@ impl Level {
     }
 }
 
+#[verus_verify]
 impl fmt::Display for Level {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(match self {
@@ -105,6 +115,7 @@ impl fmt::Display for Level {
 /// LevelFilter::Error(4)   -> Emerg(0), Alert(1), Crit(2), Error(3)
 /// LevelFilter::Debug(8)   -> everything
 /// ```
+#[verus_verify]
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum LevelFilter {
@@ -128,14 +139,39 @@ pub enum LevelFilter {
     Debug = 8,
 }
 
+// Rust derives PartialOrd for these fieldless enums by comparing their discriminants.
+macro_rules! impl_level_partial_ord_spec {
+    ($ty:ty) => {
+        verus! {
+            #[verifier::assume_external_impl]
+            impl PartialOrdSpecImpl for $ty {
+                open spec fn obeys_partial_cmp_spec() -> bool {
+                    true
+                }
+
+                open spec fn partial_cmp_spec(&self, other: &Self) -> Option<Ordering> {
+                    <u8 as PartialOrdSpec>::partial_cmp_spec(&(*self as u8), &(*other as u8))
+                }
+            }
+        }
+    };
+}
+
+impl_level_partial_ord_spec!(Level);
+impl_level_partial_ord_spec!(LevelFilter);
+
+#[verus_verify]
 impl LevelFilter {
     /// Returns `true` if `level` passes this filter.
     #[inline]
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns self.is_enabled(level))]
     pub const fn is_enabled(self, level: Level) -> bool {
         (self as u8) > (level as u8)
     }
 
     /// Constructs a filter that enables `level` and all more-severe levels.
+    #[verus_spec(ret => ensures ret as u8 == (level as u8) + 1)]
     pub const fn from_level(level: Level) -> Self {
         match level {
             Level::Emerg => Self::Emerg,
@@ -152,6 +188,7 @@ impl LevelFilter {
     /// Creates a `LevelFilter` from a numeric value (0--8).
     ///
     /// Values > 8 are clamped to `Debug`.
+    #[verus_spec(ret => ensures ret as u8 == if val < 8 { val } else { 8 })]
     pub const fn from_u8(val: u8) -> Self {
         match val {
             0 => Self::Off,
