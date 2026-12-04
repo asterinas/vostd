@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! External specifications for page allocation in uefi 0.37.0.
+//! External specifications for page allocation in uefi 0.41.0.
 use core::ptr::NonNull;
 use uefi::boot::{AllocateType, MemoryType};
 use vstd::prelude::*;
@@ -29,7 +29,7 @@ pub uninterp spec fn page_allocation_outcomes(
     pages: usize,
 ) -> Set<PageAllocationOutcome>;
 
-/// In `uefi` 0.37.0, `src/boot.rs` obtains the active boot services table or panics.
+/// In `uefi` 0.41.0, `src/boot.rs` obtains the active boot services table or panics.
 /// It propagates firmware errors and retries once if the firmware allocates address zero.
 /// A failed retry or a second null address returns `Err`.
 pub assume_specification[ uefi::boot::allocate_pages ](

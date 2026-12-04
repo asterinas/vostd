@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-//! External specifications for `uefi-raw` 0.14.0's memory type codes.
+//! External specifications for `uefi-raw` 0.17.0's memory type codes.
 //!
 //! `MemoryType` is a transparent wrapper around a public `u32`. The
 //! associated constant values are trusted to match the definitions in
 //! `table::boot`.
-//! See <https://docs.rs/uefi-raw/0.14.0/uefi_raw/table/boot/struct.MemoryType.html>.
+//! See <https://docs.rs/uefi-raw/0.17.0/uefi_raw/table/boot/struct.MemoryType.html>.
 use vstd::prelude::*;
 
 pub use ::uefi_raw::table::boot::{MemoryType, PAGE_SIZE};
