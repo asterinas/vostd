@@ -5,6 +5,8 @@
 //! Verification follows the intended exclusive ownership model: Multiple `IoMem` instances should not overlap, and
 //! `Clone` and `IoMem::slice` are disabled for insensitive mappings; sensitive mappings allow only unsafe I/O.
 use vstd::{arithmetic::power2::is_pow2, prelude::*};
+#[cfg(target_arch = "x86_64")]
+use vstd_extra::external::ptr::X86MmioValue;
 
 use crate::specs::{
     arch::PAGE_SIZE,
@@ -442,7 +444,10 @@ impl IoMem<Sensitive> {
     /// e.g., follows the specification when used for implementing drivers, does
     /// not cause any out-of-bounds access, and does not cause unsound side
     /// effects (e.g., corrupting the kernel memory).
-    pub(crate) unsafe fn read_once<T: PodOnce>(&self, offset: usize) -> T
+    /* The x86 MMIO helper requires a register type with a valid raw representation.
+     * Origin Rust: pub(crate) unsafe fn read_once<T: PodOnce>(&self, offset: usize) -> T
+     */
+    pub(crate) unsafe fn read_once<T: PodOnce + X86MmioValue>(&self, offset: usize) -> T
         requires
             size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>()
                 == 8,
@@ -482,7 +487,10 @@ impl IoMem<Sensitive> {
     /// e.g., follows the specification when used for implementing drivers, does
     /// not cause any out-of-bounds access, and does not cause unsound side
     /// effects (e.g., corrupting the kernel memory).
-    pub(crate) unsafe fn write_once<T: PodOnce>(&self, offset: usize, value: &T)
+    /* The x86 MMIO helper requires a padding-free register type.
+     * Origin Rust: pub(crate) unsafe fn write_once<T: PodOnce>(&self, offset: usize, value: &T)
+     */
+    pub(crate) unsafe fn write_once<T: PodOnce + X86MmioValue>(&self, offset: usize, value: &T)
         requires
             size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>()
                 == 8,

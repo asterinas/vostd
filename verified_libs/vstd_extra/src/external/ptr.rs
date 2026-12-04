@@ -118,6 +118,24 @@ pub assume_specification<T>[ <*mut T>::is_aligned ](ptr: *mut T) -> bool
     no_unwind
 ;
 
+/// A value that the x86 MMIO helpers can transfer as raw bits to or from a device register.
+///
+/// # Safety
+/// Every bit pattern must be a valid value of this type, and its representation
+/// must contain no padding bytes or pointer provenance.
+pub unsafe trait X86MmioValue: Copy {
+
+}
+
+macro_rules! impl_x86_mmio_value {
+    ($($ty:ty),+ $(,)?) => {
+        // SAFETY: These integer types have no padding and accept every bit pattern.
+        $(unsafe impl X86MmioValue for $ty {})+
+    };
+}
+
+impl_x86_mmio_value!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
+
 } // verus!
 trait VolatileAccess: Sized {
     unsafe fn read(ptr: *const Self) -> Self;
@@ -139,10 +157,10 @@ impl<T> VolatileAccess for T {
 #[cfg(target_arch = "x86_64")]
 #[repr(transparent)]
 #[verus_verify]
-struct X86Mmio<T>(T);
+struct X86Mmio<T: X86MmioValue>(T);
 
 #[cfg(target_arch = "x86_64")]
-impl<T> VolatileAccess for X86Mmio<T> {
+impl<T: X86MmioValue> VolatileAccess for X86Mmio<T> {
     unsafe fn read(ptr: *const Self) -> Self {
         let ptr = ptr.cast::<T>();
         Self(unsafe { read_x86_mmio_raw(ptr) })
@@ -155,7 +173,7 @@ impl<T> VolatileAccess for X86Mmio<T> {
 }
 
 #[cfg(target_arch = "x86_64")]
-unsafe fn read_x86_mmio_raw<T>(ptr: *const T) -> T {
+unsafe fn read_x86_mmio_raw<T: X86MmioValue>(ptr: *const T) -> T {
     debug_assert!(ptr.is_aligned());
     let mut val: u64 = 0;
 
@@ -190,7 +208,7 @@ unsafe fn read_x86_mmio_raw<T>(ptr: *const T) -> T {
 }
 
 #[cfg(target_arch = "x86_64")]
-unsafe fn write_x86_mmio_raw<T>(ptr: *mut T, val: T) {
+unsafe fn write_x86_mmio_raw<T: X86MmioValue>(ptr: *mut T, val: T) {
     debug_assert!(ptr.is_aligned());
     let mut tmp: u64 = 0;
 
@@ -284,14 +302,17 @@ pub unsafe fn write_volatile_wrapper<T>(ptr: *mut T, value: T) {
 /// Reads an aligned x86 MMIO register with a single MOV.
 ///
 /// # Safety
-/// `T` must have size 1, 2, 4, or 8, and the address must designate a device
-/// register on which this read is valid.
+/// `T` must have size 1, 2, 4, or 8. The pointer must be aligned for `T` and
+/// designate a device register on which this read is valid.
 #[cfg(target_arch = "x86_64")]
 #[verus_spec(requires
     ptr.addr() % align_of::<T>() == 0,
     size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>() == 8,
 )]
-pub unsafe fn read_x86_mmio<T>(ptr: *const T) -> T {
+/* The type bound ensures that any bit pattern returned by the device is valid.
+ * Origin Rust: pub unsafe fn read_x86_mmio<T>(ptr: *const T) -> T {
+ */
+pub unsafe fn read_x86_mmio<T: X86MmioValue>(ptr: *const T) -> T {
     // SAFETY: the caller supplies an aligned, readable device register.
     if align_of::<X86Mmio<T>>() == align_of::<T>() {
         unsafe {
@@ -310,14 +331,17 @@ pub unsafe fn read_x86_mmio<T>(ptr: *const T) -> T {
 /// Writes an aligned x86 MMIO register with a single MOV.
 ///
 /// # Safety
-/// `T` must have size 1, 2, 4, or 8, and the address must designate a device
-/// register on which this write is valid.
+/// `T` must have size 1, 2, 4, or 8. The pointer must be aligned for `T` and
+/// designate a device register on which this write is valid.
 #[cfg(target_arch = "x86_64")]
 #[verus_spec(requires
     ptr.addr() % align_of::<T>() == 0,
     size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>() == 8,
 )]
-pub unsafe fn write_x86_mmio<T>(ptr: *mut T, value: T) {
+/* The type bound ensures that every byte copied into the integer operand is initialized.
+ * Origin Rust: pub unsafe fn write_x86_mmio<T>(ptr: *mut T, value: T) {
+ */
+pub unsafe fn write_x86_mmio<T: X86MmioValue>(ptr: *mut T, value: T) {
     // SAFETY: the caller supplies an aligned, writable device register.
     if align_of::<X86Mmio<T>>() == align_of::<T>() {
         unsafe {
