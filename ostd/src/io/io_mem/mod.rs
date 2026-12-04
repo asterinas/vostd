@@ -37,22 +37,22 @@ use crate::{
 /// A marker type used for [`IoMem`],
 /// representing that the underlying MMIO is used for security-sensitive operations.
 #[derive(Clone, Debug)]
-#[verus_verify]
-pub(crate) enum Sensitive {
-    // Verus requires an inhabited datatype; the marker is empty after erasure.
-    #[cfg(verus_keep_ghost_body)]
-    VerusMarker,
-}
+#[verifier::external]
+pub(crate) enum Sensitive {}
+
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub(crate) struct ExSensitive(Sensitive);
 
 /// A marker type used for [`IoMem`],
 /// representing that the underlying MMIO is used for security-insensitive operations.
 #[derive(Clone, Debug)]
-#[verus_verify]
-pub enum Insensitive {
-    // Verus requires an inhabited datatype; the marker is empty after erasure.
-    #[cfg(verus_keep_ghost_body)]
-    VerusMarker,
-}
+#[verifier::external]
+pub enum Insensitive {}
+
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExInsensitive(Insensitive);
 
 /// I/O memory.
 /* Only sensitive mappings implement Clone to preserve exclusive allocation permissions.
