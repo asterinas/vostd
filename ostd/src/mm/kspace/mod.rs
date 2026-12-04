@@ -70,7 +70,7 @@ use crate::mm::page_table::RCClone;
 use crate::{
     arch::mm::{PageTableEntry, PagingConsts},
     boot::memory_region::MemoryRegionType,
-    mm::{PagingLevel, largest_pages},
+    mm::{PAGE_SIZE, PagingLevel, largest_pages},
     //task::disable_preempt,
 };
 
@@ -91,6 +91,23 @@ pub const KERNEL_BASE_VADDR: Vaddr = 0x9000_0000_0000_0000 << ADDR_WIDTH_SHIFT;
 
 /// End of the kernel address space (non inclusive).
 pub const KERNEL_END_VADDR: Vaddr = 0xffff_ffff_ffff_0000 << ADDR_WIDTH_SHIFT;
+
+/// The maximum virtual address of user space (non inclusive).
+///
+/// A typical way to reserve half of the address space for the kernel is
+/// to use the highest `ADDRESS_WIDTH`-bit virtual address space.
+///
+/// Also, the top page is not regarded as usable since it's a workaround
+/// for some x86_64 CPUs' bugs. See
+/// <https://github.com/torvalds/linux/blob/480e035fc4c714fb5536e64ab9db04fedc89e910/arch/x86/include/asm/page_64.h#L68-L78>
+/// for the rationale.
+pub const MAX_USERSPACE_VADDR: Vaddr = (0x0000_8000_0000_0000 << ADDR_WIDTH_SHIFT) - PAGE_SIZE;
+
+/// The kernel address space.
+///
+/// They are the high canonical addresses (i.e., the negative part of the
+/// address space, with the most significant bits in the addresses set).
+pub const KERNEL_VADDR_RANGE: Range<Vaddr> = KERNEL_BASE_VADDR..KERNEL_END_VADDR;
 
 /*
 /// The kernel code is linear mapped to this address.

@@ -327,7 +327,6 @@ dependencies = [
  "ostd-test",
  "riscv",
  "sbi-rt",
- "scopeguard",
  "smallvec",
  "spin",
  "tdx-guest",

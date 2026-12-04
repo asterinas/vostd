@@ -30,7 +30,6 @@ minicov = { workspace = true, optional = true }
 ostd-macros.workspace = true
 ostd-pod.workspace = true
 ostd-test.workspace = true
-scopeguard = { version = "1.2", default-features = false }
 smallvec.workspace = true
 spin.workspace = true
 # zerocopy.workspace = true
