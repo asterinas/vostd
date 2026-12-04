@@ -268,7 +268,6 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaCoherent<M> {
         }
         proof {
             lemma_max_paddr_range();
-            lemma_paddr_to_vaddr_properties(this@.data.segment.start_paddr());
         }
 
         let vaddr = paddr_to_vaddr(this.segment.start_paddr());
@@ -315,7 +314,6 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaCoherent<M> {
         }
         proof {
             lemma_max_paddr_range();
-            lemma_paddr_to_vaddr_properties(this@.data.segment.start_paddr());
         }
 
         let vaddr = paddr_to_vaddr(this.segment.start_paddr());

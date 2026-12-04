@@ -16,7 +16,7 @@ use crate::specs::{
 use crate::{
     arch::mm::{NR_ENTRIES, PagingConsts},
     mm::{
-        MAX_PADDR, Paddr, PagingConstsTrait, Vaddr,
+        MAX_PADDR, Paddr, PagingConstsTrait,
         kspace::{KernelPtConfig, LINEAR_MAPPING_BASE_VADDR, VMALLOC_BASE_VADDR},
         vm_space::UserPtConfig,
     },
@@ -38,15 +38,10 @@ impl ArchAddressSpaceModel for RiscvArch {
 
     open const MAX_PADDR: Paddr = MAX_PADDR;
 
-    open const LINEAR_MAPPING_BASE_VADDR: Vaddr = LINEAR_MAPPING_BASE_VADDR;
-
-    open const VMALLOC_BASE_VADDR: Vaddr = VMALLOC_BASE_VADDR;
-
     proof fn lemma_model_requirements() {
-        assert(Self::LINEAR_MAPPING_BASE_VADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
+        assert(LINEAR_MAPPING_BASE_VADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
 
-        assert(Self::MAX_PADDR + Self::LINEAR_MAPPING_BASE_VADDR < Self::VMALLOC_BASE_VADDR)
-            by (compute_only);
+        assert(Self::MAX_PADDR + LINEAR_MAPPING_BASE_VADDR < VMALLOC_BASE_VADDR) by (compute_only);
     }
 }
 
