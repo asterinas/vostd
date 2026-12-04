@@ -159,10 +159,9 @@ pub(crate) struct KernelPtConfig {}
 // We use the first available PTE bit to mark the frame as tracked.
 // SAFETY: `item_into_raw` and `item_from_raw` are implemented correctly,
 unsafe impl PageTableConfig for KernelPtConfig {
-    // Work around verus! dropping `open` on trait associated constants.
-    const TOP_LEVEL_INDEX_RANGE: Range<usize> = 256..512;
+    open const TOP_LEVEL_INDEX_RANGE: Range<usize> = 256..512;
 
-    const TOP_LEVEL_CAN_UNMAP: bool = false;
+    open const TOP_LEVEL_CAN_UNMAP: bool = false;
 
     proof fn lemma_page_table_config_constant_requirements() {
         PageTableEntry::lemma_layout();

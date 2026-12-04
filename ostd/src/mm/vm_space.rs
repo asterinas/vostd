@@ -1577,8 +1577,7 @@ impl RCClone for MappedItem {
 
 // SAFETY: `item_into_raw` and `item_from_raw` are implemented correctly,
 unsafe impl PageTableConfig for UserPtConfig {
-    // Work around verus! dropping `open` on trait associated constants.
-    const TOP_LEVEL_INDEX_RANGE: Range<usize> = 0..256;
+    open const TOP_LEVEL_INDEX_RANGE: Range<usize> = 0..256;
 
     type E = PageTableEntry;
 

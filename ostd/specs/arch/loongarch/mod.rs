@@ -32,13 +32,13 @@ pub ghost struct LoongArch;
 impl ArchAddressSpaceModel for LoongArch {
     type C = PagingConsts;
 
-    const ARCH_MAX_PADDR: Paddr = 0x0001_0000_0000_0000;
+    open const ARCH_MAX_PADDR: Paddr = 0x0001_0000_0000_0000;
 
-    const MAX_PADDR: Paddr = MAX_PADDR;
+    open const MAX_PADDR: Paddr = MAX_PADDR;
 
-    const LINEAR_MAPPING_BASE_VADDR: Vaddr = LINEAR_MAPPING_BASE_VADDR;
+    open const LINEAR_MAPPING_BASE_VADDR: Vaddr = LINEAR_MAPPING_BASE_VADDR;
 
-    const VMALLOC_BASE_VADDR: Vaddr = VMALLOC_BASE_VADDR;
+    open const VMALLOC_BASE_VADDR: Vaddr = VMALLOC_BASE_VADDR;
 
     proof fn lemma_model_requirements() {
         assert(Self::LINEAR_MAPPING_BASE_VADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);

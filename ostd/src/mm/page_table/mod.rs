@@ -110,7 +110,6 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
     /// This is for the kernel page table, whose second-top-level page
     /// tables need `'static` lifetime to be shared with user page tables.
     /// Other page tables do not need to set this to `false`.
-    // Work around verus! dropping `open` on trait associated constants.
     const TOP_LEVEL_CAN_UNMAP: bool = true;
 
     /// The type of the page table entry.
@@ -466,18 +465,17 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
 // Implement it so that we can comfortably use low level functions
 // like `page_size::<C>` without typing `C::C` everywhere.
 impl<C: PageTableConfig> PagingConstsTrait for C {
-    // Work around verus! dropping `open` on trait associated constants.
-    const BASE_PAGE_SIZE: usize = C::C::BASE_PAGE_SIZE;
+    open const BASE_PAGE_SIZE: usize = C::C::BASE_PAGE_SIZE;
 
-    const NR_LEVELS: PagingLevel = C::C::NR_LEVELS;
+    open const NR_LEVELS: PagingLevel = C::C::NR_LEVELS;
 
-    const HIGHEST_TRANSLATION_LEVEL: PagingLevel = C::C::HIGHEST_TRANSLATION_LEVEL;
+    open const HIGHEST_TRANSLATION_LEVEL: PagingLevel = C::C::HIGHEST_TRANSLATION_LEVEL;
 
-    const PTE_SIZE: usize = C::C::PTE_SIZE;
+    open const PTE_SIZE: usize = C::C::PTE_SIZE;
 
-    const ADDRESS_WIDTH: usize = C::C::ADDRESS_WIDTH;
+    open const ADDRESS_WIDTH: usize = C::C::ADDRESS_WIDTH;
 
-    const VA_SIGN_EXT: bool = C::C::VA_SIGN_EXT;
+    open const VA_SIGN_EXT: bool = C::C::VA_SIGN_EXT;
 
     proof fn lemma_paging_consts_requirements() {
         C::C::lemma_paging_consts_requirements();

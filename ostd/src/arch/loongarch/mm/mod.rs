@@ -48,22 +48,21 @@ pub(crate) const NR_ENTRIES_PER_PAGE: usize = 512;
 pub struct PagingConsts {}
 
 impl PagingConstsTrait for PagingConsts {
-    // Work around verus! dropping `open` on trait associated constants.
-    const BASE_PAGE_SIZE: usize = 4096;
+    open const BASE_PAGE_SIZE: usize = 4096;
 
-    const NR_LEVELS: PagingLevel = 4;
+    open const NR_LEVELS: PagingLevel = 4;
 
-    const ADDRESS_WIDTH: usize = 48;
+    open const ADDRESS_WIDTH: usize = 48;
 
-    const VA_SIGN_EXT: bool = true;
+    open const VA_SIGN_EXT: bool = true;
 
     // TODO: Support huge page
-    const HIGHEST_TRANSLATION_LEVEL: PagingLevel = 1;
+    open const HIGHEST_TRANSLATION_LEVEL: PagingLevel = 1;
 
     /* Verus rejects the size_of call in a trait associated constant initializer.
      * Origin Rust: const PTE_SIZE: usize = core::mem::size_of::<PageTableEntry>();
      */
-    const PTE_SIZE: usize = PTE_SIZE;
+    open const PTE_SIZE: usize = PTE_SIZE;
 
     proof fn lemma_paging_consts_requirements() {
         assert(Self::BASE_PAGE_SIZE == 4096) by (compute_only);
