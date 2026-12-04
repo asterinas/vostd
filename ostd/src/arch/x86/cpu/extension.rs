@@ -41,6 +41,15 @@ pub(in crate::arch) fn init() {
 }
 
 /// Checks if the specified set of ISA extensions are available.
+#[verus_verify(external_body)]
+#[verus_spec(ret =>
+    ensures
+        required == IsaExtensions::RDRAND ==> ret == cpu_feature_model().supports_rdrand,
+        required == IsaExtensions::XAPIC ==> ret == cpu_feature_model().supports_xapic,
+        required == IsaExtensions::X2APIC ==> ret == cpu_feature_model().supports_x2apic,
+        required == IsaExtensions::AVX ==> ret == cpu_feature_model().supports_avx,
+        required == IsaExtensions::AVX512F ==> ret == cpu_feature_model().supports_avx512f,
+)]
 pub fn has_extensions(required: IsaExtensions) -> bool {
     GLOBAL_ISA_EXTENSIONS.get().unwrap().contains(required)
 }

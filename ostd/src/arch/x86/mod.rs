@@ -161,6 +161,7 @@ pub fn read_tsc() -> u64 {
 /// Reads a hardware generated 64-bit random value.
 ///
 /// Returns `None` if no random value was generated.
+#[verus_verify]
 pub fn read_random() -> Option<u64> {
     use cpu::extension::{IsaExtensions, has_extensions};
 

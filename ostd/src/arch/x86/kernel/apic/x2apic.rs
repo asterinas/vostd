@@ -8,6 +8,7 @@ use x86::msr::{
 };
 
 use super::ApicTimer;
+use crate::specs::context::cpu_feature_model;
 
 verus! {
 
@@ -22,7 +23,12 @@ pub(super) struct X2Apic {
 impl !Send for X2Apic {}
 impl !Sync for X2Apic {}
 
+#[verus_verify]
 impl X2Apic {
+    #[verus_spec(ret =>
+        ensures
+            (ret is Some) == cpu_feature_model().supports_x2apic,
+    )]
     pub(super) fn new() -> Option<Self> {
         if !Self::has_x2apic() {
             return None;
@@ -31,6 +37,10 @@ impl X2Apic {
         Some(Self { _private: () })
     }
 
+    #[verus_spec(ret =>
+        ensures
+            ret == cpu_feature_model().supports_x2apic,
+    )]
     pub(super) fn has_x2apic() -> bool {
         use crate::arch::cpu::extension::{IsaExtensions, has_extensions};
 

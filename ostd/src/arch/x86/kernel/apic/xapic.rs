@@ -70,7 +70,12 @@ impl XApic {
     }
 }
 
+#[verus_verify]
 impl XApic {
+    #[verus_spec(ret =>
+        ensures
+            ret == cpu_feature_model().supports_xapic,
+    )]
     pub(super) fn has_xapic() -> bool {
         use crate::arch::cpu::extension::{IsaExtensions, has_extensions};
 
