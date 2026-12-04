@@ -18,6 +18,7 @@ vstd.workspace = true
 bitvec.workspace = true
 smallvec.workspace = true
 acpi.workspace = true
+fdt.workspace = true
 xmas-elf.workspace = true
 uefi-raw.workspace = true
 
