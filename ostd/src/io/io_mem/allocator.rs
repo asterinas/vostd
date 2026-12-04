@@ -16,10 +16,11 @@ use crate::util::range_alloc::FreePermit;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use log::{debug, info};
+/*use log::{debug, info};*/
 /*use spin::Once;*/
 
 use crate::{
+    debug, /*info,*/
     io::io_mem::{IoMem, Sensitive},
     mm::{CachePolicy, PageFlags},
     util::range_alloc::RangeAllocator,
@@ -187,12 +188,13 @@ impl IoMemAllocatorBuilder {
     /// # Panics
     ///
     /// This function will panic if the specified range is not available.
+    #[cfg_attr(target_arch = "loongarch64", expect(unused))]
     pub(crate) fn reserve(
         &self,
         range: Range<usize>,
         cache_policy: CachePolicy,
     ) -> IoMem<Sensitive> {
-        crate::debug!(
+        debug!(
             "Try to reserve security-sensitive MMIO range: {:#x?} with cache policy: {:?}",
             range,
             cache_policy
