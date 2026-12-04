@@ -273,7 +273,7 @@ precedence over this rule's merging for such pairs.
 
 ```rust
 // Added with the proof, spec models of a crate that also has an exec import:
-use ostd_pod::{decode_pod, from_bytes_spec};
+use ostd_pod::from_bytes_spec;
 
 // Pre-existing executable import, inherited with the executable Rust — not merged:
 use ostd_pod::Pod;

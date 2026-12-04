@@ -75,7 +75,7 @@ provable in both directions. Build the model from three parts:
   primitives the composition is proved against — the copying
   body of `from_bytes` verifies against them.
 
-See [`pod_bytes`](../../ostd/libs/ostd-pod/src/lib.rs#L95), PR
+See [`pod_bytes`](../../verified_libs/vstd_extra/src/external/zerocopy.rs#L20), PR
 [#789](https://github.com/asterinas/vostd/pull/789#issuecomment-5862940573),
 [#789](https://github.com/asterinas/vostd/pull/789#discussion_r4129275716),
 [#789](https://github.com/asterinas/vostd/pull/789#discussion_r4129277023),

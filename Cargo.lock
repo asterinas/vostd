@@ -45,6 +45,7 @@ version = "0.1.0"
 dependencies = [
  "paste",
  "vstd",
+ "zerocopy",
 ]
 
 [[package]]
@@ -217,7 +218,7 @@ dependencies = [
  "bitflags 0.1.0",
  "crc32fast",
  "miniz_oxide",
- "ostd-pod 0.4.0",
+ "ostd-pod",
  "serde",
  "vstd",
  "vstd_extra",
@@ -304,7 +305,7 @@ dependencies = [
  "log",
  "loongArch64",
  "minicov",
- "ostd-pod 0.1.1",
+ "ostd-pod",
  "riscv",
  "sbi-rt",
  "smallvec",
@@ -315,47 +316,29 @@ dependencies = [
  "vstd_extra",
  "x86",
  "x86_64",
-]
-
-[[package]]
-name = "ostd-pod"
-version = "0.1.1"
-dependencies = [
- "ostd-pod-derive",
- "padding-struct 0.2.0",
- "vstd",
- "vstd_extra",
+ "zerocopy",
 ]
 
 [[package]]
 name = "ostd-pod"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38d961c2ec25606faa182134a842d193dda6b9f50c945a35852adec0b3867620"
 dependencies = [
  "ostd-pod-macros",
- "padding-struct 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "padding-struct",
+ "vstd",
+ "vstd_extra",
  "zerocopy",
-]
-
-[[package]]
-name = "ostd-pod-derive"
-version = "0.1.1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 1.0.109",
 ]
 
 [[package]]
 name = "ostd-pod-macros"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f8c7ed95ccec91e385d572d38c0172d1a6e69d4860db7d67aaaedfc02245633"
 dependencies = [
+ "ostd-pod",
  "proc-macro2",
  "quote",
  "syn 2.0.101",
+ "zerocopy",
 ]
 
 [[package]]
@@ -374,17 +357,6 @@ dependencies = [
  "quote",
  "syn 2.0.101",
  "zerocopy",
-]
-
-[[package]]
-name = "padding-struct"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58209c5739149c742a36d77ebfff339c35269cf014df9560b03974e37bdee6bf"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.101",
 ]
 
 [[package]]
@@ -567,17 +539,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6980e8d7511241f8acf4aebddbb1ff938df5eebe98691418c4468d0b72a96a67"
 dependencies = [
  "lock_api",
-]
-
-[[package]]
-name = "syn"
-version = "1.0.109"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
-dependencies = [
- "proc-macro2",
- "quote",
- "unicode-ident",
 ]
 
 [[package]]
@@ -784,6 +745,7 @@ dependencies = [
  "x86",
  "x86_64",
  "xmas-elf",
+ "zerocopy",
 ]
 
 [[package]]

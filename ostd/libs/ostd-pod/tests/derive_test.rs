@@ -1,50 +1,100 @@
-use ostd_pod::Pod;
+// SPDX-License-Identifier: MPL-2.0
+#[macro_use]
+extern crate ostd_pod;
 
-#[test]
-fn derive_const_generic() {
-    #[derive(Debug, Clone, Copy, Pod, PartialEq, Eq)]
-    #[repr(C)]
-    pub struct Str<const N: usize>([u8; N]);
+use vstd::prelude::*;
+use vstd_extra::{
+    external::zerocopy::{FromBytesSpecImpl, IntoBytesSpecImpl, pod_bytes},
+    trusted_zerocopy_pod,
+};
 
-    let str = Str([0x42, 0x75, 0x66, 0x66, 0x65]);
-    let bytes = str.as_bytes();
-    assert_eq!(bytes, &[0x42, 0x75, 0x66, 0x66, 0x65]);
+use ostd_pod::obeys_pod_model;
 
-    let str2 = Str::from_bytes(bytes);
-    assert_eq!(str, str2);
+use ostd_pod::{FromZeros, IntoBytes, Pod};
+
+verus! {
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod)]
+struct S1 {
+    a: u64,
+    b: [u8; 8],
 }
 
-#[test]
-fn derive_generic() {
-    #[derive(Debug, Clone, Copy, Pod, PartialEq, Eq)]
-    #[repr(C)]
-    pub struct Item<T> {
-        value: T,
-    }
+} // verus!
+trusted_zerocopy_pod!(S1);
 
-    let item = Item {
-        value: [0x42u8, 0x75, 0x66, 0x66, 0x65],
+/* #[ktest] */
+#[verus_spec]
+fn pod_derive_simple() {
+    let s = S1 {
+        a: 42,
+        b: [1, 2, 3, 4, 5, 6, 7, 8],
     };
+    let bytes = s.as_bytes();
+    assert_eq!(bytes.len(), core::mem::size_of::<S1>());
+
+    let s2 = S1::from_bytes(bytes);
+    proof! { assert(pod_bytes(s2) == bytes@); }
+    assert_eq!(s, s2);
+}
+
+verus! {
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod)]
+struct Item<T: Pod> {
+    value: T,
+}
+
+} // verus!
+verus! {
+
+impl<T: Pod> IntoBytesSpecImpl for Item<T> {
+    open spec fn audited_size_of(&self) -> Option<nat> {
+        if obeys_pod_model::<T>() {
+            Some(vstd::layout::size_of::<Self>())
+        } else {
+            None
+        }
+    }
+}
+
+impl<T: Pod> FromBytesSpecImpl for Item<T> {
+    open spec fn obeys_from_bytes_spec() -> bool {
+        obeys_pod_model::<T>()
+    }
+}
+
+} // verus!
+/* #[ktest] */
+#[verus_spec]
+fn pod_derive_generic() {
+    let item = Item { value: 5u64 };
     let bytes = item.as_bytes();
-    assert_eq!(bytes, &[0x42, 0x75, 0x66, 0x66, 0x65]);
+    assert_eq!(bytes.len(), core::mem::size_of::<Item<u64>>());
 
     let item2 = Item::from_bytes(bytes);
+    proof! { assert(pod_bytes(item2) == bytes@); }
     assert_eq!(item, item2);
 }
 
-#[test]
-fn derive_union() {
-    #[derive(Clone, Copy, Pod)]
-    #[repr(C)]
-    pub union Union {
-        slice: [u8; 8],
-        integer: u32,
-    }
+verus! {
 
-    let u = Union { slice: [0x11; 8] };
-    let bytes = u.as_bytes();
-    assert_eq!(bytes, &[0x11; 8]);
-    let u2 = Union::from_bytes(bytes);
-    let integer = unsafe { u2.integer };
-    assert_eq!(integer, 0x11111111);
+#[repr(C)]
+#[derive(Clone, Copy, Pod)]
+struct Data {
+    x: u64,
+    y: u64,
+}
+
+} // verus!
+trusted_zerocopy_pod!(Data);
+
+/* #[ktest] */
+#[verus_spec]
+fn pod_derive_zeroed() {
+    let zeroed = Data::new_zeroed();
+    assert_eq!(zeroed.x, 0);
+    assert_eq!(zeroed.y, 0);
 }

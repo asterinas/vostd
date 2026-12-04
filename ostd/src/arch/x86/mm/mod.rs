@@ -108,6 +108,7 @@ bitflags::bitflags! {
     #[derive(Clone, Copy, Debug)]
     #[repr(C)]
     /// Possible flags for a page table entry.
+    #[derive(Pod)]
     pub struct PageTableFlags: usize {
         /// Specifies whether the mapped frame or page table is loaded in memory.
         const PRESENT =         1 << 0;
@@ -146,12 +147,6 @@ bitflags::bitflags! {
     }
 }
 
-/* The flags macro's backing type does not implement `Pod`.
- * Origin Rust: #[derive(Pod)]
- * SAFETY: The C-layout struct contains a single transparent `usize` wrapper,
- * with no padding or invalid bit patterns.
- */
-unsafe impl Pod for PageTableFlags {}
 
 verus! {
 
