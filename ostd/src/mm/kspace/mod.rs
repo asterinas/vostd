@@ -160,10 +160,8 @@ pub(crate) struct KernelPtConfig {}
 // SAFETY: `item_into_raw` and `item_from_raw` are implemented correctly,
 unsafe impl PageTableConfig for KernelPtConfig {
     // Work around verus! dropping `open` on trait associated constants.
-    #[verus::internal(open)]
     const TOP_LEVEL_INDEX_RANGE: Range<usize> = 256..512;
 
-    #[verus::internal(open)]
     const TOP_LEVEL_CAN_UNMAP: bool = false;
 
     proof fn lemma_page_table_config_constant_requirements() {

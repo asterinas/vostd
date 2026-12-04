@@ -34,16 +34,12 @@ pub ghost struct RiscvArch;
 impl ArchAddressSpaceModel for RiscvArch {
     type C = PagingConsts;
 
-    #[verus::internal(open)]
     const ARCH_MAX_PADDR: Paddr = 0x0100_0000_0000_0000;
 
-    #[verus::internal(open)]
     const MAX_PADDR: Paddr = MAX_PADDR;
 
-    #[verus::internal(open)]
     const LINEAR_MAPPING_BASE_VADDR: Vaddr = LINEAR_MAPPING_BASE_VADDR;
 
-    #[verus::internal(open)]
     const VMALLOC_BASE_VADDR: Vaddr = VMALLOC_BASE_VADDR;
 
     proof fn lemma_model_requirements() {
