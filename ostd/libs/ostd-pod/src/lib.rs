@@ -5,7 +5,7 @@
 
 use vstd::prelude::*;
 use vstd_extra::external::zerocopy::{
-    FromBytesSpec, FromZerosSpec, IntoBytesSpec, decode_pod, pod_bytes,
+    FromBytesSpec, FromZerosSpec, IntoBytesSpec, decode_pod, obeys_pod_roundtrip, pod_bytes,
 };
 
 pub use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout};
@@ -16,12 +16,14 @@ verus! {
 
 /// Whether byte conversion contracts are available for this audited Pod type.
 pub open spec fn obeys_pod_model<T: Pod>() -> bool {
-    T::obeys_from_bytes_spec() && T::obeys_from_zero_spec() && forall|value: T| #[trigger]
+    T::obeys_from_bytes_spec() && T::obeys_from_zero_spec() && obeys_pod_roundtrip::<T>() && forall|
+        value: T,
+    | #[trigger]
         value.audited_size_of() == Some(vstd::layout::size_of::<T>())
 }
 
 /// The value decoded from the first `size_of::<T>()` bytes.
-pub open spec fn from_bytes_spec<T>(bytes: Seq<u8>) -> T {
+pub open spec fn from_bytes_spec<T: FromBytes>(bytes: Seq<u8>) -> T {
     decode_pod::<T>(bytes[..size_of::<T>()])
 }
 
@@ -41,7 +43,7 @@ pub trait Pod: FromBytes + IntoBytes + KnownLayout + Immutable + Copy {
     ///
     /// Panics if `bytes.len() != size_of::<Self>()`.
     #[verus_spec(
-        requires Self::obeys_from_bytes_spec(), bytes.len() == size_of::<Self>(),
+        requires Self::obeys_from_bytes_spec(), obeys_pod_roundtrip::<Self>(), bytes.len() == size_of::<Self>(),
         ensures pod_bytes(decode_pod::<Self>(bytes@)) == bytes@,
         returns decode_pod::<Self>(bytes@),
     )]

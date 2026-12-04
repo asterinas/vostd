@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Audited models of zerocopy 0.8.66's default byte conversion methods.
 //!
-//! The extension predicates default to false/None: a trait bound alone does not
+//! The audit gates default to false/None: a trait bound alone does not
 //! authorize these contracts for user-written overrides. The implementations
 //! below and `trusted_zerocopy_pod!` opt in only types using zerocopy's defaults.
 use vstd::prelude::*;
@@ -15,17 +15,18 @@ verus! {
 #[verifier::reject_recursive_types(Dst)]
 pub struct ExSizeError<Src, Dst: ?Sized>(zerocopy::SizeError<Src, Dst>);
 
-/// Canonical byte image for the audited, padding-free types admitted below.
-/// A `FromBytes` bound alone does not grant this model: padded types may have
-/// multiple byte representations and would need a relation instead.
-pub uninterp spec fn object_bytes<T: ?Sized>(value: &T) -> Seq<u8>;
-
-pub open spec fn pod_bytes<T>(value: T) -> Seq<u8> {
-    object_bytes(&value)
+pub open spec fn pod_bytes<T: IntoBytes>(value: T) -> Seq<u8> {
+    value.object_bytes()
 }
 
-pub open spec fn decode_pod<T>(bytes: Seq<u8>) -> T {
-    choose|value: T| pod_bytes(value) == bytes
+pub open spec fn decode_pod<T: FromBytes>(bytes: Seq<u8>) -> T {
+    T::decode_bytes(bytes)
+}
+
+/// Exact re-encoding is available only when the read refinement establishes it.
+pub open spec fn obeys_pod_roundtrip<T: FromBytes + IntoBytes>() -> bool {
+    forall|bytes: Seq<u8>, value: T| #[trigger]
+        T::read_result(bytes, value) ==> value.object_bytes() == bytes
 }
 
 #[verifier::external_trait_specification]
@@ -72,6 +73,14 @@ pub unsafe trait ExFromZeros: TryFromBytes {
 pub unsafe trait ExFromBytes: FromZeros {
     type ExternalTraitSpecificationFor: FromBytes;
 
+    /// Decoding may ignore padding, so different byte sequences can yield the same value.
+    spec fn decode_bytes(bytes: Seq<u8>) -> Self where Self: Sized;
+
+    /// Additional guarantees supplied by an audited implementation.
+    open spec fn read_result(bytes: Seq<u8>, value: Self) -> bool where Self: Sized {
+        true
+    }
+
     open spec fn obeys_from_bytes_spec() -> bool {
         false
     }
@@ -83,8 +92,10 @@ pub unsafe trait ExFromBytes: FromZeros {
             Self::obeys_from_bytes_spec(),
         ensures
             r is Ok <==> source.len() == size_of::<Self>(),
-            r matches Ok(value) ==> value == decode_pod::<Self>(source@) && pod_bytes(value)
-                == source@,
+            r matches Ok(value) ==> value == Self::decode_bytes(source@) && Self::read_result(
+                source@,
+                value,
+            ),
         opens_invariants none
         no_unwind when Self::obeys_from_bytes_spec()
     ;
@@ -97,11 +108,10 @@ pub unsafe trait ExFromBytes: FromZeros {
             Self::obeys_from_bytes_spec(),
         ensures
             r is Ok <==> source.len() >= size_of::<Self>(),
-            r matches Ok((value, rest)) ==> value == decode_pod::<Self>(
+            r matches Ok((value, rest)) ==> value == Self::decode_bytes(
                 source@[..size_of::<Self>()],
-            ) && pod_bytes(value) == source@[..size_of::<Self>()] && rest@ == source@[size_of::<
-                Self,
-            >()..],
+            ) && Self::read_result(source@[..size_of::<Self>()], value) && rest@
+                == source@[size_of::<Self>()..],
         opens_invariants none
         no_unwind when Self::obeys_from_bytes_spec()
     ;
@@ -112,6 +122,9 @@ pub unsafe trait ExFromBytes: FromZeros {
 pub unsafe trait ExIntoBytes {
     type ExternalTraitSpecificationFor: IntoBytes;
 
+    /// Byte representation of an audited, padding-free value.
+    spec fn object_bytes(&self) -> Seq<u8>;
+
     open spec fn audited_size_of(&self) -> Option<nat> {
         None
     }
@@ -120,7 +133,7 @@ pub unsafe trait ExIntoBytes {
         requires
             self.audited_size_of() is Some,
         ensures
-            bytes@ == object_bytes(self),
+            bytes@ == self.object_bytes(),
             Some(bytes@.len()) == self.audited_size_of(),
         opens_invariants none
         no_unwind when self.audited_size_of() is Some
@@ -131,8 +144,8 @@ pub unsafe trait ExIntoBytes {
             old(self).audited_size_of() is Some,
         ensures
             Some(bytes@.len()) == old(self).audited_size_of(),
-            bytes@ == object_bytes(old(self)),
-            final(bytes)@ == object_bytes(final(self)),
+            bytes@ == old(self).object_bytes(),
+            final(bytes)@ == final(self).object_bytes(),
         opens_invariants none
         no_unwind when old(self).audited_size_of() is Some
     ;
@@ -147,6 +160,7 @@ macro_rules! trusted_zerocopy_pod {
         ::vstd::prelude::verus! {
         $(#[verifier::assume_external_impl]
         impl $crate::external::zerocopy::IntoBytesSpecImpl for $ty {
+            uninterp spec fn object_bytes(&self) -> ::vstd::seq::Seq<u8>;
             open spec fn audited_size_of(&self) -> Option<nat> { Some(::vstd::layout::size_of::<Self>()) }
         }
         #[verifier::assume_external_impl]
@@ -155,6 +169,10 @@ macro_rules! trusted_zerocopy_pod {
         }
         #[verifier::assume_external_impl]
         impl $crate::external::zerocopy::FromBytesSpecImpl for $ty {
+            uninterp spec fn decode_bytes(bytes: ::vstd::seq::Seq<u8>) -> Self;
+            open spec fn read_result(bytes: ::vstd::seq::Seq<u8>, value: Self) -> bool {
+                $crate::external::zerocopy::IntoBytesSpec::object_bytes(&value) == bytes
+            }
             open spec fn obeys_from_bytes_spec() -> bool { true }
         })+
     }
@@ -168,6 +186,8 @@ verus! {
 
 #[verifier::assume_external_impl]
 impl<T: IntoBytes, const N: usize> IntoBytesSpecImpl for [T; N] {
+    uninterp spec fn object_bytes(&self) -> Seq<u8>;
+
     open spec fn audited_size_of(&self) -> Option<nat> {
         if forall|value: T| #[trigger]
             value.audited_size_of() == Some(vstd::layout::size_of::<T>()) {
@@ -185,8 +205,16 @@ impl<T: FromZeros, const N: usize> FromZerosSpecImpl for [T; N] {
     }
 }
 
+// This array read model covers audited, padding-free elements only.
+// Arrays of padded elements do not have an audited read contract here.
 #[verifier::assume_external_impl]
-impl<T: FromBytes, const N: usize> FromBytesSpecImpl for [T; N] {
+impl<T: FromBytes + IntoBytes, const N: usize> FromBytesSpecImpl for [T; N] {
+    uninterp spec fn decode_bytes(bytes: Seq<u8>) -> Self;
+
+    open spec fn read_result(bytes: Seq<u8>, value: Self) -> bool {
+        IntoBytesSpec::object_bytes(&value) == bytes
+    }
+
     open spec fn obeys_from_bytes_spec() -> bool {
         T::obeys_from_bytes_spec()
     }
@@ -199,13 +227,14 @@ macro_rules! trusted_zerocopy_as_bytes {
     ($module:ident, $($ty:ident),+ $(,)?) => {
         mod $module {
             use ::vstd::prelude::*;
-            pub(super) use $crate::external::zerocopy::object_bytes;
             use $crate::external::zerocopy::IntoBytesSpecImpl;
 
             use super::{ $($ty),+ };
 
             verus! {
-                $(impl IntoBytesSpecImpl for $ty {
+                $(#[verifier::assume_external_impl]
+                impl IntoBytesSpecImpl for $ty {
+                    uninterp spec fn object_bytes(&self) -> Seq<u8>;
                     open spec fn audited_size_of(&self) -> Option<nat> {
                         Some(::vstd::layout::size_of::<Self>())
                     }

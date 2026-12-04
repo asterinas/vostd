@@ -4,7 +4,7 @@ extern crate ostd_pod;
 
 use vstd::prelude::*;
 use vstd_extra::{
-    external::zerocopy::{FromBytesSpecImpl, IntoBytesSpecImpl, pod_bytes},
+    external::zerocopy::{FromBytesSpecImpl, IntoBytesSpec, IntoBytesSpecImpl, pod_bytes},
     trusted_zerocopy_pod,
 };
 
@@ -50,7 +50,10 @@ struct Item<T: Pod> {
 } // verus!
 verus! {
 
+#[verifier::assume_external_impl]
 impl<T: Pod> IntoBytesSpecImpl for Item<T> {
+    uninterp spec fn object_bytes(&self) -> Seq<u8>;
+
     open spec fn audited_size_of(&self) -> Option<nat> {
         if obeys_pod_model::<T>() {
             Some(vstd::layout::size_of::<Self>())
@@ -60,7 +63,14 @@ impl<T: Pod> IntoBytesSpecImpl for Item<T> {
     }
 }
 
+#[verifier::assume_external_impl]
 impl<T: Pod> FromBytesSpecImpl for Item<T> {
+    uninterp spec fn decode_bytes(bytes: Seq<u8>) -> Self;
+
+    open spec fn read_result(bytes: Seq<u8>, value: Self) -> bool {
+        IntoBytesSpec::object_bytes(&value) == bytes
+    }
+
     open spec fn obeys_from_bytes_spec() -> bool {
         obeys_pod_model::<T>()
     }
