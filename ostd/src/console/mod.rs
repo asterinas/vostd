@@ -12,37 +12,16 @@ pub fn early_print(args: Arguments) {
         return;
     };
 
-    /* The verified SpinLockGuard has no `Drop` impl, so the lock is released
-     * by calling its consuming `drop` method explicitly.
-     * Origin Rust:
-     * #[cfg(target_arch = "x86_64")]
-     * crate::arch::if_tdx_enabled!({
-     *     // Hold the lock to prevent the logs from interleaving.
-     *     let _guard = serial.lock();
-     *     tdx_guest::print(args);
-     * } else {
-     *     serial.lock().write_fmt(args).unwrap();
-     * });
-     * #[cfg(not(target_arch = "x86_64"))]
-     * serial.lock().write_fmt(args).unwrap();
-     */
     #[cfg(target_arch = "x86_64")]
     crate::arch::if_tdx_enabled!({
         // Hold the lock to prevent the logs from interleaving.
-        let guard = serial.lock();
+        let _guard = serial.lock();
         tdx_guest::print(args);
-        guard.drop();
     } else {
-        let mut guard = serial.lock();
-        guard.write_fmt(args).unwrap();
-        guard.drop();
+        serial.lock().write_fmt(args).unwrap();
     });
     #[cfg(not(target_arch = "x86_64"))]
-    {
-        let mut guard = serial.lock();
-        guard.write_fmt(args).unwrap();
-        guard.drop();
-    }
+    serial.lock().write_fmt(args).unwrap();
 }
 
 /// Prints to the console.
