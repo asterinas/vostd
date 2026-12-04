@@ -777,6 +777,7 @@ version = "0.1.0"
 dependencies = [
  "acpi",
  "bitvec",
+ "loongArch64",
  "smallvec",
  "tdx-guest",
  "uefi-raw",

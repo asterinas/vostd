@@ -13,6 +13,8 @@ pub mod int_specs;
 #[cfg(target_arch = "x86_64")]
 pub mod io_port;
 pub mod iter;
+#[cfg(target_arch = "loongarch64")]
+pub mod loongarch64;
 pub mod nonnull;
 pub mod ptr;
 pub mod range;
@@ -37,6 +39,8 @@ pub use ilog2::*;
 #[cfg(target_arch = "x86_64")]
 pub use io_port::*;
 pub use iter::*;
+#[cfg(target_arch = "loongarch64")]
+pub use loongarch64::*;
 pub use nonnull::*;
 pub use ptr::*;
 pub use slice::*;
