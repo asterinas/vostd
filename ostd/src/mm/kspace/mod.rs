@@ -101,7 +101,7 @@ pub const KERNEL_END_VADDR: Vaddr = 0xffff_ffff_ffff_0000 << ADDR_WIDTH_SHIFT;
 /// for some x86_64 CPUs' bugs. See
 /// <https://github.com/torvalds/linux/blob/480e035fc4c714fb5536e64ab9db04fedc89e910/arch/x86/include/asm/page_64.h#L68-L78>
 /// for the rationale.
-pub const MAX_USERSPACE_VADDR: Vaddr = (0x0000_8000_0000_0000 << ADDR_WIDTH_SHIFT) - PAGE_SIZE;
+pub const MAX_USERSPACE_VADDR: Vaddr = 0x0000_8000_0000_0000 - PAGE_SIZE;
 
 /// The kernel address space.
 ///
