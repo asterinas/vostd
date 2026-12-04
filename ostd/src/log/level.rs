@@ -188,7 +188,8 @@ impl LevelFilter {
     /// Creates a `LevelFilter` from a numeric value (0--8).
     ///
     /// Values > 8 are clamped to `Debug`.
-    #[verus_spec(ret => ensures ret as u8 == if val < 8 { val } else { 8 })]
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns Self::from_u8(val))]
     pub const fn from_u8(val: u8) -> Self {
         match val {
             0 => Self::Off,

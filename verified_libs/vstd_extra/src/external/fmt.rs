@@ -28,34 +28,6 @@ pub ghost struct PaddingOptions {
 
 pub uninterp spec fn padding_options(formatter: &Formatter<'_>) -> PaddingOptions;
 
-pub assume_specification<'a>[ Formatter::<'a>::width ](formatter: &Formatter<'a>) -> Option<usize>
-    returns
-        padding_options(formatter).width,
-    no_unwind
-;
-
-pub assume_specification<'a>[ Formatter::<'a>::precision ](formatter: &Formatter<'a>) -> Option<
-    usize,
->
-    returns
-        padding_options(formatter).precision,
-    no_unwind
-;
-
-pub assume_specification<'a>[ Formatter::<'a>::fill ](formatter: &Formatter<'a>) -> char
-    returns
-        padding_options(formatter).fill,
-    no_unwind
-;
-
-pub assume_specification<'a>[ Formatter::<'a>::align ](formatter: &Formatter<'a>) -> Option<
-    Alignment,
->
-    returns
-        padding_options(formatter).align,
-    no_unwind
-;
-
 /// Applies width, fill, alignment and precision before delegating to the writer.
 /// As with write_fmt, the writer controls errors and may unwind.
 pub assume_specification<'a>[ Formatter::<'a>::pad ](

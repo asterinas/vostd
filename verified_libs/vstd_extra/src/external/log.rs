@@ -94,12 +94,18 @@ pub trait ExLog: Sync + Send {
     fn flush(&self);
 }
 
-// set_logger_inner races for the UNINITIALIZED -> INITIALIZING transition.
-// Registration may already have taken place, so callers must allow Err.
-pub assume_specification[ ::log::set_logger ](logger: &'static dyn ::log::Log) -> Result<
+/// The logger that eventually wins registration, if any.
+pub uninterp spec fn registration_winner() -> Option<&'static dyn ::log::Log>;
+
+// A losing caller returns Err after the winner publishes, even for the same logger.
+pub assume_specification[ ::log::set_logger ](logger: &'static dyn ::log::Log) -> (ret: Result<
     (),
     ::log::SetLoggerError,
->
+>)
+    ensures
+        ret is Ok ==> registration_winner() == Some(logger),
+        ret is Err ==> registration_winner() is Some,
+    no_unwind
 ;
 
 } // verus!
