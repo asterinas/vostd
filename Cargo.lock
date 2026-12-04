@@ -311,6 +311,7 @@ dependencies = [
  "spin",
  "tdx-guest",
  "unwinding",
+ "volatile 0.6.1",
  "vstd",
  "vstd_extra",
  "x86",
@@ -763,6 +764,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "442887c63f2c839b346c192d047a7c87e73d0689c9157b00b53dcc27dd5ea793"
 
 [[package]]
+name = "volatile"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af8ca9a5d4debca0633e697c88269395493cebf2e10db21ca2dbde37c1356452"
+
+[[package]]
 name = "vstd"
 version = "0.0.0-2026-11-29-0413"
 dependencies = [
@@ -776,10 +783,12 @@ name = "vstd_extra"
 version = "0.1.0"
 dependencies = [
  "acpi",
+ "bit_field",
  "bitvec",
  "smallvec",
  "tdx-guest",
  "uefi-raw",
+ "volatile 0.6.1",
  "vstd",
  "x86",
  "x86_64",
@@ -908,7 +917,7 @@ dependencies = [
  "bitflags 2.13.0",
  "const_fn",
  "rustversion",
- "volatile",
+ "volatile 0.4.6",
 ]
 
 [[package]]

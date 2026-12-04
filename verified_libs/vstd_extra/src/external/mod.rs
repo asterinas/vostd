@@ -3,6 +3,8 @@
 //! These specifications are determined with careful inspection of the std library source code and documentation, and trusted as TCB.
 //! They are subject to change if `vstd` covers more cases in the future.
 pub mod acpi;
+#[cfg(target_arch = "x86_64")]
+pub mod bit_field;
 mod bitvec;
 pub mod btree;
 pub mod cmp;
@@ -25,6 +27,8 @@ pub mod tdx_guest;
 pub mod time;
 pub mod uefi_raw;
 pub mod vec;
+#[cfg(target_arch = "x86_64")]
+pub mod volatile;
 #[cfg(target_arch = "x86_64")]
 pub mod x86;
 pub mod xmas_elf;

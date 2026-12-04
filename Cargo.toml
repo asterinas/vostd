@@ -95,7 +95,7 @@ smallvec = "1.13.2"
 uart_16550 = "0.3.0"
 uefi = { version = "0.37.0", features = ["global_allocator", "panic_handler", "logger", "qemu"]}
 uefi-raw = "0.14.0"
-# volatile = "0.6.1"
+volatile = "0.6.1"
 x86 = "0.52.0"
 
 # External dependencies only for safe crates (i.e., crates under kernel or osdk/deps directories)

@@ -22,6 +22,8 @@ xmas-elf.workspace = true
 uefi-raw.workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
+bit_field.workspace = true
+volatile.workspace = true
 x86_64.workspace = true
 x86.workspace = true
 tdx-guest.workspace = true

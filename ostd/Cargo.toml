@@ -56,7 +56,7 @@ bit_field.workspace = true
 # multiboot2.workspace = true
 tdx-guest = { workspace = true, optional = true }
 # unwinding = { workspace = true, features = ["fde-gnu-eh-frame-hdr"] }
-# volatile.workspace = true
+volatile.workspace = true
 x86.workspace = true
 x86_64.workspace = true
 iced-x86 = { version = "1.21.0", default-features = false, features = [
