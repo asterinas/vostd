@@ -80,5 +80,4 @@ pub trait Split: Sized + HasSize {
     /// not base-page-aligned.
     fn split(self, offset: usize) -> (Self, Self);
 }*/
-
 } // verus!

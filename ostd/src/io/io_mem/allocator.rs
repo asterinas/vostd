@@ -196,8 +196,7 @@ impl IoMemAllocatorBuilder {
     ) -> IoMem<Sensitive> {
         debug!(
             "Try to reserve security-sensitive MMIO range: {:#x?} with cache policy: {:?}",
-            range,
-            cache_policy
+            range, cache_policy
         );
 
         self.remove(range.start..range.end);
