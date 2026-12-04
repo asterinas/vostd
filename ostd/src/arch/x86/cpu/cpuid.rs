@@ -7,7 +7,7 @@ use vstd_extra::{
     resource_invariant::{TrivialResourceInvariant, ValueInvariant},
 };
 
-use crate::specs::context::{CpuFeatureModel, cpu_feature_model, cpuid_consistent};
+use crate::specs::context::{cpu_feature_model, cpuid_consistent};
 
 use core::arch::x86_64::CpuidResult;
 
@@ -127,21 +127,6 @@ pub fn cpuid(leaf: u32, subleaf: u32) -> Option<CpuidResult> {
     }
 }
 
-verus! {
-
-impl CpuFeatureModel {
-    /// The nominal TSC frequency in Hz, when CPUID enumerates the clock and its ratio.
-    pub open spec fn tsc_frequency_hz(self) -> Option<u64> {
-        if self.max_basic_leaf < 0x15 || self.tsc_denominator == 0 || self.tsc_numerator == 0
-            || self.crystal_hz == 0 {
-            None
-        } else {
-            Some((self.crystal_hz as int * self.tsc_numerator / self.tsc_denominator as int) as u64)
-        }
-    }
-}
-
-} // verus!
 /// Queries the frequency in Hz of the Time Stamp Counter (TSC).
 ///
 /// This is based on the information given by the CPUID instruction in the Time Stamp Counter and
