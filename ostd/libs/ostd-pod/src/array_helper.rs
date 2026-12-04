@@ -5,6 +5,8 @@
 //! for creating arrays with specific alignment requirements.
 //! It's primarily used internally to support Pod unions
 //! that need to maintain precise memory layouts with guaranteed alignment.
+#![verifier::allow(unknown_automatic_derive)]
+
 use vstd::prelude::verus;
 
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};

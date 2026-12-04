@@ -145,12 +145,15 @@ pub unsafe trait ExIntoBytes {
 macro_rules! trusted_zerocopy_pod {
     ($($ty:ty),+ $(,)?) => {
         ::vstd::prelude::verus! {
-        $(impl $crate::external::zerocopy::IntoBytesSpecImpl for $ty {
+        $(#[verifier::assume_external_impl]
+        impl $crate::external::zerocopy::IntoBytesSpecImpl for $ty {
             open spec fn audited_size_of(&self) -> Option<nat> { Some(::vstd::layout::size_of::<Self>()) }
         }
+        #[verifier::assume_external_impl]
         impl $crate::external::zerocopy::FromZerosSpecImpl for $ty {
             open spec fn obeys_from_zero_spec() -> bool { true }
         }
+        #[verifier::assume_external_impl]
         impl $crate::external::zerocopy::FromBytesSpecImpl for $ty {
             open spec fn obeys_from_bytes_spec() -> bool { true }
         })+
@@ -163,6 +166,7 @@ trusted_zerocopy_pod!(
 
 verus! {
 
+#[verifier::assume_external_impl]
 impl<T: IntoBytes, const N: usize> IntoBytesSpecImpl for [T; N] {
     open spec fn audited_size_of(&self) -> Option<nat> {
         if forall|value: T| #[trigger]
@@ -174,12 +178,14 @@ impl<T: IntoBytes, const N: usize> IntoBytesSpecImpl for [T; N] {
     }
 }
 
+#[verifier::assume_external_impl]
 impl<T: FromZeros, const N: usize> FromZerosSpecImpl for [T; N] {
     open spec fn obeys_from_zero_spec() -> bool {
         T::obeys_from_zero_spec()
     }
 }
 
+#[verifier::assume_external_impl]
 impl<T: FromBytes, const N: usize> FromBytesSpecImpl for [T; N] {
     open spec fn obeys_from_bytes_spec() -> bool {
         T::obeys_from_bytes_spec()
