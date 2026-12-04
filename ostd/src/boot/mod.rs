@@ -95,6 +95,32 @@ pub(crate) struct EarlyBootInfo {
 pub(crate) static EARLY_INFO: Once<EarlyBootInfo> = Once::new();
 
 /*
+use crate::log::LevelFilter;
+
+/// Arguments consumed before the heap and console are initialized.
+pub struct EarlyCmdline {
+    /// The maximum log level. Defaults to debug.
+    pub log_level: LevelFilter,
+    /// Whether to initialize the early console. Defaults to true.
+    pub has_early_console: bool,
+}
+
+#[linkage = "weak"]
+// SAFETY: The name does not collide with other symbols.
+#[unsafe(no_mangle)]
+fn __early_cmdline_parser(_cmdline: &str) -> EarlyCmdline {
+    EarlyCmdline {
+        log_level: LevelFilter::Debug,
+        has_early_console: true,
+    }
+}
+
+/// Parses the early command line arguments.
+pub(crate) fn parse_early_cmdline() -> EarlyCmdline {
+    let kernel_cmdline = EARLY_INFO.get().unwrap().kernel_cmdline;
+    __early_cmdline_parser(kernel_cmdline)
+}
+
 /// Initializes the boot information.
 ///
 /// This function copies the boot-time accessible information to the heap to
