@@ -346,7 +346,7 @@ impl<'a> VmWriter<'a, Infallible> {
         proof_decl! {
             let tracked mut reader_owner_inner: VmIoOwner;
         }
-        #[verus_spec(with => Tracked(reader_owner_inner))]
+        #[verus_spec(with => Tracked(mut reader_owner_inner))]
         let mut reader = VmReader::from(new_val.as_bytes());
         #[verus_spec(with Tracked(owner), Tracked(&mut reader_owner_inner))]
         let _ = self.write(&mut reader);
@@ -928,7 +928,7 @@ impl<'a> VmReader<'a, Infallible> {
             proof_decl! {
                 let tracked mut writer_owner_inner: VmIoOwner;
             }
-            #[verus_spec(with => Tracked(writer_owner_inner))]
+            #[verus_spec(with => Tracked(mut writer_owner_inner))]
             let mut writer = VmWriter::from(val.as_mut_bytes());
             #[verus_spec(with Tracked(owner), Tracked(&mut writer_owner_inner))]
             let _ = self.read(&mut writer);
@@ -1325,7 +1325,7 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
         proof_decl! {
             let tracked mut writer_own_inner: VmIoOwner;
         }
-        #[verus_spec(with => Tracked(writer_own_inner))]
+        #[verus_spec(with => Tracked(mut writer_own_inner))]
         let infallible_writer = VmWriter::from(buf);
         let mut writer = infallible_writer.to_fallible();
         self.read(offset, &mut writer, Tracked(&mut writer_own_inner), Tracked(owner))
@@ -1420,7 +1420,7 @@ pub trait VmIo<P: Sized>: Send + Sync + Sized {
         proof_decl! {
             let tracked mut reader_own_inner: VmIoOwner;
         }
-        #[verus_spec(with => Tracked(reader_own_inner))]
+        #[verus_spec(with => Tracked(mut reader_own_inner))]
         let infallible_reader = VmReader::from(buf);
         let mut reader = infallible_reader.to_fallible();
         self.write(offset, &mut reader, Tracked(&mut reader_own_inner), Tracked(owner))

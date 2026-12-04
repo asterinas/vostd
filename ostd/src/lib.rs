@@ -40,6 +40,13 @@ macro_rules! __log_prefix {
     };
 }*/
 
+/*// Set this crate's log prefix for `ostd::log`.
+macro_rules! __log_prefix {
+    () => {
+        ""
+    };
+}*/
+
 #[cfg(target_arch = "x86_64")]
 #[path = "arch/x86/mod.rs"]
 pub mod arch;
