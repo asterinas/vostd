@@ -21,6 +21,7 @@ pub mod range;
 pub mod slice;
 pub mod smallvec;
 pub mod smart_ptr;
+pub mod spin;
 pub mod str;
 #[cfg(target_arch = "x86_64")]
 pub mod tdx_guest;

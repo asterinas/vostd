@@ -45,6 +45,16 @@ impl CpuFeatureModel {
             crystal_hz: tsc.ecx,
         }
     }
+
+    /// The nominal TSC frequency in Hz, when CPUID enumerates the clock and its ratio.
+    pub open spec fn tsc_frequency_hz(self) -> Option<u64> {
+        if self.max_basic_leaf < 0x15 || self.tsc_denominator == 0 || self.tsc_numerator == 0
+            || self.crystal_hz == 0 {
+            None
+        } else {
+            Some((self.crystal_hz as int * self.tsc_numerator / self.tsc_denominator as int) as u64)
+        }
+    }
 }
 
 /// A reference CPU's register values indexed by CPUID leaf and subleaf.
