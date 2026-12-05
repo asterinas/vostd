@@ -51,7 +51,6 @@ pub mod arch;
 #[path = "arch/loongarch/mod.rs"]
 pub mod arch;
 pub mod boot;
-pub mod bus;
 pub mod console;
 pub mod cpu;
 pub mod error;
@@ -157,8 +156,6 @@ unsafe fn init() {
     // 2. The function is called only once on the BSP.
     // 3. No remaining `with_borrow` invocations from now.
     unsafe { mm::page_table::boot_pt::dismiss() };
-
-    bus::init();
 
     arch::irq::enable_local();
 
