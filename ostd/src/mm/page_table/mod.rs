@@ -48,6 +48,8 @@ mod test;
 
 verus! {
 
+broadcast use crate::mm::frame::lemma_frame_without_metadata;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PageTableError {
     /// The provided virtual address range is invalid.
@@ -1049,7 +1051,7 @@ impl<C: PageTableConfig> PageTable<C> {
         &&& self.root.inv()
         &&& owner.0.value().node().matches_permission(self.root.frac_metadata_perm())
         &&& owner.0.value().node_permission is None
-        &&& self.root.tracked_slot_perm@ == regions.slots[owner.0.value().node().slot_index]
+        &&& self.root.slot_perm_ref() == regions.slots[owner.0.value().node().slot_index]
         &&& owner.0.value().node().level() == C::NR_LEVELS
         &&& owner.0.value().path == TreePath::<NR_ENTRIES>::new(Seq::empty())
         &&& owner.metaregion_sound(regions)

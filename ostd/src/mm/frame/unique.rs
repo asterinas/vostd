@@ -604,7 +604,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> UniqueFrame<M> {
                 let old_slot = old(regions).slot_owner(paddr);
                 let final_slot = final(regions).slot_owner(paddr);
                 &&& unique.inv()
-                &&& unique.ptr == frame.ptr
+                &&& unique.ptr == frame.slot_ptr()
                 &&& unique.slot_perm() == frame.slot_perm()
                 &&& unique.metadata_perm() == frame.metadata_perm()
                 &&& final(regions).ref_count(frame.index()) == REF_COUNT_UNIQUE

@@ -370,6 +370,9 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             self.push_level_owner(guard).nodes_locked(guards),
             self.push_level_owner(guard).metaregion_sound(regions),
     {
+        hide(rec_vaddr);
+        hide(page_size_spec);
+        hide(CursorContinuation::pt_inv_children);
         hide(CursorContinuation::view_mappings);
         hide(CursorOwner::view_mappings);
         C::lemma_paging_consts_properties();
