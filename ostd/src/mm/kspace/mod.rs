@@ -70,7 +70,7 @@ use crate::mm::page_table::RCClone;
 use crate::{
     arch::mm::{PageTableEntry, PagingConsts},
     boot::memory_region::MemoryRegionType,
-    mm::{PAGE_SIZE, PagingLevel, largest_pages},
+    mm::{PagingLevel, largest_pages},
     //task::disable_preempt,
 };
 

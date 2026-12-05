@@ -24,11 +24,12 @@ use vstd::{
         power2::{lemma_pow2_unfold, pow2},
     },
     atomic_ghost::{AtomicInvariantPredicate, AtomicU64, atomic_with_ghost},
+    bits::nat_count_ones,
     prelude::*,
     set::group_set_lemmas,
     set_lib::{lemma_set_disjoint_lens, range_set_properties},
     std_specs::{
-        bits::{axiom_u64_count_ones, axiom_u64_trailing_zeros, nat_count_ones},
+        bits::{axiom_u64_count_ones, axiom_u64_trailing_zeros},
         cmp::PartialEqSpec,
         convert::{FromSpecImpl, IntoSpec},
         iter::{FromIteratorSpec, IteratorSpec, map_iter, map_post, map_postcondition, usize_sum},
