@@ -518,7 +518,7 @@ impl KVirtArea {
         let cursor_res = page_table.cursor_mut(&preempt_guard, &cursor_range);
 
         assert!(cursor_res.is_ok());
-        let (mut cursor, Tracked(cursor_owner)) = cursor_res.unwrap();
+        let (mut cursor, Tracked(mut cursor_owner)) = cursor_res.unwrap();
 
         proof {
             CursorMut::<'a, KernelPtConfig>::lemma_all_item_slots_preserved(
@@ -750,7 +750,7 @@ impl KVirtArea {
             #[verus_spec(with Tracked(owner.pt_owner), Ghost(root_guard), Tracked(regions), Tracked(guards))]
             let cursor_res = page_table.cursor_mut(&preempt_guard, &va_range);
 
-            let (mut cursor, Tracked(cursor_owner)) = cursor_res.unwrap();
+            let (mut cursor, Tracked(mut cursor_owner)) = cursor_res.unwrap();
 
             let pages = collect_largest_pages(va_range.start, pa_range.start, len);
 
