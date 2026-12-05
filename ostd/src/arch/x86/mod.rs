@@ -12,7 +12,6 @@ pub(crate) mod io;
 pub mod irq;
 pub mod kernel;
 pub(crate) mod mm;
-pub(crate) mod pci;
 /*pub mod power;*/
 pub mod serial;
 pub(crate) mod task;

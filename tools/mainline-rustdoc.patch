@@ -262,18 +262,6 @@ index e2c51ef4c..fc1098a1b 100644
      /// Copies `size` bytes from `src` to `dst`. This function works with exception handling
      /// and can recover from page fault.
      /// Returns number of bytes that failed to copy.
-diff --git a/ostd/src/arch/x86/mod.rs b/ostd/src/arch/x86/mod.rs
-index ca6635c03..bb4f61d5f 100644
---- a/ostd/src/arch/x86/mod.rs
-+++ b/ostd/src/arch/x86/mod.rs
-@@ -10,6 +10,7 @@ pub(crate) mod iommu;
- pub mod irq;
- pub mod kernel;
- pub(crate) mod mm;
-+pub(crate) mod pci;
- pub mod power;
- pub mod serial;
- pub(crate) mod task;
 diff --git a/ostd/src/arch/x86/vm/exit.rs b/ostd/src/arch/x86/vm/exit.rs
 index 05adaeacd..2b8b8ba61 100644
 --- a/ostd/src/arch/x86/vm/exit.rs

@@ -9,7 +9,6 @@ pub(crate) mod io;
 /*pub(crate) mod iommu;*/
 pub(crate) mod irq;
 pub(crate) mod mm;
-pub(crate) mod pci;
 /*pub mod power;*/
 pub mod serial;
 pub(crate) mod task;
