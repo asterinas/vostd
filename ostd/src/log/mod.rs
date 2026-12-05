@@ -110,6 +110,9 @@ mod level;
 mod logger;
 mod macros;
 
+use vstd::prelude::verus_spec;
+use vstd_extra::external::log::registration_winner;
+
 use self::bridge::LogCrateBridge;
 pub use self::{
     level::{Level, LevelFilter},
@@ -123,6 +126,7 @@ use crate::boot::EarlyCmdline;
 ///
 /// Sets the runtime max level from [`EarlyCmdline::log_level`] and
 /// registers the `log` crate bridge.
+#[verus_spec(ensures registration_winner() is Some)]
 pub(crate) fn init(early_cmdline: &EarlyCmdline) {
     set_max_level(early_cmdline.log_level);
     static BRIDGE: LogCrateBridge = LogCrateBridge;
