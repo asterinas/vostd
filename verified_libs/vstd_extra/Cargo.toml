@@ -26,6 +26,7 @@ uefi-raw.workspace = true
 x86_64.workspace = true
 x86.workspace = true
 tdx-guest.workspace = true
+uefi = { version = "0.37.0", default-features = false }
 
 [lints]
 workspace = true

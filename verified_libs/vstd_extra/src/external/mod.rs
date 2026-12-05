@@ -5,6 +5,7 @@
 pub mod acpi;
 mod bitvec;
 pub mod btree;
+pub mod c_str;
 pub mod cmp;
 pub mod convert;
 pub mod fmt;
@@ -13,6 +14,7 @@ pub mod int_specs;
 #[cfg(target_arch = "x86_64")]
 pub mod io_port;
 pub mod iter;
+pub mod maybe_uninit;
 pub mod nonnull;
 pub mod ptr;
 pub mod range;
@@ -24,6 +26,8 @@ pub mod str;
 #[cfg(target_arch = "x86_64")]
 pub mod tdx_guest;
 pub mod time;
+#[cfg(target_arch = "x86_64")]
+pub mod uefi;
 pub mod uefi_raw;
 pub mod vec;
 #[cfg(target_arch = "x86_64")]

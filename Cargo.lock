@@ -854,6 +854,7 @@ dependencies = [
  "smallvec",
  "spin",
  "tdx-guest",
+ "uefi",
  "uefi-raw",
  "vstd",
  "x86",
