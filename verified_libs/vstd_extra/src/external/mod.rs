@@ -14,6 +14,7 @@ pub mod int_specs;
 pub mod io_port;
 pub mod iter;
 pub mod nonnull;
+pub mod option;
 pub mod ptr;
 pub mod range;
 pub mod slice;
@@ -26,6 +27,7 @@ pub mod tdx_guest;
 pub mod time;
 pub mod uefi_raw;
 pub mod vec;
+pub mod vecdeque;
 #[cfg(target_arch = "x86_64")]
 pub mod x86;
 pub mod xmas_elf;
