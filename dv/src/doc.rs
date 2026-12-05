@@ -131,6 +131,15 @@ fn generate_single_target_doc(
         .as_ref()
         .and_then(|resolve| resolve.nodes.iter().find(|node| node.id == package.id))
         .ok_or_else(|| format!("Missing dependency graph for {}", target.name))?;
+    let source_file = target.root_file();
+    let features = artifacts
+        .iter()
+        .find(|artifact| {
+            artifact.package_id == package.id
+                && artifact.target.src_path.as_std_path() == source_file
+        })
+        .map(|artifact| &artifact.features)
+        .ok_or_else(|| format!("Missing Cargo features for {}", target.name))?;
     // Target libraries may live in either Cargo output directory.
     let target_dirs = [
         metadata.target_directory.join(rust_target),
@@ -147,8 +156,10 @@ fn generate_single_target_doc(
             .iter()
             .any(|kind| kind.kind == DependencyKind::Normal)
         {
-            let path = library_for_package(artifacts, &dep.pkg, &target_dirs)?;
-            externs.insert(dep.name.clone(), path);
+            // Workspace metadata can include optional dependencies enabled only by another package.
+            if let Some(path) = library_for_package(artifacts, &dep.pkg, &target_dirs)? {
+                externs.insert(dep.name.clone(), path);
+            }
         }
     }
     // Verus expands references to these crates even when the source package
@@ -166,7 +177,8 @@ fn generate_single_target_doc(
                 .ok_or_else(|| format!("Missing Cargo artifact for {name}"))?;
             externs.insert(
                 name.to_owned(),
-                library_for_package(artifacts, &artifact.package_id, &target_dirs)?,
+                library_for_package(artifacts, &artifact.package_id, &target_dirs)?
+                    .ok_or_else(|| format!("Missing target library for {name}"))?,
             );
         }
     }
@@ -188,12 +200,11 @@ fn generate_single_target_doc(
         .arg("--cfg")
         .arg("verus_keep_ghost")
         .arg("--cfg")
-        .arg("verus_keep_ghost_body")
-        .arg("--cfg")
-        .arg("feature=\"std\"")
-        .arg("--cfg")
-        .arg("feature=\"alloc\"")
-        .arg("-Zcrate-attr=feature(stmt_expr_attributes)")
+        .arg("verus_keep_ghost_body");
+    for feature in features {
+        cmd.arg("--cfg").arg(format!("feature=\"{feature}\""));
+    }
+    cmd.arg("-Zcrate-attr=feature(stmt_expr_attributes)")
         .arg("-Zcrate-attr=feature(register_tool)")
         .arg("-Zcrate-attr=register_tool(verus)")
         .arg("-Zcrate-attr=register_tool(verifier)")
@@ -216,7 +227,6 @@ fn generate_single_target_doc(
     cmd.arg("-o").arg(&doc_output_dir);
 
     // Add the source file
-    let source_file = target.root_file();
     cmd.arg(&source_file);
 
     debug!("Running rustdoc for {}: {:?}", target.name, cmd);
@@ -333,7 +343,7 @@ fn library_for_package(
     artifacts: &[Artifact],
     package_id: &PackageId,
     target_dirs: &[Utf8PathBuf],
-) -> Result<PathBuf, DynError> {
+) -> Result<Option<PathBuf>, DynError> {
     let paths = artifacts
         .iter()
         .filter(|artifact| artifact.package_id == *package_id)
@@ -344,14 +354,14 @@ fn library_for_package(
             })
         })
         .collect::<HashSet<_>>();
-    if paths.len() != 1 {
+    if paths.len() > 1 {
         return Err(format!(
             "Expected one Cargo library artifact for {package_id}, found {}",
             paths.len()
         )
         .into());
     }
-    Ok(paths.into_iter().next().unwrap())
+    Ok(paths.into_iter().next())
 }
 
 fn run_verusdoc_postprocessor() -> Result<(), DynError> {

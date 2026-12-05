@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! This module is used to compress kernel ELF.
 use vstd::{prelude::*, string::is_ascii_spec_bytes};
+use vstd_extra::external::miniz_oxide::{
+    deflate_capacity_fits, gzip_encoding, gzip_footer, gzip_header, raw_decoded, zlib_encoding,
+};
 
 use std::{
     ffi::{OsStr, OsString},
@@ -12,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 /// The DEFLATE compression level (0-10) used for the payload. 6 matches the
 /// common default and balances ratio against build time.
+#[verus_verify]
 const COMPRESSION_LEVEL: u8 = 6;
 
 #[verus_verify(external_derive(Serialize), external_derive(Deserialize))]
@@ -85,6 +89,16 @@ impl From<&OsStr> for PayloadEncoding {
 }
 
 /// Encoding the kernel ELF using the provided format.
+#[verus_spec(result =>
+    requires
+        !(encoding is Raw) ==> deflate_capacity_fits(kernel@.len()),
+    ensures
+        match encoding {
+            PayloadEncoding::Raw => result@ == kernel@,
+            PayloadEncoding::Gzip => gzip_encoding(kernel@, result@),
+            PayloadEncoding::Zlib => zlib_encoding(kernel@, result@),
+        },
+)]
 pub fn encode_kernel(kernel: Vec<u8>, encoding: PayloadEncoding) -> Vec<u8> {
     match encoding {
         PayloadEncoding::Raw => kernel,
@@ -94,6 +108,10 @@ pub fn encode_kernel(kernel: Vec<u8>, encoding: PayloadEncoding) -> Vec<u8> {
 }
 
 /// Compress the input data to a vector, using the specified compression level (0-10), and with a gzip wrapper.
+#[verus_spec(out =>
+    requires deflate_capacity_fits(input@.len()),
+    ensures gzip_encoding(input@, out@),
+)]
 fn compress_to_vec_gzip(input: &[u8], level: u8) -> Vec<u8> {
     // `miniz_oxide` does not produce the gzip wrapper, so build it manually:
     // the fixed 10-byte header, the raw DEFLATE body, then the CRC32 and the
@@ -109,7 +127,25 @@ fn compress_to_vec_gzip(input: &[u8], level: u8) -> Vec<u8> {
         0xFF, // OS: unknown.
     ];
     out.extend_from_slice(&compress_to_vec(input, level));
+    proof_decl! { let ghost body = out@[10..]; }
+    proof! {
+        // extend_from_slice clones the temporary DEFLATE stream byte for byte.
+        assert forall|stream: Seq<u8>| #[trigger] stream.len() == body.len()
+            && (forall|i: int| 0 <= i < body.len() ==> #[trigger] body[i] == stream[i])
+            implies stream == body by {
+            assert(stream =~= body);
+        }
+        assert(raw_decoded(body + gzip_footer(input@)) == Some(input@));
+        assert(raw_decoded(body + Seq::<u8>::empty()) == Some(input@));
+        assert(body + Seq::<u8>::empty() =~= body);
+    }
     out.extend_from_slice(&crc32fast::hash(input).to_le_bytes());
     out.extend_from_slice(&(input.len() as u32).to_le_bytes());
+    proof! {
+        assert(out@[..10] =~= gzip_header());
+        assert(out@[out@.len() - 8..] =~= gzip_footer(input@));
+        assert(out@[10..] =~= body + gzip_footer(input@));
+        assert(out@[10..out@.len() - 8] =~= body);
+    }
     out
 }

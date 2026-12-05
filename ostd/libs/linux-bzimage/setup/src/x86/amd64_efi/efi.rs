@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
 use vstd_extra::external::uefi_raw::MemoryType;
 
-#[cfg(verus_keep_ghost)]
 use linux_boot_params::E820Type;
 
 use core::{ffi::CStr, mem::MaybeUninit};
@@ -16,6 +14,7 @@ use uefi_raw::table::system::SystemTable;
 use super::decoder::decode_payload;
 use crate::x86::amd64_efi::alloc::alloc_pages;
 
+#[verus_spec(ensures PAGE_SIZE == boot::PAGE_SIZE as u64)]
 pub(super) const PAGE_SIZE: u64 = 4096;
 
 // SAFETY: The name does not collide with other symbols.
