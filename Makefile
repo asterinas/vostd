@@ -8,8 +8,7 @@ RUST_TARGETS := \
 	riscv64imac-unknown-none-elf \
 	loongarch64-unknown-none-softfloat \
 
-.PHONY: all verify $(VERIFICATION_TARGETS) verify-x86 verify-riscv verify-loongarch \
-	verify-bzimage \
+.PHONY: all verify $(VERIFICATION_TARGETS) verify-bzimage verify-x86 verify-riscv verify-loongarch \
 	fmt build doc clean verus verus-upgrade
 
 $(VERIFICATION_TARGETS):
