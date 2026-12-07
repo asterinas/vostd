@@ -4,14 +4,13 @@
 use vstd::{arithmetic::power2::*, prelude::*, std_specs::iter::IteratorSpec};
 use vstd_extra::prelude::*;
 
-use crate::{
-    mm::MAX_NR_LEVELS,
-    specs::{
-        arch::{valid_arch_paddr, ArchAddressSpaceModel, CurrentArch},
-        mm::tlb::{FlushSet, TlbModel},
-        task::cpu_core::CpuExecContext,
-    },
+use crate::specs::{
+    arch::{ArchAddressSpaceModel, CurrentArch, valid_arch_paddr},
+    mm::tlb::{FlushSet, TlbModel},
+    task::cpu_core::CpuExecContext,
 };
+
+use crate::mm::MAX_NR_LEVELS;
 
 use alloc::fmt;
 use core::ops::Range;
@@ -162,8 +161,7 @@ unsafe impl Pod for PageTableFlags {}
 /* Isolates `tlb::flush` so `#[verus_spec]` can attach `TlbModel` and `CpuExecContext` parameters.
  * Origin Rust: <none; new executable code>
  */
-/// Trusted hardware primitive for `invlpg`: flushes TLB entries for `addr` on
-/// the current CPU and updates [`TlbModel`].
+/// Trusts `invlpg` to invalidate at least the modeled entries.
 #[verus_verify]
 #[verifier::external_body]
 #[verus_spec(
@@ -235,6 +233,7 @@ pub(crate) fn tlb_flush_addr(vaddr: Vaddr) {
 pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
     proof! {
         broadcast use axiom_range_step_by_postcondition;
+        use_type_invariant(exec);
         old(model).cpu_state(exec.cpu()@).lemma_apply_flush_empty();
     }
     proof_decl! {
@@ -259,10 +258,8 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
                     * PAGE_SIZE && range.start <= iter.seq()[k] < range.end,
             iter.seq().all(|v: Vaddr| is_canonical_vaddr(v as u64)),
             !flushed.all_user,
-            flushed.vas =~= Set::from_finite_type(
-                |va: Vaddr|
-                    range.start <= va < range.end && (va - range.start) % PAGE_SIZE as int == 0
-                        && va < range.start + iter.index() * PAGE_SIZE,
+            flushed.vas == FlushSet::range(*range).vas.filter(
+                |va: Vaddr| va < range.start + iter.index() * PAGE_SIZE,
             ),
             init_model.cpu_updated(*model, exec.cpu()@, init_state.apply_flush(flushed)),
     )]
@@ -276,7 +273,7 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
     }
     proof! {
         assert(flushed == FlushSet::range(*range)) by {
-            assert(flushed.vas =~= FlushSet::range(*range).vas);
+            assert(flushed.vas == FlushSet::range(*range).vas);
         };
     }
 }
@@ -299,8 +296,7 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
     no_unwind
 )]
 pub(crate) fn tlb_flush_all_excluding_global() {
-    // Trusted hardware primitive: reloads CR3 without PCID (`CR4.PCIDE == 0`),
-    // invalidating all non-global TLB entries on the current CPU.
+    // Relies on the x86 crate's CR3 reload.
     tlb::flush_all();
 }
 
@@ -366,17 +362,16 @@ impl Default for PageTableEntry {
 /* Isolates `Cr3::write` so `#[verus_spec]` can attach `TlbModel` and `CpuExecContext` parameters.
  * Origin Rust: <none; new executable code>
  */
-/// Trusted hardware primitive for CR3 writes: with `CR4.PCIDE == 0` and only
-/// `PWT`/`PCD` flag bits set, writing CR3 installs `frame`'s start address as
-/// the active root and invalidates all non-global TLB entries on the current CPU.
+/// The CR3 contracts assume `CR4.PCIDE == 0`.
 #[verus_verify]
 #[verifier::external_body]
 #[verus_spec(
     with Tracked(model): Tracked<&mut TlbModel>, Tracked(exec): Tracked<&CpuExecContext>
     requires
         old(model).inv(),
-        cr3_flags_bits(flags) == 0u64 || cr3_flags_bits(flags) == 0x8u64 || cr3_flags_bits(flags)
-            == 0x10u64,
+        cr3_flags_bits(flags) == 0u64 || cr3_flags_bits(flags) == X86_CR3_PWT_BITS || cr3_flags_bits(
+            flags,
+        ) == X86_CR3_PCD_BITS,
     ensures
         final(model).inv(),
         old(model).cpu_updated(

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Specifications for iterator operations not yet modeled by `vstd`.
-use core::{cmp::Ordering, iter::StepBy, ops::Range};
 use vstd::{
     laws_cmp::obeys_cmp,
     prelude::*,
     std_specs::{cmp::OrdSpec, iter::IteratorSpec},
 };
+
+use core::{cmp::Ordering, iter::StepBy, ops::Range};
 
 verus! {
 
@@ -103,13 +104,14 @@ pub broadcast axiom fn axiom_iterator_max_postcondition<
         }),
 ;
 
-// TODO: Upstream the `StepBy` model to vstd.
 #[verifier::external_type_specification]
 #[verifier::external_body]
 #[verifier::reject_recursive_types(I)]
 pub struct ExStepBy<I>(StepBy<I>);
 
 /// See <https://doc.rust-lang.org/1.100.0/core/iter/trait.Iterator.html#method.step_by>.
+///
+/// TODO: Upstream this model; remove it when equivalent vstd support is available.
 #[verifier::external_trait_specification]
 pub trait ExIteratorStepBy {
     type ExternalTraitSpecificationFor: Iterator;

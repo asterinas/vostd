@@ -108,7 +108,7 @@ impl View for CpuExecContext {
 impl CpuExecContext {
     /// The executing CPU index is always within `0..cpu_count()`.
     #[verifier::type_invariant]
-    pub closed spec fn type_inv(self) -> bool {
+    pub open spec fn type_inv(self) -> bool {
         0 <= self.cpu()@ < cpu_count()
     }
 
@@ -116,16 +116,6 @@ impl CpuExecContext {
     pub open spec fn cpu(&self) -> CpuId {
         self@.cpu
     }
-}
-
-/// Re-exposes the CPU range bound of [`CpuExecContext::type_inv`] to callers.
-pub broadcast proof fn lemma_exec_context_cpu_range(exec: CpuExecContext)
-    requires
-        CpuExecContext::type_inv(exec),
-    ensures
-        #![trigger exec.cpu()@]
-        0 <= exec.cpu()@ < cpu_count(),
-{
 }
 
 impl<L: CpuCoreLocalState> View for CpuCoreOwnerHandle<L> {

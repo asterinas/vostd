@@ -170,7 +170,7 @@ impl CpuTlbState {
         ensures
             self.apply_flush(FlushSet::empty()) == self,
     {
-        assert(self.apply_flush(FlushSet::empty()).stale =~= self.stale);
+        assert(self.apply_flush(FlushSet::empty()).stale == self.stale);
     }
 
     /// Sequential flushes compose via [`FlushSet::join`].
@@ -180,8 +180,7 @@ impl CpuTlbState {
     {
         let lhs = self.apply_flush(first).apply_flush(second);
         let rhs = self.apply_flush(first.join(second));
-        assert(lhs.resident =~= rhs.resident);
-        assert(lhs.stale =~= rhs.stale) by {
+        assert(lhs.stale == rhs.stale) by {
             assert forall|e: TlbEntry| #[trigger]
                 lhs.stale.contains(e) <==> rhs.stale.contains(e) by {
                 if first.join(second).invalidates(e) {
@@ -263,6 +262,7 @@ impl TlbModel {
 
     /// `post` matches `self` on every CPU except `cpu`, whose TLB state is `next`.
     pub open spec fn cpu_updated(self, post: Self, cpu: CpuIdx, next: CpuTlbState) -> bool {
+        &&& 0 <= cpu < cpu_count()
         &&& post.cpu_state(cpu) == next
         &&& forall|c: CpuIdx|
             0 <= c < cpu_count() && c != cpu ==> #[trigger] post.cpu_state(c) == self.cpu_state(c)

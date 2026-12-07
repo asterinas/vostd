@@ -296,6 +296,10 @@ pub struct ExCr3Flags(Cr3Flags);
 
 pub uninterp spec fn cr3_flags_bits(flags: Cr3Flags) -> u64;
 
+pub open spec const X86_CR3_PWT_BITS: u64 = 0x8;
+
+pub open spec const X86_CR3_PCD_BITS: u64 = 0x10;
+
 /// [`Cr3Flags::empty`](https://docs.rs/x86_64/0.15.5/x86_64/registers/control/struct.Cr3Flags.html#method.empty).
 pub assume_specification[ Cr3Flags::empty ]() -> (ret: Cr3Flags)
     ensures
@@ -307,13 +311,13 @@ pub assume_specification[ Cr3Flags::empty ]() -> (ret: Cr3Flags)
 /// [`Cr3Flags::PAGE_LEVEL_WRITETHROUGH`](https://docs.rs/x86_64/0.15.5/x86_64/registers/control/struct.Cr3Flags.html#associatedconstant.PAGE_LEVEL_WRITETHROUGH).
 pub assume_specification[ Cr3Flags::PAGE_LEVEL_WRITETHROUGH ] -> (ret: Cr3Flags)
     ensures
-        cr3_flags_bits(ret) == 0x8u64,
+        cr3_flags_bits(ret) == X86_CR3_PWT_BITS,
 ;
 
 /// [`Cr3Flags::PAGE_LEVEL_CACHE_DISABLE`](https://docs.rs/x86_64/0.15.5/x86_64/registers/control/struct.Cr3Flags.html#associatedconstant.PAGE_LEVEL_CACHE_DISABLE).
 pub assume_specification[ Cr3Flags::PAGE_LEVEL_CACHE_DISABLE ] -> (ret: Cr3Flags)
     ensures
-        cr3_flags_bits(ret) == 0x10u64,
+        cr3_flags_bits(ret) == X86_CR3_PCD_BITS,
 ;
 
 } // verus!
