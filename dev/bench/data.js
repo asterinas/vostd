@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796463000958,
+  "lastUpdate": 1796655237730,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -17760,6 +17760,96 @@ window.BENCHMARK_DATA = {
             "value": 1292893,
             "unit": "rlimit",
             "extra": "smt-run=445ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "liudugang@szu.edu.cn",
+            "name": "DID-Lab-SZU",
+            "username": "DID-Lab-SZU"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f756cf2ab319ed3fb31bd71df8ffe2065dd34045",
+          "message": "fix: bzimage verify error caused by Verus update (#1036)\n\n* Fix bzImage verification with current Verus\n\n(cherry picked from commit c70c3d24c25b6a08e63d4632bfb23dc8f8e9e0a6)\n\n* Refresh Verus versions in Cargo.lock\n\n* chore: add verify-bzimage in Makefile\n\n* chore: strip\n\n---------\n\nCo-authored-by: uuu <3100141307@qq.com>\nCo-authored-by: Marsman1996 <lqliuyuwei@outlook.com>",
+          "timestamp": "2026-12-07T22:31:00+08:00",
+          "tree_id": "cea5da128e401274530250826559f9d5ed77f4c6",
+          "url": "https://github.com/asterinas/vostd/commit/f756cf2ab319ed3fb31bd71df8ffe2065dd34045"
+        },
+        "date": 1796655236815,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1065580524,
+            "unit": "rlimit",
+            "extra": "verified=5159 errors=0 smt-run=337,534ms wall=271,205ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 293087888,
+            "unit": "rlimit",
+            "extra": "smt-run=113,033ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 136208670,
+            "unit": "rlimit",
+            "extra": "smt-run=41,468ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 119996440,
+            "unit": "rlimit",
+            "extra": "smt-run=21,170ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=4,116ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 8787959,
+            "unit": "rlimit",
+            "extra": "smt-run=1,714ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=2,538ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=980ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=702ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=867ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1292893,
+            "unit": "rlimit",
+            "extra": "smt-run=459ms"
           }
         ]
       }
