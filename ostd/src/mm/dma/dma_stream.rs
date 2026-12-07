@@ -222,7 +222,6 @@ impl<M: AnyUFrameMeta + ?Sized, Dma: AsRef<DmaStream<M>>> DmaStreamSlice<Dma, M>
                     }
                     proof {
                         lemma_max_paddr_range();
-                        lemma_paddr_to_vaddr_properties(inner@.data.segment.start_paddr());
                     }
 
                     let base_vaddr = paddr_to_vaddr(inner.segment.start_paddr());
@@ -305,7 +304,6 @@ impl<M: AnyUFrameMeta + ?Sized, Dma: AsRef<DmaStream<M>>> DmaStreamSlice<Dma, M>
                     }
                     proof {
                         lemma_max_paddr_range();
-                        lemma_paddr_to_vaddr_properties(inner@.data.segment.start_paddr());
                     }
 
                     let base_vaddr = paddr_to_vaddr(inner.segment.start_paddr());
@@ -589,7 +587,6 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaStream<M> {
         }
         proof {
             lemma_max_paddr_range();
-            lemma_paddr_to_vaddr_properties(this@.data.segment.start_paddr());
         }
 
         let vaddr = paddr_to_vaddr(this.segment.start_paddr());
@@ -644,7 +641,6 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaStream<M> {
         }
         proof {
             lemma_max_paddr_range();
-            lemma_paddr_to_vaddr_properties(this@.data.segment.start_paddr());
         }
 
         let vaddr = paddr_to_vaddr(this.segment.start_paddr());
