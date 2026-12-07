@@ -2,7 +2,7 @@
 //! User mode.
 use vstd::prelude::*;
 
-/* Import TrapFrame from crate::arch::trap because ostd::trap no longer re-exports it.
+/* Import TrapFrame from crate::arch::trap because ostd::trap was removed.
  * Origin Rust: use crate::{cpu::context::UserContext, trap::TrapFrame};
  */
 use crate::arch::trap::TrapFrame;

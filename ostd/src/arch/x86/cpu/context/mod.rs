@@ -24,7 +24,7 @@ use crate::{
     debug,
     irq::{DisabledLocalIrqGuard, call_irq_callback_functions},*/
     mm::Vaddr,
-    user::{/*ReturnReason, UserContextApi,*/ UserContextApiInternal /*, UserModeHooks*/},
+    user::{/*ReturnReason, UserContextApi,*/ UserContextApiInternal /*UserModeHooks*/},
 };
 
 /*cfg_select! {
@@ -113,6 +113,52 @@ verus! {
 
 global layout GeneralRegs is size == 136, align == 8;
 
+impl UserContext {
+    pub(crate) closed spec fn general_regs_spec(&self) -> GeneralRegs {
+        self.user_context.general
+    }
+
+    pub(crate) closed spec fn rflags_spec(&self) -> usize {
+        self.user_context.rflags
+    }
+
+    pub(crate) closed spec fn trap_number_spec(&self) -> usize {
+        self.user_context.trap_num
+    }
+
+    pub(crate) closed spec fn trap_error_code_spec(&self) -> usize {
+        self.user_context.error_code
+    }
+}
+
+pub(crate) open spec fn as_trap_frame_spec(context: &UserContext) -> TrapFrame {
+    let general = context.general_regs_spec();
+    TrapFrame {
+        rax: general.rax,
+        rbx: general.rbx,
+        rcx: general.rcx,
+        rdx: general.rdx,
+        rsi: general.rsi,
+        rdi: general.rdi,
+        rbp: general.rbp,
+        r8: general.r8,
+        r9: general.r9,
+        r10: general.r10,
+        r11: general.r11,
+        r12: general.r12,
+        r13: general.r13,
+        r14: general.r14,
+        r15: general.r15,
+        trap_num: context.trap_number_spec(),
+        error_code: context.trap_error_code_spec(),
+        rip: general.rip,
+        cs: 0,
+        rflags: context.rflags_spec(),
+        rsp: general.rsp,
+        ss: 0,
+    }
+}
+
 } // verus!
 /*/// The user-mode FS base register.
 #[derive(Clone, Copy, Debug, Default)]
@@ -181,28 +227,6 @@ impl GsBase {
         }
     }
 }*/
-
-verus! {
-
-impl UserContext {
-    pub(crate) closed spec fn general_regs_spec(&self) -> GeneralRegs {
-        self.user_context.general
-    }
-
-    pub(crate) closed spec fn rflags_spec(&self) -> usize {
-        self.user_context.rflags
-    }
-
-    pub(crate) closed spec fn trap_number_spec(&self) -> usize {
-        self.user_context.trap_num
-    }
-
-    pub(crate) closed spec fn trap_error_code_spec(&self) -> usize {
-        self.user_context.error_code
-    }
-}
-
-} // verus!
 /// Architectural CPU exceptions (x86-64 vectors 0-31).
 ///
 /// For the authoritative specification of each vector, see the
@@ -445,30 +469,8 @@ impl UserContextApiInternal for UserContext {
         }
     }*/
 
-    #[verus_spec(returns (TrapFrame {
-        rax: self.general_regs_spec().rax,
-        rbx: self.general_regs_spec().rbx,
-        rcx: self.general_regs_spec().rcx,
-        rdx: self.general_regs_spec().rdx,
-        rsi: self.general_regs_spec().rsi,
-        rdi: self.general_regs_spec().rdi,
-        rbp: self.general_regs_spec().rbp,
-        r8: self.general_regs_spec().r8,
-        r9: self.general_regs_spec().r9,
-        r10: self.general_regs_spec().r10,
-        r11: self.general_regs_spec().r11,
-        r12: self.general_regs_spec().r12,
-        r13: self.general_regs_spec().r13,
-        r14: self.general_regs_spec().r14,
-        r15: self.general_regs_spec().r15,
-        trap_num: self.trap_number_spec(),
-        error_code: self.trap_error_code_spec(),
-        rip: self.general_regs_spec().rip,
-        cs: 0,
-        rflags: self.rflags_spec(),
-        rsp: self.general_regs_spec().rsp,
-        ss: 0,
-    }))]
+    #[verus_spec(returns as_trap_frame_spec(self))]
+    #[verifier::when_used_as_spec(as_trap_frame_spec)]
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             rax: self.user_context.general.rax,

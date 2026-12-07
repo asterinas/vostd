@@ -62,6 +62,8 @@ pub mod mm;
 /*pub mod power;*/
 pub mod prelude;
 /*pub mod smp;*/
+#[path = "../specs/mod.rs"]
+pub mod specs;
 pub mod sync;
 pub mod task;
 pub mod timer;
@@ -70,8 +72,6 @@ pub mod timer;
  */
 #[cfg(target_arch = "x86_64")]
 pub mod user;
-#[path = "../specs/mod.rs"]
-pub mod specs;
 pub mod util;
 
 #[cfg(feature = "coverage")]
