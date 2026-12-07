@@ -138,7 +138,7 @@ impl<'a /*, G: PinCurrentCpu*/> TlbFlusher<'a /*, G*/> {
             final(self).remaining_slots() == FLUSH_ALL_OPS_THRESHOLD,
     )]
     pub fn dispatch_tlb_flush(&mut self) {
-        unimplemented!() /*let irq_guard = crate::trap::irq::disable_local();
+        unimplemented!() /*let irq_guard = crate::irq::disable_local();
         
 
         if self.ops_stack.is_empty() {

@@ -122,7 +122,6 @@ impl<M: AnyUFrameMeta + OwnerOf> Segment<M> {
         let ghost range = vaddr..(vaddr + len) as usize;
         let ptr = VirtPtr { vaddr, range: Ghost(range) };
         proof {
-            lemma_paddr_to_vaddr_properties(self.start_paddr());
             assert(KERNEL_BASE_VADDR > 0) by (compute_only);
             assert(VMALLOC_BASE_VADDR <= KERNEL_END_VADDR) by (compute_only);
         }
@@ -165,7 +164,6 @@ impl<M: AnyUFrameMeta + OwnerOf> Segment<M> {
         let ghost range = vaddr..(vaddr + len) as usize;
         let ptr = VirtPtr { vaddr, range: Ghost(range) };
         proof {
-            lemma_paddr_to_vaddr_properties(self.start_paddr());
             assert(KERNEL_BASE_VADDR > 0) by (compute_only);
             assert(VMALLOC_BASE_VADDR <= KERNEL_END_VADDR) by (compute_only);
         }
