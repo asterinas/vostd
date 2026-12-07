@@ -8,7 +8,10 @@
 //! <https://github.com/torvalds/linux/blob/master/include/linux/pe.h>
 #![cfg_attr(verus_keep_ghost, verifier::allow(unknown_automatic_derive))]
 use vstd::{
-    arithmetic::{div_mod::lemma_mod_multiples_vanish, power2::is_pow2},
+    arithmetic::{
+        div_mod::{lemma_mod_mod, lemma_mod_multiples_vanish, lemma_sub_mod_noop},
+        power2::is_pow2,
+    },
     bytes::{spec_u16_to_le_bytes, spec_u32_to_le_bytes},
     prelude::*,
 };
@@ -474,14 +477,31 @@ fn build_pe_sec_headers_from(elf: &xmas_elf::ElfFile) -> AllPeSectionHdrs {
         f: impl FnOnce(u32, u32, u32, u32) -> PeSectionHdr,
     ) -> PeSectionHdr {
         proof! {
-            reveal(is_pow2);
-            assert(is_pow2(SECTION_ALIGNMENT as int)) by (compute_only);
-            lemma_nat_align_up_sound(segment.mem_size() as nat, SECTION_ALIGNMENT as nat);
-            lemma_mod_multiples_vanish(
-                (LEGACY_SETUP_SEC_SIZE - SETUP32_LMA) / (FILE_ALIGNMENT as int),
-                segment.virtual_addr() as int,
-                FILE_ALIGNMENT as int,
-            );
+            assert(is_pow2(SECTION_ALIGNMENT as int)) by {
+                reveal(is_pow2);
+                assert(is_pow2(SECTION_ALIGNMENT as int)) by (compute_only);
+            }
+            let addr = segment.virtual_addr() as usize;
+            let size = segment.mem_size() as usize;
+            let layout = pe_section_layout_spec(addr, size, base);
+            assert(size <= layout.0 < size + SECTION_ALIGNMENT
+                && layout.0 % (SECTION_ALIGNMENT as u32) == 0) by {
+                lemma_nat_align_up_sound(size as nat, SECTION_ALIGNMENT as nat);
+            }
+            assert(layout.1 % (SECTION_ALIGNMENT as u32) == 0) by {
+                lemma_sub_mod_noop(addr as int, base as int, SECTION_ALIGNMENT as int);
+            }
+            assert(layout.2 % (FILE_ALIGNMENT as u32) == 0) by {
+                let file_alignment = FILE_ALIGNMENT as int;
+                let setup_delta = LEGACY_SETUP_SEC_SIZE - SETUP32_LMA;
+                assert(SECTION_ALIGNMENT % FILE_ALIGNMENT == 0) by (compute_only);
+                assert((LEGACY_SETUP_SEC_SIZE - SETUP32_LMA) % (FILE_ALIGNMENT as int) == 0)
+                    by (compute_only);
+                lemma_mod_mod(addr as int, file_alignment, SECTION_ALIGNMENT as int / file_alignment);
+                assert(addr % FILE_ALIGNMENT == 0);
+                lemma_mod_multiples_vanish(setup_delta / file_alignment, addr as int, file_alignment);
+            }
+            assert(base == SETUP32_LMA - LEGACY_SETUP_SEC_SIZE ==> layout.1 == layout.2);
         }
         assert_eq!(
             segment.virtual_addr() as usize % SECTION_ALIGNMENT,
