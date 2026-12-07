@@ -6,17 +6,13 @@
 //! the declaration of untyped frames and segments, and the implementation of
 //! extra functionalities (such as [`VmIo`]) for them.
 use vstd::prelude::*;
-use vstd_extra::ownership::OwnerOf;
 
-use crate::specs::{
-    arch::{lemma_max_paddr_range, lemma_paddr_to_vaddr_properties},
-    mm::{frame::meta_owners::MetaSlotStorage, io::VmIoOwner, virt_mem::VirtPtr},
-};
+use crate::specs::mm::{io::VmIoOwner, virt_mem::VirtPtr};
 
 use super::*;
 use crate::mm::{
     io::{Infallible, VmReader, VmWriter},
-    kspace::{KERNEL_BASE_VADDR, KERNEL_END_VADDR, LINEAR_MAPPING_BASE_VADDR, VMALLOC_BASE_VADDR},
+    kspace::{KERNEL_BASE_VADDR, KERNEL_END_VADDR, LINEAR_MAPPING_BASE_VADDR},
     paddr_to_vaddr,
 };
 
@@ -33,7 +29,7 @@ verus! {
 /// itself dyn-incompatible — `Segment<dyn AnyUFrameMeta>` (the `USegment`
 /// alias below) was already in an unsatisfiable state under the old
 /// supertrait chain, so this doesn't lose anything in practice.
-pub trait AnyUFrameMeta: AnyFrameMeta + vstd_extra::cast_ptr::Repr<MetaSlotStorage> {
+pub trait AnyUFrameMeta: AnyFrameMeta + Repr<MetaSlotStorage> {
 
 }
 
@@ -126,7 +122,6 @@ impl<M: AnyUFrameMeta + OwnerOf> Segment<M> {
         let ghost range = vaddr..(vaddr + len) as usize;
         let ptr = VirtPtr { vaddr, range: Ghost(range) };
         proof {
-            lemma_paddr_to_vaddr_properties(self.start_paddr());
             assert(KERNEL_BASE_VADDR > 0) by (compute_only);
             assert(VMALLOC_BASE_VADDR <= KERNEL_END_VADDR) by (compute_only);
         }
@@ -169,7 +164,6 @@ impl<M: AnyUFrameMeta + OwnerOf> Segment<M> {
         let ghost range = vaddr..(vaddr + len) as usize;
         let ptr = VirtPtr { vaddr, range: Ghost(range) };
         proof {
-            lemma_paddr_to_vaddr_properties(self.start_paddr());
             assert(KERNEL_BASE_VADDR > 0) by (compute_only);
             assert(VMALLOC_BASE_VADDR <= KERNEL_END_VADDR) by (compute_only);
         }

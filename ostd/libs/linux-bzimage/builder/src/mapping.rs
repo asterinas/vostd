@@ -13,28 +13,36 @@ use vstd::{
 
 use std::{
     cmp::PartialOrd,
-    convert::From,
     ops::{Add, Sub},
 };
 
 // We chose the legacy setup sections to be 7 so that the setup header
 // is page-aligned and the legacy setup section size would be 0x1000.
 #[verus_verify]
-pub const LEGACY_SETUP_SECS: usize = 7;
-#[verus_verify]
-pub const LEGACY_SETUP_SEC_SIZE: usize = 0x200 * (LEGACY_SETUP_SECS + 1);
+const LEGACY_SETUP_SECS: usize = 7;
+#[verifier::when_used_as_spec(LEGACY_SETUP_SEC_SIZE_SPEC)]
+#[verus_spec(ensures LEGACY_SETUP_SEC_SIZE == LEGACY_SETUP_SEC_SIZE_SPEC)]
+pub(crate) const LEGACY_SETUP_SEC_SIZE: usize = 0x200 * (LEGACY_SETUP_SECS + 1);
 
-#[verus_verify]
-pub const SETUP32_LMA: usize = 0x100000;
+#[verifier::when_used_as_spec(SETUP32_LMA_SPEC)]
+#[verus_spec(ensures SETUP32_LMA == SETUP32_LMA_SPEC)]
+pub(crate) const SETUP32_LMA: usize = 0x100000;
 
+verus! {
+
+pub open spec const LEGACY_SETUP_SEC_SIZE_SPEC: usize = 0x1000;
+
+pub open spec const SETUP32_LMA_SPEC: usize = 0x100000;
+
+} // verus!
 #[verus_verify]
-#[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SetupVA {
     addr: usize,
 }
 
 #[verus_verify]
-#[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SetupFileOffset {
     offset: usize,
 }
@@ -117,7 +125,7 @@ impl Add<usize> for SetupFileOffset {
 
 #[verus_verify]
 impl From<SetupVA> for SetupFileOffset {
-    #[verus_spec(ret => ensures ret@ == (va@ + LEGACY_SETUP_SEC_SIZE - SETUP32_LMA) as usize)]
+    #[verus_spec(ret => ensures ret@ == (va@ + LEGACY_SETUP_SEC_SIZE_SPEC - SETUP32_LMA_SPEC) as usize)]
     fn from(va: SetupVA) -> Self {
         proof! {
             // TRUSTED: setup's linker.ld and header.S bound generated ELF VAs
@@ -132,7 +140,7 @@ impl From<SetupVA> for SetupFileOffset {
 
 #[verus_verify]
 impl From<SetupFileOffset> for SetupVA {
-    #[verus_spec(ret => ensures ret@ == (offset@ + SETUP32_LMA - LEGACY_SETUP_SEC_SIZE) as usize)]
+    #[verus_spec(ret => ensures ret@ == (offset@ + SETUP32_LMA_SPEC - LEGACY_SETUP_SEC_SIZE_SPEC) as usize)]
     fn from(offset: SetupFileOffset) -> Self {
         proof! {
             // TRUSTED: valid VA conversions produce this range; raw usize inputs may not.

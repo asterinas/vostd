@@ -40,7 +40,7 @@ impl<T> OptionExtraFns<T> for Option<T> {
 
     proof fn tracked_borrow_mut(tracked &mut self) -> tracked &mut T {
         match self {
-            Some(ref mut value) => value,
+            Some(value) => value,
             None => proof_from_false(),
         }
     }

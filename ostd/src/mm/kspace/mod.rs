@@ -33,9 +33,7 @@
 //! If the address width is (according to [`crate::arch::mm::PagingConsts`])
 //! 39 bits or 57 bits, the memory space just adjust proportionally.
 use vstd::{atomic::PermissionU64, prelude::*};
-use vstd_extra::{
-    once::OnceImpl, ownership::*, prelude::*, resource_invariant::TrivialResourceInvariant,
-};
+use vstd_extra::{once::OnceImpl, ownership::*, prelude::*};
 
 use crate::specs::{
     arch::*,
@@ -45,8 +43,8 @@ use crate::specs::{
             meta_region_owners::MetaRegionOwners,
         },
         page_table::{
-            lemma_split_leaf_range, nr_pte_index_bits_spec, pte_index_bit_offset_spec,
-            valid_page_range,
+            cursor::page_size_lemmas::lemma_page_size_base, lemma_split_leaf_range,
+            nr_pte_index_bits_spec, pte_index_bit_offset_spec, valid_page_range,
         },
     },
 };
@@ -93,6 +91,28 @@ pub const KERNEL_BASE_VADDR: Vaddr = 0x9000_0000_0000_0000 << ADDR_WIDTH_SHIFT;
 
 /// End of the kernel address space (non inclusive).
 pub const KERNEL_END_VADDR: Vaddr = 0xffff_ffff_ffff_0000 << ADDR_WIDTH_SHIFT;
+
+/* Verus cannot evaluate a constant shifted by `ADDR_WIDTH_SHIFT`, and the proofs need the
+ * value of this one, so it is written with the 48-bit literal, where `ADDR_WIDTH_SHIFT` is 0.
+ * Origin Rust: pub const MAX_USERSPACE_VADDR: Vaddr = (0x0000_0040_0000_0000 << ADDR_WIDTH_SHIFT) - PAGE_SIZE;
+ */
+
+/// The maximum virtual address of user space (non inclusive).
+///
+/// A typical way to reserve half of the address space for the kernel is
+/// to use the highest `ADDRESS_WIDTH`-bit virtual address space.
+///
+/// Also, the top page is not regarded as usable since it's a workaround
+/// for some x86_64 CPUs' bugs. See
+/// <https://github.com/torvalds/linux/blob/480e035fc4c714fb5536e64ab9db04fedc89e910/arch/x86/include/asm/page_64.h#L68-L78>
+/// for the rationale.
+pub const MAX_USERSPACE_VADDR: Vaddr = 0x0000_8000_0000_0000_usize - PAGE_SIZE;
+
+/// The kernel address space.
+///
+/// They are the high canonical addresses (i.e., the negative part of the
+/// address space, with the most significant bits in the addresses set).
+pub const KERNEL_VADDR_RANGE: Range<Vaddr> = KERNEL_BASE_VADDR..KERNEL_END_VADDR;
 
 /*
 /// The kernel code is linear mapped to this address.
@@ -161,12 +181,9 @@ pub(crate) struct KernelPtConfig {}
 // We use the first available PTE bit to mark the frame as tracked.
 // SAFETY: `item_into_raw` and `item_from_raw` are implemented correctly,
 unsafe impl PageTableConfig for KernelPtConfig {
-    // Work around verus! dropping `open` on trait associated constants.
-    #[verus::internal(open)]
-    const TOP_LEVEL_INDEX_RANGE: Range<usize> = 256..512;
+    open const TOP_LEVEL_INDEX_RANGE: Range<usize> = 256..512;
 
-    #[verus::internal(open)]
-    const TOP_LEVEL_CAN_UNMAP: bool = false;
+    open const TOP_LEVEL_CAN_UNMAP: bool = false;
 
     proof fn lemma_page_table_config_constant_requirements() {
         PageTableEntry::lemma_layout();
@@ -206,7 +223,7 @@ unsafe impl PageTableConfig for KernelPtConfig {
     ) {
         match item {
             MappedItem::Tracked(frame, prop) => (
-                crate::mm::frame::meta::mapping::meta_to_frame(frame.slot_vaddr()),
+                mapping::meta_to_frame(frame.slot_vaddr()),
                 1,
                 Self::encode_tracked_prop(prop),
                 Tracked(
@@ -227,28 +244,50 @@ unsafe impl PageTableConfig for KernelPtConfig {
         }
     }
 
-    #[verifier::external_body]
     fn item_into_raw(item: Self::Item) -> (res: (
         Paddr,
         PagingLevel,
         PageProperty,
         Tracked<Option<Self::Perm>>,
     )) {
+        broadcast use group_page_meta;
+
+        proof {
+            assert(Self::item_well_formed(item));
+        }
         match item {
             MappedItem::Tracked(frame, mut prop) => {
                 proof_decl! {
                     let tracked raw_perm: FrameRawPerms;
                 }
+                proof {
+                    prop.lemma_avail1_tag_encoding();
+                }
                 debug_assert!(!prop.flags.contains(PageFlags::AVAIL1));
-                prop.flags = prop.flags | PageFlags::AVAIL1;
+                /* The `BitOrSpec` postcondition fails for `PageFlags` in `mm::page_prop`.
+                 * Origin Rust: prop.flags = prop.flags | PageFlags::AVAIL1;
+                 */
+                prop.flags = prop.flags.union(PageFlags::AVAIL1);
                 let level = frame.map_level();
+                #[verus_spec(with => Tracked(raw_perm))]
                 let paddr = frame.into_raw();
-                proof_with!(=> Tracked(raw_perm));
+                proof {
+                    lemma_page_size_base::<PagingConsts>();
+                    assert(Self::raw_item_well_formed(
+                        (paddr, level, prop, Tracked(Some(raw_perm))),
+                    ));
+                }
                 (paddr, level, prop, Tracked(Some(raw_perm)))
             },
             MappedItem::Untracked(pa, level, mut prop) => {
+                proof {
+                    prop.lemma_avail1_tag_encoding();
+                }
                 debug_assert!(!prop.flags.contains(PageFlags::AVAIL1));
-                prop.flags = prop.flags - PageFlags::AVAIL1;
+                /* The `SubSpec` postcondition fails for `PageFlags` in `mm::page_prop`.
+                 * Origin Rust: prop.flags = prop.flags - PageFlags::AVAIL1;
+                 */
+                prop.flags = prop.flags.difference(PageFlags::AVAIL1);
                 (pa, level, prop, Tracked(None))
             },
         }
@@ -286,7 +325,6 @@ unsafe impl PageTableConfig for KernelPtConfig {
     ) -> Self::Item {
         if prop.flags.contains(PageFlags::AVAIL1) {
             debug_assert_eq!(level, 1);
-            // [KNOWN] BUG FOUND BY FV: forgotting to clean `AVAIL1`. https://github.com/asterinas/vostd/issues/625
             let mut item_prop = prop;
             item_prop.flags = item_prop.flags - PageFlags::AVAIL1;
             let tracked raw_perm = perm.tracked_unwrap();
@@ -611,23 +649,21 @@ impl RCClone for MappedItem {
 //     }
 //     KERNEL_PAGE_TABLE.call_once(|| kpt);
 // }
-// /// Activates the kernel page table.
-// ///
-// /// # Safety
-// ///
-// /// This function should only be called once per CPU.
-// pub unsafe fn activate_kernel_page_table() {
-//     let kpt = KERNEL_PAGE_TABLE
-//         .get()
-//         .expect("The kernel page table is not initialized yet");
-//     // SAFETY: the kernel page table is initialized properly.
-//     unsafe {
-//         kpt.first_activate_unchecked();
-//         crate::arch::mm::tlb_flush_all_including_global();
-//     }
-//     // SAFETY: the boot page table is OK to be dismissed now since
-//     // the kernel page table is activated just now.
-//     unsafe {
-//         crate::mm::page_table::boot_pt::dismiss();
-//     }
-// }
+/*/// Activates the kernel page table.
+///
+/// All address translation of symbols in the boot sections must be manually
+/// done from now on.
+///
+/// # Safety
+///
+/// This function must only be called once per CPU.
+pub(crate) unsafe fn activate_kernel_page_table() {
+    let kpt = KERNEL_PAGE_TABLE
+        .get()
+        .expect("The kernel page table is not initialized yet");
+    // SAFETY: The kernel page table is initialized properly.
+    unsafe {
+        kpt.first_activate_unchecked();
+        crate::arch::mm::tlb_flush_all_including_global();
+    }
+}*/
