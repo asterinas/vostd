@@ -14,8 +14,6 @@ pub use super::map_extra::*;
 
 pub use super::ownership::*;
 
-pub use super::trans_macros::*;
-
 pub use super::raw_ptr_extra::*;
 
 pub use super::resource_invariant::*;

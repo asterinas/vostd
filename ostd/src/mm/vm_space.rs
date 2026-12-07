@@ -6,8 +6,8 @@
 //! concurrently. The VM space cursor [`self::Cursor`] is just a wrapper over
 //! the page table cursor, providing efficient, powerful concurrent accesses
 //! to the page table.
-use vstd::{pervasive::arbitrary, prelude::*, vpanic};
-use vstd_extra::{assert, assert_eq, ghost_tree::*, prelude::*};
+use vstd::prelude::*;
+use vstd_extra::{ghost_tree::*, prelude::*};
 
 use crate::specs::{
     arch::*,
@@ -20,15 +20,15 @@ use crate::specs::{
             meta_region_owners::MetaRegionOwners,
         },
         io::VmIoOwner,
-        page_table::{cursor::owners::CursorOwner, node::entry_owners::EntryOwner, *},
+        page_table::*,
         tlb::TlbModel,
         virt_mem::{MemView, VirtPtr},
     },
 };
 
 use crate::mm::{
-    KERNEL_VADDR_RANGE, Paddr, PagingConstsTrait, Vaddr, frame::meta::MetaSlot,
-    kspace::KernelPtConfig, page_table::PageTableGuard, page_table::*, tlb::*,
+    KERNEL_VADDR_RANGE, PagingConstsTrait, frame::meta::MetaSlot, kspace::KernelPtConfig,
+    page_table::*, tlb::*,
 };
 
 use crate::sync::RoArc;
@@ -38,16 +38,16 @@ use core::{ops::Range, sync::atomic::Ordering};
 
 use crate::{
     Error,
-    arch::mm::{PAGE_SIZE, PageTableEntry, PagingConsts, current_page_table_paddr},
-    cpu::{AtomicCpuSet, CpuSet, PinCurrentCpu},
+    arch::mm::{PageTableEntry, PagingConsts, current_page_table_paddr},
+    cpu::{AtomicCpuSet, CpuSet /*PinCurrentCpu*/},
     // cpu_local_cell,
     mm::{
         AnyUFrameMeta, Frame, MAX_USERSPACE_VADDR, PageProperty, PagingLevel, UFrame, VmReader,
         VmWriter,
         io::Fallible,
         kspace::KERNEL_PAGE_TABLE,
-        page_table::{self, PageTable, PageTableConfig, PageTableFrag},
-        tlb::{TlbFlushOp, TlbFlusher},
+        page_table::{self /* PageTable, PageTableConfig, PageTableFrag, */},
+        /* tlb::{TlbFlushOp, TlbFlusher}, */
     },
     prelude::*,
     task::{DisabledPreemptGuard, atomic_mode::AsAtomicModeGuard, disable_preempt},
@@ -570,7 +570,6 @@ impl<'rcu> Cursor<'rcu> {
         self.0.find_next(len)
     }
 
-    // [FIXED] BUG FOUND BY FV: missing panic documentation. https://github.com/asterinas/asterinas/pull/3007
     /// Jumps to the virtual address.
     ///
     /// If the target address is out of the range, this method will return `Err`.
@@ -736,7 +735,6 @@ impl<'a> CursorMut<'a> {
         self.pt_cursor.find_next(len)
     }
 
-    // [FIXED] BUG FOUND BY FV: missing panic documentation. https://github.com/asterinas/asterinas/pull/3007
     /// Jump to the virtual address.
     ///
     /// This is the same as [`Cursor::jump`].
@@ -868,7 +866,6 @@ impl<'a> CursorMut<'a> {
                 //debug_assert_eq!(va, start_va);
                 let old_frame = item.frame;
 
-                #[verus_spec(with Tracked(tlb_model))]
                 self.flusher.issue_tlb_flush_with(
                     TlbFlushOp::Address(start_va),
                     old_frame.into_dyn(),
@@ -880,8 +877,7 @@ impl<'a> CursorMut<'a> {
                 assert(false) by {
                     assert(UserPtConfig::item_into_raw(item).1 == 1);
                 };
-                #[cfg(feature = "allow_panic")]
-                vpanic!("`UFrame` is base page sized but re-mapping out a child PT");
+                panic!("`UFrame` is base page sized but re-mapping out a child PT");
             },
         }
     }
@@ -983,7 +979,7 @@ impl<'a> CursorMut<'a> {
                 cursor_owner@.mappings == adjusted_base.difference(removed),
                 removed.subset_of(adjusted_base),
                 num_unmapped as nat == removed.len(),
-                crate::specs::mm::page_table::mapping_set_lemmas::wf_mapping_set(adjusted_base),
+                mapping_set_lemmas::wf_mapping_set(adjusted_base),
                 // Everything removed is in the [start, end) range.
                 forall |m: Mapping| #[trigger] removed.contains(m) ==>
                     start_va <= m.va_range.start < end_va,
@@ -1036,9 +1032,7 @@ impl<'a> CursorMut<'a> {
                 // `lemma_view_in_vaddr_range_user` (no longer the generic
                 // axiom), which follows from `cursor_owner.inv()`'s isolation
                 // (borrowed-kernel-half) clause.
-                crate::specs::mm::page_table::cursor::owners::lemma_view_in_vaddr_range_user(
-                    cursor_owner,
-                );
+                lemma_view_in_vaddr_range_user(cursor_owner);
                 lemma_vaddr_range_spec_user();
             }
 
@@ -1087,15 +1081,10 @@ impl<'a> CursorMut<'a> {
                         // via subset; `va_range.end <= 2^47` for every removed
                         // mapping is a loop invariant. Together they give
                         // |removed| < usize::MAX, so num_unmapped + 1 fits.
-                        crate::specs::mm::page_table::mapping_set_lemmas::lemma_wf_subset(
-                            adjusted_base,
-                            removed,
-                        );
-                        crate::specs::mm::page_table::mapping_set_lemmas::lemma_mapping_set_cardinality_fits_usize(
-                        removed);
+                        mapping_set_lemmas::lemma_wf_subset(adjusted_base, removed);
+                        mapping_set_lemmas::lemma_mapping_set_cardinality_fits_usize(removed);
                     }
                     num_unmapped += 1;
-                    #[verus_spec(with Tracked(tlb_model))]
                     self.flusher.issue_tlb_flush_with(TlbFlushOp::Address(va), frame.into_dyn());
                 },
                 PageTableFrag::StrayPageTable { pt, va, len, num_frames } => {
@@ -1116,13 +1105,9 @@ impl<'a> CursorMut<'a> {
                                 }
                             };
                         };
-                        crate::specs::mm::page_table::mapping_set_lemmas::lemma_wf_subset(
-                            old_adjusted,
-                            new_removed,
-                        );
+                        mapping_set_lemmas::lemma_wf_subset(old_adjusted, new_removed);
                         lemma_vaddr_range_spec_user();
-                        crate::specs::mm::page_table::mapping_set_lemmas::lemma_mapping_set_cardinality_fits_usize(
-                        new_removed);
+                        mapping_set_lemmas::lemma_mapping_set_cardinality_fits_usize(new_removed);
                         // |new_removed| = |old_removed| + |subtree| (disjoint).
                         assert(old_removed.disjoint(
                             prev_mappings.filter(
@@ -1156,10 +1141,8 @@ impl<'a> CursorMut<'a> {
                     proof {
                         assert(0x0000_8000_0000_0000usize < KERNEL_VADDR_RANGE.end as usize)
                             by (compute_only);
-                        crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_va_plus_page_size_no_overflow(
-                        va, len);
+                        lemma_va_plus_page_size_no_overflow(va, len);
                     }
-                    #[verus_spec(with Tracked(tlb_model))]
                     self.flusher.issue_tlb_flush_with(TlbFlushOp::Range(va..va + len), pt);
                 },
             }
@@ -1251,10 +1234,7 @@ impl<'a> CursorMut<'a> {
 
                 // Maintain wf_mapping_set(adjusted_base) — only changes in Mapped case.
                 if is_mapped {
-                    crate::specs::mm::page_table::mapping_set_lemmas::lemma_wf_subset(
-                        old_adjusted,
-                        old_removed,
-                    );
+                    mapping_set_lemmas::lemma_wf_subset(old_adjusted, old_removed);
                     assert forall|m: Mapping, n: Mapping| #[trigger]
                         sm.contains(m) && #[trigger] old_removed.contains(n) implies m.va_range.end
                         <= n.va_range.start || n.va_range.end <= m.va_range.start by {
@@ -1270,10 +1250,7 @@ impl<'a> CursorMut<'a> {
                             assert(old_adjusted.contains(p));
                         }
                     };
-                    crate::specs::mm::page_table::mapping_set_lemmas::lemma_wf_union(
-                        sm,
-                        old_removed,
-                    );
+                    mapping_set_lemmas::lemma_wf_union(sm, old_removed);
                 }
                 // Maintain mappings == adjusted_base \ removed.
 
@@ -1356,8 +1333,11 @@ impl<'a> CursorMut<'a> {
                                                 && p.property == orig.property;
                                         assert(orig.inv());
                                         assert(m.inv());
-                                        crate::specs::mm::page_table::mapping_set_lemmas::lemma_sub_mapping_pa_compose(
-                                        m, p, orig);
+                                        mapping_set_lemmas::lemma_sub_mapping_pa_compose(
+                                            m,
+                                            p,
+                                            orig,
+                                        );
                                     }
                                 } else if p.va_range.start >= end_va {
                                     assert(false);  // p.start <= m.start < end_va, contradiction.
@@ -1374,8 +1354,7 @@ impl<'a> CursorMut<'a> {
                                             == orig.property;
                                     assert(orig.inv());
                                     assert(m.inv());
-                                    crate::specs::mm::page_table::mapping_set_lemmas::lemma_sub_mapping_pa_compose(
-                                    m, p, orig);
+                                    mapping_set_lemmas::lemma_sub_mapping_pa_compose(m, p, orig);
                                 }
                             }
                         }
@@ -1422,8 +1401,7 @@ impl<'a> CursorMut<'a> {
                                             && p.property == orig.property;
                                     assert(orig.inv());
                                     assert(m.inv());
-                                    crate::specs::mm::page_table::mapping_set_lemmas::lemma_sub_mapping_pa_compose(
-                                    m, p, orig);
+                                    mapping_set_lemmas::lemma_sub_mapping_pa_compose(m, p, orig);
                                 }
                             }
                         }
@@ -1599,9 +1577,7 @@ impl RCClone for MappedItem {
 
 // SAFETY: `item_into_raw` and `item_from_raw` are implemented correctly,
 unsafe impl PageTableConfig for UserPtConfig {
-    // Work around verus! dropping `open` on trait associated constants.
-    #[verus::internal(open)]
-    const TOP_LEVEL_INDEX_RANGE: Range<usize> = 0..256;
+    open const TOP_LEVEL_INDEX_RANGE: Range<usize> = 0..256;
 
     type E = PageTableEntry;
 

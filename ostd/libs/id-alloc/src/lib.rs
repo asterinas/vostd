@@ -4,14 +4,14 @@
 #![feature(proc_macro_hygiene)]
 
 use vstd::prelude::*;
-use vstd_extra::{debug_assert, prelude::*};
+use vstd_extra::prelude::*;
+
+use core::{fmt::Debug, ops::Range};
 
 use bitvec::prelude::BitVec;
-use core::{fmt::Debug, ops::Range};
 
 verus! {
 
-// Bring the bitvec bridge's broadcast axioms into scope so they fire at call sites.
 broadcast use {
     group_bitvec_models,
     axiom_bitvec_index_usize,
@@ -31,7 +31,6 @@ broadcast use {
 /// bit before `first_available_id` is `true` and (unless full) the bit at
 /// `first_available_id` is `false`.
 #[derive(Clone)]
-#[verifier::allow(autoderive_clone_without_spec)]
 #[verus_verify]
 pub struct IdAlloc {
     bitset: BitVec<u8>,

@@ -26,15 +26,12 @@
 //! Upon destruction, the cursor will release the locks in the reverse order of
 //! acquisition.
 use vstd::{arithmetic::power2::pow2, math::abs, prelude::*};
-use vstd_extra::{
-    arithmetic::*, assert, assert_eq, drop_tracking::TrackDrop, ghost_tree::*, ownership::*,
-};
+use vstd_extra::{arithmetic::*, drop_tracking::TrackDrop, ghost_tree::*, ownership::*};
 
 use crate::specs::mm::{
     frame::{
         mapping::*,
         meta_owners::{FracMetadataPerm, MetaSlotOwner},
-        meta_region_owners::MetaRegionOwners,
     },
     page_table::{
         cursor::page_size_lemmas::*, mapping_set_lemmas::lemma_extend_empty_mapping_range,
@@ -42,31 +39,29 @@ use crate::specs::mm::{
 };
 
 use crate::mm::{
-    MAX_NR_LEVELS, MAX_PADDR, Paddr,
-    frame::meta::{
-        META_SLOT_SIZE, REF_COUNT_MAX, REF_COUNT_UNIQUE, REF_COUNT_UNUSED, mapping::frame_to_meta,
-    },
+    MAX_NR_LEVELS,
+    frame::meta::{META_SLOT_SIZE, REF_COUNT_UNIQUE, mapping::frame_to_meta},
     page_size_spec,
     page_table::*,
 };
 
-use super::{EntryOwner, PageTablePageMeta};
+use super::PageTablePageMeta;
 
 mod locking;
 
-use core::{fmt::Debug, marker::PhantomData, mem::ManuallyDrop, ops::Range};
+use core::{/* fmt::Debug, */ marker::PhantomData, mem::ManuallyDrop /* , ops::Range */};
 
 use align_ext::AlignExt;
 
-use super::{
-    Child, ChildRef, Entry, PageTable, PageTableConfig, PageTableError, PageTableGuard,
-    PagingConstsTrait, PagingLevel, page_size, pte_index,
-};
+// use super::{
+//     Child, ChildRef, Entry, PageTable, PageTableConfig, PageTableError, PageTableGuard,
+//     PagingConstsTrait, PagingLevel, page_size, pte_index,
+// };
 use crate::{
     mm::{
-        PageProperty, Vaddr,
+        /* PageProperty, Vaddr, */
         frame::{Frame, meta::AnyFrameMeta},
-        page_table::is_valid_range,
+        /* page_table::is_valid_range, */
     },
     task::atomic_mode::InAtomicMode,
 };
@@ -580,8 +575,9 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
 
                     proof {
                         let idx = frame_to_index(pa);
-                        old(regions).lemma_contains_valid_frame_paddr(pa);
-                        assert(old(regions).contains(idx));
+                        if raw_permission is Some {
+                            old(regions).lemma_contains_valid_frame_paddr(pa);
+                        }
                         if C::item_into_raw(item).3@ is Some && regions.ref_count(idx)
                             >= REF_COUNT_MAX {
                             assert(regions.contains(idx));
@@ -627,10 +623,12 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                     e.inv() && e.metaregion_sound(*old(regions)) implies e.metaregion_sound(
                     *regions,
                 ) by {
-                    if e.is_node() || e.is_frame() {
+                    if e.is_node() || (e.is_frame() && e.frame_is_tracked()) {
                         regions.lemma_contains_valid_frame_paddr(e.meta_slot_paddr().unwrap());
                     }
-                    if e.is_frame() {
+                    if e.is_frame() && !e.frame_is_tracked() {
+                        e.lemma_untracked_frame_metaregion_sound(*regions);
+                    } else if e.is_frame() {
                         let paddr = e.frame().mapped_pa;
                         let idx = frame_to_index(paddr);
                         C::lemma_perm_well_formed_with_region_preserved(
@@ -833,10 +831,6 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             C::lemma_paging_consts_properties();
             C::lemma_page_table_config_constant_properties();
         }
-        proof {
-            C::lemma_paging_consts_properties();
-            C::lemma_page_table_config_constant_properties();
-        }
         assert_eq!(len % C::BASE_PAGE_SIZE, 0);
         proof {
             // Connects the configured page size to the global `PAGE_SIZE` used below.
@@ -844,7 +838,6 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             assert(len % PAGE_SIZE == 0);
         }
 
-        // [FIXED] BUG FOUND BY FV: `self.va + len` could overflow. https://github.com/asterinas/asterinas/issues/3159
         assert!(
             len <= self.barrier_va.end - self.va,
             "len exceeds remaining cursor range"
@@ -1548,10 +1541,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             C::lemma_page_table_config_constant_properties();
             owner0.lemma_va_plus_page_size_no_overflow(start_level);
             lemma_page_size_ge_base::<C>(start_level);
-            vstd_extra::arithmetic::lemma_nat_align_down_sound(
-                va as nat,
-                page_size::<C>(start_level) as nat,
-            );
+            lemma_nat_align_down_sound(va as nat, page_size::<C>(start_level) as nat);
             vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(
                 nat_align_down(va as nat, page_size::<C>(start_level) as nat) as int,
                 page_size::<C>(start_level) as int,
@@ -2545,9 +2535,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
 
                     proof {
                         lemma_page_size_monotone::<C>(self.0.level, level_pre_pt);
-                        crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_page_size_ge_base::<
-                            C,
-                        >(level_pre_pt);
+                        lemma_page_size_ge_base::<C>(level_pre_pt);
                         owner0.view_preserves_inv();
                         owner0@.lemma_split_while_huge_compose(
                             page_size::<C>(level_pre_pt),
@@ -2686,9 +2674,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                         };
 
                         lemma_page_size_monotone::<C>(self.0.level, level_pre_none);
-                        crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_page_size_ge_base::<
-                            C,
-                        >(level_pre_none);
+                        lemma_page_size_ge_base::<C>(level_pre_none);
                         owner0.view_preserves_inv();
                         owner0@.lemma_split_while_huge_compose(
                             page_size::<C>(level_pre_none),
@@ -2929,10 +2915,6 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             C::lemma_paging_consts_properties();
             C::lemma_page_table_config_constant_properties();
             C::lemma_item_from_raw_roundtrip(item, pa, level, prop, Tracked(raw_permission));
-            lemma_page_size_spec_values::<C>();
-            assert(pa % page_size::<C>(level) == 0 && pa + page_size::<C>(level) <= MAX_PADDR) by {
-                reveal(page_size_spec);
-            };
         }
         assert!(
             level <= C::HIGHEST_TRANSLATION_LEVEL && level <= self.0.guard_level,
@@ -2975,7 +2957,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
 
         let tracked new_owner = owner.continuations.tracked_borrow(
             owner.level - 1,
-        ).tracked_new_child(pa, prop, raw_permission, regions);
+        ).tracked_new_child(pa, prop, raw_permission);
 
         proof {
             let cont = owner1.continuations[owner1.level - 1];
@@ -3021,8 +3003,9 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                     reveal(MetaSlotOwner::vtable_ptr_perm);
                 };
             };
-            regions.lemma_contains_valid_frame_paddr(pa);
-            if raw_permission is None {
+            if raw_permission is Some {
+                regions.lemma_contains_valid_frame_paddr(pa);
+            } else {
                 new_owner.value().lemma_untracked_frame_metaregion_sound(*regions);
             }
             assert(new_owner.value().metaregion_sound(*regions)) by {
@@ -3326,13 +3309,10 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                     reveal(CursorOwner::map_full_tree);
                 };
 
-                assert(regions_pre_remove.slot_owners.contains_key(removed_idx)) by {
-                    reveal(<MetaRegionOwners as Inv>::inv);
-                };
-                assert(regions_pre_remove.slots.contains_key(removed_idx)) by {
-                    reveal(<MetaRegionOwners as Inv>::inv);
-                };
                 if cur_st.value().frame_is_tracked() {
+                    regions_pre_remove.lemma_contains_valid_frame_paddr(
+                        cur_st.value().frame().mapped_pa,
+                    );
                     let tracked mut so_rm = regions.tracked_borrow_mut_slot_owner(
                         cur_st.value().frame().mapped_pa,
                     );
@@ -3609,7 +3589,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
         let tracked mut continuation = owner.continuations.tracked_remove(owner.level - 1);
         let ghost cont0 = continuation;
 
-        let tracked old_child_owner = continuation.tracked_take_child();
+        let tracked mut old_child_owner = continuation.tracked_take_child();
 
         let ghost cont1 = continuation;
         proof {
@@ -3809,7 +3789,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                  */
                 if !C::TOP_LEVEL_CAN_UNMAP && level == C::NR_LEVELS {
                     let _ = ManuallyDrop::new(pt);
-                    vstd::vpanic!("");
+                    panic!("Unmapping shared kernel page table nodes");
                 }
                 // SAFETY: We must have locked this node.
 

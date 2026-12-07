@@ -13,13 +13,15 @@
 //! in the builder.
 #![feature(proc_macro_hygiene)]
 
+#[macro_use]
+extern crate ostd_pod;
+
 pub mod encoder;
 mod mapping;
 mod pe_header;
 
 use vstd::{prelude::*, std_specs::iter::IteratorSpec};
 use vstd_extra::{
-    assert_eq,
     external::xmas_elf::{
         elf_parse_no_unwind, elf_parse_result, elf_program_headers, elf_program_headers_readable,
         elf_section_lookup, program_load_bytes, program_load_data_readable, section_data_readable,

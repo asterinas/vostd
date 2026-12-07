@@ -46,11 +46,15 @@ pub mod segment;
 pub mod unique;
 pub mod untyped;
 
+/*#[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
+pub(crate) mod unaccepted;*/
+
 mod frame_ref;
 pub use frame_ref::FrameRef;
 
-#[cfg(ktest)]
+/* #[cfg(ktest)] */
 mod test;
+pub use test::{MockFrameMeta, MockUFrameMeta};
 
 use crate::specs::{
     arch::*,
@@ -58,7 +62,6 @@ use crate::specs::{
 };
 
 use crate::mm::{
-    MAX_PADDR,
     frame::meta::{
         META_SLOT_SIZE, REF_COUNT_MAX, REF_COUNT_UNIQUE,
         mapping::{frame_to_meta, meta_to_frame},
@@ -448,6 +451,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> Frame<M> {
             self.inv(),
         ensures
             res.slot_vaddr() == self.slot_vaddr(),
+            res@.slot_perm() == self.slot_perm(),
             res.inv(),
             res.frac_metadata_perm() == self.frac_metadata_perm(),
             MetaSlot::perms_related(res@.slot_perm(), self.metadata_perm()),
@@ -486,6 +490,8 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> Frame<M> {
         ensures
             r == self.start_paddr_spec(),
             raw_permission@.inv(),
+            raw_permission@.slot_perm == self.tracked_slot_perm@,
+            raw_permission@.metadata_perm == self.frac_metadata_perm(),
     )]
     pub(in crate::mm) fn into_raw(mut self) -> Paddr {
         broadcast use group_page_meta;

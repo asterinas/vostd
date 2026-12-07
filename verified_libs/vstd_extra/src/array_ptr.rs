@@ -20,7 +20,7 @@ pub struct ArrayPtr<V, const N: usize> {
 #[verifier::external_body]
 #[verifier::accept_recursive_types(V)]
 pub tracked struct PointsToArray<V, const N: usize> {
-    phantom: core::marker::PhantomData<[V; N]>,
+    phantom: PhantomData<[V; N]>,
     no_copy: NoCopy,
 }
 
@@ -522,12 +522,10 @@ impl<V, const N: usize> ArrayPtr<V, N> {
             perm.is_pptr(*self),
             self.index < N,
         ensures
-            res.addr() == self.addr.wrapping_add(
-                self.index.wrapping_mul(core::mem::size_of::<V>()),
-            ),
+            res.addr() == self.addr.wrapping_add(self.index.wrapping_mul(size_of::<V>())),
     {
         raw_ptr::with_exposed_provenance(
-            self.addr.wrapping_add(self.index.wrapping_mul(core::mem::size_of::<V>())),
+            self.addr.wrapping_add(self.index.wrapping_mul(size_of::<V>())),
             Tracked(perm.exposed),
         )
     }
@@ -598,7 +596,7 @@ impl<V, const N: usize> ArrayPtr<V, N> {
             forall|i: int|
                 0 <= i < N ==> #[trigger] perm@.opt_value()[i] == raw_ptr::MemContents::Init(dft),
     {
-        let (p, Tracked(perm)) = ArrayPtr::empty();
+        let (p, Tracked(mut perm)) = ArrayPtr::empty();
         proof {
             assert(perm.wf());
             assert(perm.is_pptr(p));
@@ -614,10 +612,10 @@ impl<V, const N: usize> ArrayPtr<V, N> {
             perm.is_pptr(self),
             perm.is_uninit_all(),
     {
-        if core::mem::size_of::<[V; N]>() == 0 {
+        if size_of::<[V; N]>() == 0 {
             return;
         }
-        assert(core::mem::size_of::<[V; N]>() > 0);
+        assert(size_of::<[V; N]>() > 0);
         let ptr: *mut u8 = raw_ptr::with_exposed_provenance(self.addr, Tracked(perm.exposed));
         let tracked PointsTo { points_to, dealloc: dea, exposed } = perm;
 
@@ -634,8 +632,8 @@ impl<V, const N: usize> ArrayPtr<V, N> {
 
         raw_ptr::deallocate(
             ptr,
-            core::mem::size_of::<[V; N]>(),
-            core::mem::align_of::<[V; N]>(),
+            size_of::<[V; N]>(),
+            align_of::<[V; N]>(),
             Tracked(perm_raw),
             Tracked(dea.tracked_unwrap()),
         );

@@ -3,9 +3,10 @@
 //! as well as extending [Verus standard library(vstd)](https://verus-lang.github.io/verus/verusdoc/vstd) with additional functionality.
 #![no_std]
 #![feature(sized_hierarchy)]
+#![feature(min_specialization)]
 #![feature(btree_cursors)]
 #![feature(proc_macro_hygiene)]
-#![cfg_attr(verus_keep_ghost, feature(allocator_ext, panic_internals))]
+#![cfg_attr(verus_keep_ghost, feature(allocator_ext))]
 #![allow(non_snake_case)]
 #![allow(unused_parens)]
 #![allow(unused_braces)]
@@ -36,8 +37,6 @@ pub mod resource;
 #[cfg(feature = "irc11")]
 pub mod scheduler_thread_view;
 
-#[macro_use]
-pub mod trans_macros;
 pub mod map_extra;
 
 pub mod prelude;
