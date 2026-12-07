@@ -3,10 +3,8 @@
 use vstd::{prelude::*, set_lib::FiniteRange};
 use vstd_extra::{
     arithmetic::nat_align_down,
-    assert,
     cast_ptr::Repr,
     ownership::{InvView, OwnerOf},
-    panic::allowed_to_panic_if,
     prelude::Inv,
 };
 
@@ -18,10 +16,7 @@ use crate::specs::{
             meta_owners::{MetaSlotStorage, PageUsage},
             meta_region_owners::MetaRegionOwners,
         },
-        page_table::{
-            cursor::{CursorOwner, CursorView},
-            is_valid_range_spec, *,
-        },
+        page_table::*,
     },
 };
 
@@ -46,7 +41,7 @@ use super::{
 };
 use crate::{
     mm::{
-        PAGE_SIZE, Paddr, Vaddr,
+        /* PAGE_SIZE, */ Paddr, Vaddr,
         frame::{Frame, meta::AnyFrameMeta},
         kspace::{KernelPtConfig, MappedItem},
         page_prop::PageProperty,
@@ -110,6 +105,8 @@ pub open spec fn frame_entry_wf<T: AnyFrameMeta + Repr<MetaSlotStorage>>(
     let (pa, level, prop_from_item, _perm) = KernelPtConfig::item_into_raw(item);
     &&& frame.inv()
     &&& !prop.flags.contains(crate::mm::page_prop::PageFlags::AVAIL1)
+    &&& <crate::arch::mm::PageTableEntry as crate::mm::page_table::PageTableEntryTrait>::new_page_req(
+    pa, level, prop_from_item)
     &&& (entry_owner.is_absent() || Child::Frame(pa, level, prop_from_item).wf(entry_owner))
 }
 
@@ -129,7 +126,7 @@ pub uninterp spec fn kvirt_alloc_oom_condition(size: usize) -> bool;
 
 #[verus_verify]
 impl RangeAllocator {
-    pub const fn new(_r: core::ops::Range<Vaddr>) -> Self {
+    pub const fn new(_r: Range<Vaddr>) -> Self {
         Self
     }
 
@@ -139,7 +136,7 @@ impl RangeAllocator {
             res == kvirt_alloc_spec(size),
             res is Err == kvirt_alloc_oom_condition(size),
     )]
-    pub fn alloc(&self, size: usize) -> Result<core::ops::Range<Vaddr>, RangeAllocError> {
+    pub fn alloc(&self, size: usize) -> Result<Range<Vaddr>, RangeAllocError> {
         unimplemented!()
     }
 }
@@ -147,7 +144,7 @@ impl RangeAllocator {
 exec static KVIRT_AREA_ALLOCATOR: RangeAllocator = RangeAllocator::new(VMALLOC_VADDR_RANGE);
 
 /// Total size (in bytes) of the pages `elems[from..to]`.
-pub open spec fn sum_page_sizes_spec(elems: Seq<(Paddr, u8)>, from: int, to: int) -> nat
+pub(crate) open spec fn sum_page_sizes_spec(elems: Seq<(Paddr, u8)>, from: int, to: int) -> nat
     decreases (to - from),
     when from <= to
 {
@@ -246,14 +243,11 @@ pub(crate) fn get_kernel_page_table<'rcu>() -> &'static PageTable<KernelPtConfig
 }
 
 // Axiomatized spec for alloc - cannot read exec static in proof mode.
-pub uninterp spec fn kvirt_alloc_spec(size: usize) -> Result<
-    core::ops::Range<Vaddr>,
-    RangeAllocError,
->;
+pub uninterp spec fn kvirt_alloc_spec(size: usize) -> Result<Range<Vaddr>, RangeAllocError>;
 
-pub axiom fn axiom_kvirt_alloc_range_bounds(area_size: usize, r: core::ops::Range<Vaddr>)
+pub axiom fn axiom_kvirt_alloc_range_bounds(area_size: usize, r: Range<Vaddr>)
     ensures
-        kvirt_alloc_spec(area_size) == Ok::<core::ops::Range<Vaddr>, RangeAllocError>(r) ==> {
+        kvirt_alloc_spec(area_size) == Ok::<Range<Vaddr>, RangeAllocError>(r) ==> {
             &&& KERNEL_BASE_VADDR <= r.start <= r.end <= FRAME_METADATA_BASE_VADDR
             &&& r.end - r.start == area_size
             &&& r.start % PAGE_SIZE == 0
@@ -263,7 +257,7 @@ pub axiom fn axiom_kvirt_alloc_range_bounds(area_size: usize, r: core::ops::Rang
 ;
 
 /// Aligned ranges within the kernel page table's managed bounds are valid for KernelPtConfig.
-pub proof fn lemma_kernel_range_valid(r: core::ops::Range<Vaddr>)
+pub(crate) proof fn lemma_kernel_range_valid(r: Range<Vaddr>)
     requires
         page_table_managed_start_spec::<KernelPtConfig>() <= r.start < r.end <= KERNEL_END_VADDR,
         r.start % PAGE_SIZE == 0,
@@ -392,10 +386,9 @@ impl KVirtArea {
             old(regions).inv(),
             owner.pt_owner.metaregion_sound(*old(regions)),
             owner.pt_owner.0.value().node().relate_guard(root_guard),
-            allowed_to_panic_if(self.query_panic_condition(owner, addr, *old(regions))),
+            !self.query_panic_condition(owner, addr, *old(regions)),
         ensures
             final(regions).inv(),
-            !self.query_panic_condition(owner, addr, *old(regions)),
             res matches Some(item) ==> {
                 let view = owner.cursor_view_at(addr);
                 &&& view.present()
@@ -404,7 +397,7 @@ impl KVirtArea {
             owner.cursor_view_at(addr).present() ==> res is Some,
     )]
     #[verifier::spinoff_prover]
-    pub fn query(&self, addr: Vaddr) -> Option<super::MappedItem> {
+    pub fn query(&self, addr: Vaddr) -> Option<MappedItem> {
         use align_ext::AlignExt;
 
         assert!(self.start() <= addr && self.end() >= addr);
@@ -450,12 +443,8 @@ impl KVirtArea {
         cursor.query()).unwrap().1
     }
 
-    /// Caller-precludable *bounds* panic condition for [`Self::map_frames`]:
-    /// alignment + capacity. These are the documented `# Panics` bullets
-    /// that callers can always satisfy (and are required to). The
-    /// allocator-OOM disjunct is split out into
-    /// [`Self::map_frames_panic_condition`] (the full predicate) since OOM
-    /// is uninterpreted and typically not precludable by callers.
+    /// Alignment and capacity checks for [`Self::map_frames`].
+    /// The mapping loop uses these bounds after allocation succeeds.
     pub open spec fn map_frames_bounds_panic_condition(
         area_size: usize,
         map_offset: usize,
@@ -467,9 +456,7 @@ impl KVirtArea {
         ||| map_offset + n_frames * PAGE_SIZE > area_size
     }
 
-    /// Full panic condition for [`Self::map_frames`] = bounds OR OOM.
-    /// Used in `ensures` to give callers a single negation guarantee on
-    /// the success path.
+    /// Panic condition for [`Self::map_frames`], including allocation failure.
     pub open spec fn map_frames_panic_condition(
         area_size: usize,
         map_offset: usize,
@@ -498,8 +485,7 @@ impl KVirtArea {
              Tracked(guards): Tracked<&mut Guards>,
         requires
             !prop.flags.contains(crate::mm::page_prop::PageFlags::AVAIL1),
-            !Self::map_frames_bounds_panic_condition(area_size, map_offset, frames.len()),
-            allowed_to_panic_if(kvirt_alloc_oom_condition(area_size)),
+            !Self::map_frames_panic_condition(area_size, map_offset, frames.len()),
             old(regions).inv(),
             owner.inv(),
             owner.pt_owner.metaregion_sound(*old(regions)),
@@ -527,7 +513,6 @@ impl KVirtArea {
         ensures
             final(regions).inv(),
             res.inv(),
-            !Self::map_frames_panic_condition(area_size, map_offset, frames.len()),
     )]
     #[verifier::spinoff_prover]
     #[allow(private_interfaces)]
@@ -577,7 +562,7 @@ impl KVirtArea {
         let cursor_res = page_table.cursor_mut(&preempt_guard, &cursor_range);
 
         assert!(cursor_res.is_ok());
-        let (mut cursor, Tracked(cursor_owner)) = cursor_res.unwrap();
+        let (mut cursor, Tracked(mut cursor_owner)) = cursor_res.unwrap();
 
         proof {
             CursorMut::<'a, KernelPtConfig>::lemma_all_item_slots_preserved(
@@ -588,15 +573,7 @@ impl KVirtArea {
         for frame in it: frames.into_iter()
             invariant
                 cursor.0.invariants(cursor_owner, *regions, *guards),
-                // Carry the conditional no-panic guarantee through each iteration.
-                allowed_to_panic_if(
-                    Self::map_frames_bounds_panic_condition(area_size, map_offset, frames.len()),
-                ),
-                // Cursor VA tracking (purely structural — no bounds).
-                // Lets the per-iter capacity assert below chain a
-                // `cursor.va >= barrier ⟹ map_offset + frames.len()*PAGE
-                // > area_size` derivation that fires `map_frames_bounds_panic_condition`'s
-                // capacity disjunct, so the invariant permits the panic.
+                !Self::map_frames_bounds_panic_condition(area_size, map_offset, frames.len()),
                 it.seq().len() == frames.len(),
                 0 <= it.index() <= frames.len(),
                 cursor.0.barrier_va.start == range.start + map_offset,
@@ -729,19 +706,6 @@ impl KVirtArea {
         ||| kvirt_alloc_oom_condition(area_size)
     }
 
-    /// Slot availability for untracked mappings; no counted ownership is required.
-    pub open spec fn untracked_range_slots_in_regions(
-        pa_range: &Range<Paddr>,
-        regions: MetaRegionOwners,
-    ) -> bool {
-        &&& pa_range.end <= MAX_PADDR
-        &&& forall|pa: Paddr|
-            #![trigger frame_to_index(pa)]
-            pa_range.start <= pa < pa_range.end && pa % PAGE_SIZE == 0 ==> regions.contains(
-                frame_to_index(pa),
-            )
-    }
-
     /// Creates a kernel virtual area and maps untracked frames into it.
     ///
     /// The created virtual area will have a size of `area_size`, and the
@@ -772,15 +736,14 @@ impl KVirtArea {
             forall|level: PagingLevel|
                 2 <= level <= KernelPtConfig::HIGHEST_TRANSLATION_LEVEL ==>
                     pa_range.end - pa_range.start != page_size::<PagingConsts>(level),
-            allowed_to_panic_if(pa_range.end - pa_range.start >= page_size::<PagingConsts>(2)),
+            pa_range.end - pa_range.start < page_size::<PagingConsts>(2),
             !prop.flags.contains(crate::mm::page_prop::PageFlags::AVAIL1),
-            !Self::map_untracked_frames_bounds_panic_condition(area_size, map_offset, &pa_range),
-            allowed_to_panic_if(kvirt_alloc_oom_condition(area_size)),
+            !Self::map_untracked_frames_panic_condition(area_size, map_offset, &pa_range),
             old(regions).inv(),
             owner.inv(),
             owner.pt_owner.metaregion_sound(*old(regions)),
             owner.pt_owner.0.value().node().relate_guard(root_guard),
-            Self::untracked_range_slots_in_regions(&pa_range, *old(regions)),
+            pa_range.start < pa_range.end ==> pa_range.end <= CurrentArch::ARCH_MAX_PADDR,
             forall|pa: Paddr, level: PagingLevel|
                 1 <= level <= KernelPtConfig::HIGHEST_TRANSLATION_LEVEL ==>
                 #[trigger]
@@ -792,7 +755,6 @@ impl KVirtArea {
         ensures
             final(regions).inv(),
             res.inv(),
-            !Self::map_untracked_frames_panic_condition(area_size, map_offset, &pa_range),
     )]
     #[verifier::spinoff_prover]
     #[allow(private_interfaces)]
@@ -833,7 +795,7 @@ impl KVirtArea {
             #[verus_spec(with Tracked(owner.pt_owner), Ghost(root_guard), Tracked(regions), Tracked(guards))]
             let cursor_res = page_table.cursor_mut(&preempt_guard, &va_range);
 
-            let (mut cursor, Tracked(cursor_owner)) = cursor_res.unwrap();
+            let (mut cursor, Tracked(mut cursor_owner)) = cursor_res.unwrap();
 
             let pages = collect_largest_pages(va_range.start, pa_range.start, len);
 
@@ -842,7 +804,7 @@ impl KVirtArea {
                     forall|level: PagingLevel|
                         2 <= level <= KernelPtConfig::HIGHEST_TRANSLATION_LEVEL ==> len
                             != page_size::<PagingConsts>(level),
-                    allowed_to_panic_if(len >= page_size::<PagingConsts>(2)),
+                    len < page_size::<PagingConsts>(2),
                     !prop.flags.contains(crate::mm::page_prop::PageFlags::AVAIL1),
                     forall|pa: Paddr, level: PagingLevel|
                         1 <= level <= KernelPtConfig::HIGHEST_TRANSLATION_LEVEL
@@ -877,13 +839,7 @@ impl KVirtArea {
                     cursor.0.barrier_va.start == va_range.start,
                     cursor.0.barrier_va.end == va_range.start + len,
                     pa_range.end == pa_range.start + len,
-                    pa_range.end <= MAX_PADDR,
-                    forall|pa: Paddr|
-                        #![trigger frame_to_index(pa)]
-                        pa_range.start <= pa < pa_range.end && pa % PAGE_SIZE == 0 ==> {
-                            let idx = frame_to_index(pa);
-                            &&& regions.contains(idx)
-                        },
+                    pa_range.end <= CurrentArch::ARCH_MAX_PADDR,
             {
                 let pos: Ghost<int> = Ghost(it.index() as int);
 
@@ -909,8 +865,6 @@ impl KVirtArea {
                 }
 
                 // SAFETY: The caller of `map_untracked_frames` has ensured the safety of this mapping.
-                // `item_slot_in_regions` for the current `(pa, level)` follows from the
-                // loop invariant's per-PA slot facts, instantiated at the current `pa`.
                 proof {
                     assert(cursor.item_wf(item, entry_owner)) by {
                         reveal(<CursorOwner<KernelPtConfig> as Inv>::inv);

@@ -15,10 +15,17 @@ below; if a rule named below no longer exists on the page, drop it. `proof-patte
 records recurring VOSTD proof shapes as supporting examples, not mandatory rules — never
 report a finding merely because the code diverges from a pattern.
 
+Read the assigned sections of `references/structural-sweeps.md` using the
+absolute path supplied in the pass prompt for operational checks. Maintainability
+owns helper consumers, localization, placement, imports, naming, modes and
+executable preservation; proof engineering owns semantic reuse, tracked-state
+and quantifier checks. Use available source evidence and record incomplete searches.
+
 **Concerns, in order:**
 
-1. Take the page's current rule list as your checklist; clear every rule with a finding
-   or an explicit compliance note citing line references.
+1. Take the available page's current rule list as your checklist. Record findings,
+   supported compliance, or unresolved checks using the supplied Evidence contract.
+   A missing page or unfinished check does not establish compliance or inapplicability.
 2. Contract-completeness sweep (`complete-external-contracts`). Enumerate every trusted
    external specification the proof relies on (imports from `vstd_extra::external`, and
    non-`pub` vstd items the proof unfolds). For each, check against the exact dependency
@@ -26,7 +33,7 @@ report a finding merely because the code diverges from a pattern.
    direction of each axiom and spec impl actually supplies the direction the proof needs
    (a missing converse is a gap); preconditions, postconditions, well-formedness, and
    panic/`no_unwind` claims match what the spec promises, with documented panic conditions
-   excluded by explicit preconditions rather than a bare `may_panic`; closure-driven
+   excluded by explicit preconditions under vstd's default panic configuration. Closure-driven
    adapters require the closure's per-element preconditions only where invoked and promise
    neither termination nor `no_unwind` unless the contract requires the closure to
    terminate and not panic; size bounds use the library's real representation limits

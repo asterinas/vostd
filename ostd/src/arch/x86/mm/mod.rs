@@ -2,11 +2,9 @@
 #![expect(dead_code)]
 
 use vstd::{arithmetic::power2::*, prelude::*};
-use vstd_extra::{
-    panic::{allowed_to_panic_if, panic_diverge},
-    prelude::*,
-};
+use vstd_extra::prelude::*;
 
+use crate::specs::arch::{ArchAddressSpaceModel, CurrentArch};
 use crate::mm::MAX_NR_LEVELS;
 
 use alloc::fmt;
@@ -66,22 +64,15 @@ pub const VA_SIGN_EXT: bool = true;
 pub struct PagingConsts {}
 
 impl PagingConstsTrait for PagingConsts {
-    // Work around verus! dropping `open` on trait associated constants.
-    #[verus::internal(open)]
-    const BASE_PAGE_SIZE: usize = 4096;
-    #[verus::internal(open)]
-    const NR_LEVELS: PagingLevel = 4;
-    #[verus::internal(open)]
-    const ADDRESS_WIDTH: usize = 48;
-    #[verus::internal(open)]
-    const VA_SIGN_EXT: bool = true;
-    #[verus::internal(open)]
-    const HIGHEST_TRANSLATION_LEVEL: PagingLevel = 2;
+    open const BASE_PAGE_SIZE: usize = 4096;
+    open const NR_LEVELS: PagingLevel = 4;
+    open const ADDRESS_WIDTH: usize = 48;
+    open const VA_SIGN_EXT: bool = true;
+    open const HIGHEST_TRANSLATION_LEVEL: PagingLevel = 2;
     /* Verus rejects the size_of call in a trait associated constant initializer.
      * Origin Rust: const PTE_SIZE: usize = core::mem::size_of::<PageTableEntry>();
      */
-    #[verus::internal(open)]
-    const PTE_SIZE: usize = PTE_SIZE;
+    open const PTE_SIZE: usize = PTE_SIZE;
 
     proof fn lemma_paging_consts_requirements()
     {
@@ -104,7 +95,7 @@ impl PagingConstsTrait for PagingConsts {
     }
 }
 
-pub proof fn lemma_nr_subpage_per_huge_eq_nr_entries()
+pub(crate) proof fn lemma_nr_subpage_per_huge_eq_nr_entries()
     ensures
         crate::mm::nr_subpage_per_huge::<PagingConsts>() == NR_ENTRIES,
 {
@@ -114,7 +105,7 @@ pub proof fn lemma_nr_subpage_per_huge_eq_nr_entries()
 }
 
 bitflags::bitflags! {
-    #[derive(Pod)]
+    #[derive(Clone, Copy, Debug)]
     #[repr(C)]
     /// Possible flags for a page table entry.
     pub struct PageTableFlags: usize {
@@ -154,6 +145,13 @@ bitflags::bitflags! {
         const NO_EXECUTE =      1 << 63;
     }
 }
+
+/* The flags macro's backing type does not implement `Pod`.
+ * Origin Rust: #[derive(Pod)]
+ * SAFETY: The C-layout struct contains a single transparent `usize` wrapper,
+ * with no padding or invalid bit patterns.
+ */
+unsafe impl Pod for PageTableFlags {}
 
 verus! {
 
@@ -210,9 +208,9 @@ global layout PageTableEntry is size == 8, align == 8;
 impl PageTableEntry {
     pub proof fn lemma_layout()
         ensures
-            core::mem::size_of::<PageTableEntry>() == 8,
-            core::mem::align_of::<PageTableEntry>() == 8,
-            core::mem::size_of::<PageTableEntry>() % core::mem::align_of::<PageTableEntry>() == 0,
+            size_of::<PageTableEntry>() == 8,
+            align_of::<PageTableEntry>() == 8,
+            size_of::<PageTableEntry>() % align_of::<PageTableEntry>() == 0,
     {
         broadcast use VERUS_layout_of_PageTableEntry;
     }
@@ -325,9 +323,7 @@ impl PageTableEntryTrait for PageTableEntry {
     open spec fn new_page_req(paddr: Paddr, _level: PagingLevel, prop: PageProperty) -> bool {
         &&& prop.inv()
         &&& prop.flags.bits() & PageFlags::R.bits() == PageFlags::R.bits()
-        &&& allowed_to_panic_if(
-            !(prop.cache is Writeback || prop.cache is Writethrough || prop.cache is Uncacheable),
-        )
+        &&& (prop.cache is Writeback || prop.cache is Writethrough || prop.cache is Uncacheable)
     }
 
     fn new_page(paddr: Paddr, _level: PagingLevel, prop: PageProperty) -> Self {
@@ -340,7 +336,7 @@ impl PageTableEntryTrait for PageTableEntry {
                 == paddr & Self::PHYS_ADDR_MASK) by (bit_vector)
                 requires
                     flags == PageTableFlags::HUGE.bits();
-            assert(paddr < MAX_PADDR ==> (paddr & Self::PHYS_ADDR_MASK | flags)
+            assert(paddr < CurrentArch::ARCH_MAX_PADDR ==> (paddr & Self::PHYS_ADDR_MASK | flags)
                 & Self::PHYS_ADDR_MASK == paddr & !((PAGE_SIZE - 1) as usize))
                 by (bit_vector)
                 requires
@@ -432,9 +428,7 @@ impl PageTableEntryTrait for PageTableEntry {
     open spec fn set_prop_req(self, prop: PageProperty) -> bool {
         &&& prop.inv()
         &&& prop.flags.bits() & PageFlags::R.bits() == PageFlags::R.bits()
-        &&& allowed_to_panic_if(
-            !(prop.cache is Writeback || prop.cache is Writethrough || prop.cache is Uncacheable),
-        )
+        &&& (prop.cache is Writeback || prop.cache is Writethrough || prop.cache is Uncacheable)
     }
 
     fn set_prop(&mut self, prop: PageProperty)
@@ -517,8 +511,7 @@ impl PageTableEntryTrait for PageTableEntry {
                 flags |= PageTableFlags::NO_CACHE.bits();
             },
             _ => {
-                //panic!("unsupported cache policy");
-                panic_diverge();
+                panic!("unsupported cache policy");
             },
         }
         proof {
@@ -600,9 +593,9 @@ impl PageTableEntryTrait for PageTableEntry {
             Self::new_page_req(paddr, level, prop) && (prop.cache is Writeback
                 || prop.cache is Writethrough || prop.cache is Uncacheable) implies {
                 &&& Self::new_page(paddr, level, prop).is_present()
-                &&& (paddr < MAX_PADDR ==> Self::new_page(paddr, level, prop).paddr() == paddr
+                &&& (paddr < CurrentArch::ARCH_MAX_PADDR ==> Self::new_page(paddr, level, prop).paddr() == paddr
                     & !((PAGE_SIZE - 1) as usize))
-                &&& (paddr < MAX_PADDR && paddr % PAGE_SIZE == 0 ==> Self::new_page(
+                &&& (paddr < CurrentArch::ARCH_MAX_PADDR && paddr % PAGE_SIZE == 0 ==> Self::new_page(
                     paddr,
                     level,
                     prop,
@@ -620,13 +613,13 @@ impl PageTableEntryTrait for PageTableEntry {
                 requires
                     raw == (paddr & 0xF_FFFF_FFFF_F000usize | 0x80usize),
                     Self::PHYS_ADDR_MASK == 0xF_FFFF_FFFF_F000usize;
-            assert(paddr < MAX_PADDR ==> raw & Self::PHYS_ADDR_MASK == paddr & !((PAGE_SIZE
+            assert(paddr < CurrentArch::ARCH_MAX_PADDR ==> raw & Self::PHYS_ADDR_MASK == paddr & !((PAGE_SIZE
                 - 1) as usize)) by (bit_vector)
                 requires
                     raw == (paddr & 0xF_FFFF_FFFF_F000usize | 0x80usize),
                     Self::PHYS_ADDR_MASK == 0xF_FFFF_FFFF_F000usize,
                     PAGE_SIZE == 4096usize,
-                    MAX_PADDR == 0x8000_0000usize;
+                    CurrentArch::ARCH_MAX_PADDR == 0x10000000000000usize;
             assert(raw & PageTableFlags::HUGE.bits() != 0) by (bit_vector)
                 requires
                     raw == (paddr & 0xF_FFFF_FFFF_F000usize | 0x80usize),
@@ -778,6 +771,7 @@ proof fn lemma_auxiliary_bit_properties(addr: usize)
     ensures
         addr % PAGE_SIZE == 0 ==> addr == (addr & !((PAGE_SIZE - 1) as usize)),
         (addr & PageTableEntry::PHYS_ADDR_MASK) % PAGE_SIZE == 0,
+        (addr & PageTableEntry::PHYS_ADDR_MASK) < CurrentArch::ARCH_MAX_PADDR,
         addr < MAX_PADDR ==> (addr & PageTableEntry::PHYS_ADDR_MASK) < MAX_PADDR,
 {
 }

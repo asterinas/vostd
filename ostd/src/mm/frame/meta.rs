@@ -85,7 +85,6 @@ use vstd::{
 use vstd_extra::{
     cast_ptr::{Repr, ReprPtr},
     ownership::*,
-    panic::{allowed_to_panic_if, panic_diverge},
     prelude::*,
     raw_ptr::{ExposedPointsTo, ptr_from_addr, ptr_ref},
     sum::Sum,
@@ -103,7 +102,7 @@ use core::{
     fmt::Debug,
     marker::PhantomData,
     mem::{ManuallyDrop, MaybeUninit},
-    result::Result,
+    /* result::Result, */
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -270,7 +269,7 @@ Send + Sync {
     spec fn vtable_ptr(&self) -> usize where Self: Sized;
 }
 
-/*/// Makes a structure usable as a frame metadata.
+/// Makes a structure usable as a frame metadata.
 #[macro_export]
 macro_rules! impl_frame_meta_for {
     // Implement without specifying the drop behavior.
@@ -287,7 +286,7 @@ macro_rules! impl_frame_meta_for {
     };
 }
 
-pub use impl_frame_meta_for;*/
+pub use impl_frame_meta_for;
 
 /// The error type for getting the frame from a physical address.
 #[derive(Debug)]
@@ -336,7 +335,7 @@ pub(super) fn get_slot(paddr: Paddr) -> Result<&'static MetaSlot, GetFrameError>
     if paddr >= super::max_paddr() {
         return Err(GetFrameError::OutOfBound);
     }
-    let vaddr = mapping::frame_to_meta(paddr);
+    let vaddr = frame_to_meta(paddr);
     // Origin Rust: let ptr = vaddr as *mut MetaSlot;
     let ptr = ptr_from_addr(vaddr, Tracked(slot_perm.tracked_borrow()));
 
@@ -457,7 +456,7 @@ impl MetaSlot {
 
         if let Err(err) = last_ref_cnt {
             proof {
-                vstd_extra::auxiliary::axiom_permission_u64_ext_eq(
+                axiom_permission_u64_ext_eq(
                     regions.slot_owner(paddr).ref_count_perm,
                     old(regions).slot_owner(paddr).ref_count_perm,
                 );
@@ -521,7 +520,7 @@ impl MetaSlot {
             -> permission: Tracked<Option<FracMetadataPerm>>,
         requires
             old(regions).inv(),
-            allowed_to_panic_if(valid_frame_paddr(paddr) && old(regions).ref_count(frame_to_index(paddr)) >= REF_COUNT_MAX),
+            !Self::get_from_in_use_panic_condition(paddr, *old(regions)),
         ensures
             final(regions).inv(),
             res matches Ok(ptr) ==> {
@@ -565,7 +564,7 @@ impl MetaSlot {
                 regions.contains(frame_to_index(paddr)),
                 slot == regions.slots[frame_to_index(paddr)].value(),
                 slot_perm == Some(old(regions).slots[frame_to_index(paddr)]),
-                allowed_to_panic_if(old(regions).ref_count(frame_to_index(paddr)) >= REF_COUNT_MAX),
+                !Self::get_from_in_use_panic_condition(paddr, *old(regions)),
         {
             let tracked slot_own = regions.tracked_borrow_mut_slot_owner(paddr);
 
@@ -585,7 +584,7 @@ impl MetaSlot {
                 last_ref_cnt => {
                     if last_ref_cnt >= REF_COUNT_MAX {
                         // See `Self::inc_ref_count` for the explanation.
-                        vstd_extra::panic::panic_diverge();
+                        panic!("");
                     }
                     // Using `Acquire` here to pair with `get_from_unused` or
                     // `<Frame<M> as From<UniqueFrame<M>>>::from` (who must be
@@ -609,7 +608,7 @@ impl MetaSlot {
                         );
                     }
                     proof {
-                        vstd_extra::auxiliary::axiom_permission_u64_ext_eq(
+                        axiom_permission_u64_ext_eq(
                             slot_own.ref_count_perm,
                             old(regions).slot_owner(paddr).ref_count_perm,
                         );
@@ -637,10 +636,9 @@ impl MetaSlot {
         requires
             old(rc_perm).is_for(self.ref_count),
             old(rc_perm).value() != REF_COUNT_UNUSED,
-            allowed_to_panic_if(old(rc_perm).value() >= REF_COUNT_MAX),
+            old(rc_perm).value() < REF_COUNT_MAX,
         ensures
             final(rc_perm).value() == old(rc_perm).value() + 1,
-            old(rc_perm).value() < REF_COUNT_MAX,
             final(rc_perm).id() == old(rc_perm).id(),
     )]
     pub(super) unsafe fn inc_ref_count(&self) {
@@ -650,7 +648,7 @@ impl MetaSlot {
             // This follows the same principle as the `Arc::clone` implementation to prevent the
             // reference count from overflowing. See also
             // <https://doc.rust-lang.org/std/sync/struct.Arc.html#method.clone>.
-            panic_diverge();
+            panic!("");
         }
     }
 
@@ -972,17 +970,16 @@ pub(crate) unsafe fn init() -> Segment<MetaPageMeta> {
 
     let meta_page_range = meta_pages..meta_pages + nr_meta_pages * PAGE_SIZE;
 
-    let (range_1, range_2) = allocator::EARLY_ALLOCATOR
+    let early_allocated_ranges = allocator::EARLY_ALLOCATOR
         .lock()
         .as_ref()
         .unwrap()
         .allocated_regions();
-    for r in range_difference(&range_1, &meta_page_range) {
-        let early_seg = Segment::from_unused(r, |_| EarlyAllocatedFrameMeta).unwrap();
-        let _ = ManuallyDrop::new(early_seg);
-    }
-    for r in range_difference(&range_2, &meta_page_range) {
-        let early_seg = Segment::from_unused(r, |_| EarlyAllocatedFrameMeta).unwrap();
+    for range in early_allocated_ranges
+        .iter()
+        .flat_map(|range| range_difference(range, &meta_page_range))
+    {
+        let early_seg = Segment::from_unused(range, |_| EarlyAllocatedFrameMeta).unwrap();
         let _ = ManuallyDrop::new(early_seg);
     }
 

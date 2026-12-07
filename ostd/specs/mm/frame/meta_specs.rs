@@ -45,9 +45,9 @@ impl MetaSlot {
 
     pub proof fn lemma_layout()
         ensures
-            core::mem::size_of::<MetaSlot>() == META_SLOT_SIZE,
+            size_of::<MetaSlot>() == META_SLOT_SIZE,
             vstd::layout::size_of::<MetaSlot>() == META_SLOT_SIZE,
-            core::mem::align_of::<MetaSlot>() == 8,
+            align_of::<MetaSlot>() == 8,
     {
         broadcast use VERUS_layout_of_MetaSlot;
 
@@ -138,6 +138,18 @@ impl MetaSlot {
     pub open spec fn frame_paddr_safety_cond(perm: ExposedPointsTo<MetaSlot>) -> bool {
         &&& FRAME_METADATA_RANGE.start <= perm.addr() < FRAME_METADATA_RANGE.end
         &&& perm.addr() % META_SLOT_SIZE == 0
+    }
+
+    /// Saturated shared counts panic. The unused and unique states return errors.
+    pub open spec fn get_from_in_use_panic_condition(
+        paddr: Paddr,
+        regions: MetaRegionOwners,
+    ) -> bool {
+        let count = regions.ref_count(frame_to_index(paddr));
+        &&& valid_frame_paddr(paddr)
+        &&& count >= REF_COUNT_MAX
+        &&& count != REF_COUNT_UNUSED
+        &&& count != REF_COUNT_UNIQUE
     }
 
     pub open spec fn get_from_in_use_success_spec(

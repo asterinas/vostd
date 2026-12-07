@@ -6,8 +6,8 @@
 //! concurrently. The VM space cursor [`self::Cursor`] is just a wrapper over
 //! the page table cursor, providing efficient, powerful concurrent accesses
 //! to the page table.
-use vstd::{pervasive::arbitrary, prelude::*, vpanic};
-use vstd_extra::{assert, assert_eq, ghost_tree::*, panic::allowed_to_panic_if, prelude::*};
+use vstd::prelude::*;
+use vstd_extra::{ghost_tree::*, prelude::*};
 
 use crate::specs::{
     arch::*,
@@ -20,15 +20,15 @@ use crate::specs::{
             meta_region_owners::MetaRegionOwners,
         },
         io::VmIoOwner,
-        page_table::{cursor::owners::CursorOwner, node::entry_owners::EntryOwner, *},
+        page_table::*,
         tlb::TlbModel,
         virt_mem::{MemView, VirtPtr},
     },
 };
 
 use crate::mm::{
-    KERNEL_VADDR_RANGE, Paddr, PagingConstsTrait, Vaddr, frame::meta::MetaSlot,
-    kspace::KernelPtConfig, page_table::PageTableGuard, page_table::*, tlb::*,
+    KERNEL_VADDR_RANGE, PagingConstsTrait, frame::meta::MetaSlot, kspace::KernelPtConfig,
+    page_table::*, tlb::*,
 };
 
 use crate::sync::RoArc;
@@ -38,16 +38,16 @@ use core::{ops::Range, sync::atomic::Ordering};
 
 use crate::{
     Error,
-    arch::mm::{PAGE_SIZE, PageTableEntry, PagingConsts, current_page_table_paddr},
-    cpu::{AtomicCpuSet, CpuSet, PinCurrentCpu},
+    arch::mm::{PageTableEntry, PagingConsts, current_page_table_paddr},
+    cpu::{AtomicCpuSet, CpuSet /*PinCurrentCpu*/},
     // cpu_local_cell,
     mm::{
         AnyUFrameMeta, Frame, MAX_USERSPACE_VADDR, PageProperty, PagingLevel, UFrame, VmReader,
         VmWriter,
         io::Fallible,
         kspace::KERNEL_PAGE_TABLE,
-        page_table::{self, PageTable, PageTableConfig, PageTableFrag},
-        tlb::{TlbFlushOp, TlbFlusher},
+        page_table::{self /* PageTable, PageTableConfig, PageTableFrag, */},
+        /* tlb::{TlbFlushOp, TlbFlusher}, */
     },
     prelude::*,
     task::{DisabledPreemptGuard, atomic_mode::AsAtomicModeGuard, disable_preempt},
@@ -226,7 +226,6 @@ impl VmSpace {
         requires
             self.pt.relates_owner(owner, *old(regions)),
             owner.0.value().node().relate_guard(root_guard),
-            va.end > 0,
         ensures
             crate::mm::page_table::Cursor::<UserPtConfig>::cursor_new_success_conditions(*va) ==> (r matches Ok(_) && cursor_owner@ matches Some(_)),
             // On the success branch, the returned cursor owner satisfies
@@ -291,7 +290,6 @@ impl VmSpace {
         requires
             self.pt.relates_owner(owner, *old(regions)),
             owner.0.value().node().relate_guard(root_guard),
-            va.end > 0,
         ensures
             crate::mm::page_table::Cursor::<UserPtConfig>::cursor_new_success_conditions(*va) ==> (r matches Ok(_) && cursor_owner@ matches Some(_)),
             // See `cursor` above for the derivation.
@@ -353,8 +351,11 @@ impl VmSpace {
 
     /// Creates a reader to read data from the user space of the current task.
     ///
-    /// Returns [`Err`] if this [`VmSpace`] is not the user space of the current task
-    /// or the `vaddr` and `len` do not represent a valid user space memory range.
+    /// Returns `Err` if this `VmSpace` is not belonged to the user space of the current task
+    /// or the `vaddr` and `len` do not represent a user space memory range.
+    ///
+    /// Users must ensure that no other page table is activated in the current task during the
+    /// lifetime of the created `VmReader`. This guarantees that the `VmReader` can operate correctly.
     ///
     /// # Verified Properties
     /// ## Preconditions
@@ -504,10 +505,9 @@ impl<'rcu> Cursor<'rcu> {
             // the resolved leaf frame when *that specific slot* is
             // saturated — precisely propagated from
             // `Cursor::query_panic_condition`.
-            allowed_to_panic_if(old(self).0.query_panic_condition(*old(owner), *old(regions))),
+            !old(self).0.query_panic_condition(*old(owner), *old(regions)),
         ensures
             final(self).0.invariants(*final(owner), *final(regions), *final(guards)),
-            !old(self).0.query_panic_condition(*old(owner), *old(regions)),
             old(owner).in_barrier_va() ==> r is Ok,
             r matches Ok(state) ==>
                 final(self).0.query_some_condition(*final(owner)) ==>
@@ -556,9 +556,8 @@ impl<'rcu> Cursor<'rcu> {
             Tracked(guards): Tracked<&mut Guards>,
         requires
             old(self).0.invariants(*old(owner), *old(regions), *old(guards)),
-            allowed_to_panic_if(old(self).0.find_next_panic_condition(len)),
-        ensures
             !old(self).0.find_next_panic_condition(len),
+        ensures
             final(self).0.invariants(*final(owner), *final(regions), *final(guards)),
             res is Some ==> {
                 &&& res->0 == final(self).0.va
@@ -571,7 +570,6 @@ impl<'rcu> Cursor<'rcu> {
         self.0.find_next(len)
     }
 
-    // [FIXED] BUG FOUND BY FV: missing panic documentation. https://github.com/asterinas/asterinas/pull/3007
     /// Jumps to the virtual address.
     ///
     /// If the target address is out of the range, this method will return `Err`.
@@ -606,9 +604,8 @@ impl<'rcu> Cursor<'rcu> {
             old(self).0.invariants(*old(owner), *old(regions), *old(guards)),
             // `CursorMut::jump` diverges on a misaligned `va` and may panic
             // in its `pop_level` repositioning ascent.
-            allowed_to_panic_if(old(self).0.jump_panic_condition(va)),
-        ensures
             !old(self).0.jump_panic_condition(va),
+        ensures
             final(self).0.invariants(*final(owner), *final(regions), *final(guards)),
             final(self).0.barrier_va.start <= va < final(self).0.barrier_va.end ==> {
                 &&& res is Ok
@@ -678,10 +675,9 @@ impl<'a> CursorMut<'a> {
             // Out-of-range → graceful `Err`; the sole panic is cloning the
             // resolved leaf frame when *that specific slot* is saturated —
             // precisely propagated from `Cursor::query_panic_condition`.
-            allowed_to_panic_if(old(self).pt_cursor.0.query_panic_condition(*old(owner), *old(regions))),
+            !old(self).pt_cursor.0.query_panic_condition(*old(owner), *old(regions)),
         ensures
             final(self).pt_cursor.0.invariants(*final(owner), *final(regions), *final(guards)),
-            !old(self).pt_cursor.0.query_panic_condition(*old(owner), *old(regions)),
             old(owner).in_barrier_va() ==> res is Ok,
             res matches Ok(state) ==>
                 final(self).pt_cursor.0.query_some_condition(*final(owner)) ==>
@@ -725,9 +721,8 @@ impl<'a> CursorMut<'a> {
             Tracked(guards): Tracked<&mut Guards>,
         requires
             old(self).pt_cursor.0.invariants(*old(owner), *old(regions), *old(guards)),
-            allowed_to_panic_if(old(self).pt_cursor.0.find_next_panic_condition(len)),
-        ensures
             !old(self).pt_cursor.0.find_next_panic_condition(len),
+        ensures
             final(self).pt_cursor.0.invariants(*final(owner), *final(regions), *final(guards)),
             res is Some ==> {
                 &&& res->0 == final(self).pt_cursor.0.va
@@ -740,7 +735,6 @@ impl<'a> CursorMut<'a> {
         self.pt_cursor.find_next(len)
     }
 
-    // [FIXED] BUG FOUND BY FV: missing panic documentation. https://github.com/asterinas/asterinas/pull/3007
     /// Jump to the virtual address.
     ///
     /// This is the same as [`Cursor::jump`].
@@ -777,9 +771,8 @@ impl<'a> CursorMut<'a> {
             old(self).pt_cursor.0.invariants(*old(owner), *old(regions), *old(guards)),
             // `CursorMut::jump` diverges on a misaligned `va` and may panic
             // in its `pop_level` repositioning ascent.
-            allowed_to_panic_if(old(self).pt_cursor.0.jump_panic_condition(va)),
-        ensures
             !old(self).pt_cursor.0.jump_panic_condition(va),
+        ensures
             final(self).pt_cursor.0.invariants(*final(owner), *final(regions), *final(guards)),
             final(self).pt_cursor.0.barrier_va.start <= va < final(self).pt_cursor.0.barrier_va.end ==> {
                 &&& res is Ok
@@ -846,9 +839,8 @@ impl<'a> CursorMut<'a> {
             old(tlb_model).inv(),
             old(self).pt_cursor.0.invariants(*old(cursor_owner), *old(regions), *old(guards)),
             old(self).item_wf(frame, prop, entry_owner, *old(regions)),
-            allowed_to_panic_if(old(self).pt_cursor.map_panic_conditions(MappedItem { frame: frame, prop: prop })),
-        ensures
             !old(self).pt_cursor.map_panic_conditions(MappedItem { frame: frame, prop: prop }),
+        ensures
             final(self).pt_cursor.0.invariants(*final(cursor_owner), *final(regions), *final(guards)),
             old(self).map_item_ensures(
                 frame,
@@ -874,7 +866,6 @@ impl<'a> CursorMut<'a> {
                 //debug_assert_eq!(va, start_va);
                 let old_frame = item.frame;
 
-                #[verus_spec(with Tracked(tlb_model))]
                 self.flusher.issue_tlb_flush_with(
                     TlbFlushOp::Address(start_va),
                     old_frame.into_dyn(),
@@ -886,8 +877,7 @@ impl<'a> CursorMut<'a> {
                 assert(false) by {
                     assert(UserPtConfig::item_into_raw(item).1 == 1);
                 };
-                #[cfg(feature = "allow_panic")]
-                vpanic!("`UFrame` is base page sized but re-mapping out a child PT");
+                panic!("`UFrame` is base page sized but re-mapping out a child PT");
             },
         }
     }
@@ -934,12 +924,11 @@ impl<'a> CursorMut<'a> {
             Tracked(tlb_model): Tracked<&mut TlbModel>,
         requires
             // Large unmaps may clone a removed subtree root before deferred reclamation.
-            allowed_to_panic_if(len >= crate::mm::page_size::<PagingConsts>(2)),
+            len < crate::mm::page_size::<PagingConsts>(2),
             old(self).pt_cursor.0.invariants(*old(cursor_owner), *old(regions), *old(guards)),
             old(tlb_model).inv(),
-            allowed_to_panic_if(old(self).pt_cursor.0.find_next_panic_condition(len)),
-        ensures
             !old(self).pt_cursor.0.find_next_panic_condition(len),
+        ensures
             final(self).pt_cursor.0.invariants(*final(cursor_owner), *final(regions), *final(guards)),
             old(cursor_owner)@.unmap_spec(len, final(cursor_owner)@, r),
             final(tlb_model).inv(),
@@ -976,7 +965,7 @@ impl<'a> CursorMut<'a> {
 
         #[verus_spec(
             invariant
-                allowed_to_panic_if(len >= crate::mm::page_size::<PagingConsts>(2)),
+                len < crate::mm::page_size::<PagingConsts>(2),
                 end_va == start_va + len,
                 self.pt_cursor.0.va % PAGE_SIZE == 0,
                 end_va % PAGE_SIZE == 0,
@@ -990,7 +979,7 @@ impl<'a> CursorMut<'a> {
                 cursor_owner@.mappings == adjusted_base.difference(removed),
                 removed.subset_of(adjusted_base),
                 num_unmapped as nat == removed.len(),
-                crate::specs::mm::page_table::mapping_set_lemmas::wf_mapping_set(adjusted_base),
+                mapping_set_lemmas::wf_mapping_set(adjusted_base),
                 // Everything removed is in the [start, end) range.
                 forall |m: Mapping| #[trigger] removed.contains(m) ==>
                     start_va <= m.va_range.start < end_va,
@@ -1043,9 +1032,7 @@ impl<'a> CursorMut<'a> {
                 // `lemma_view_in_vaddr_range_user` (no longer the generic
                 // axiom), which follows from `cursor_owner.inv()`'s isolation
                 // (borrowed-kernel-half) clause.
-                crate::specs::mm::page_table::cursor::owners::lemma_view_in_vaddr_range_user(
-                    cursor_owner,
-                );
+                lemma_view_in_vaddr_range_user(cursor_owner);
                 lemma_vaddr_range_spec_user();
             }
 
@@ -1094,15 +1081,10 @@ impl<'a> CursorMut<'a> {
                         // via subset; `va_range.end <= 2^47` for every removed
                         // mapping is a loop invariant. Together they give
                         // |removed| < usize::MAX, so num_unmapped + 1 fits.
-                        crate::specs::mm::page_table::mapping_set_lemmas::lemma_wf_subset(
-                            adjusted_base,
-                            removed,
-                        );
-                        crate::specs::mm::page_table::mapping_set_lemmas::lemma_mapping_set_cardinality_fits_usize(
-                        removed);
+                        mapping_set_lemmas::lemma_wf_subset(adjusted_base, removed);
+                        mapping_set_lemmas::lemma_mapping_set_cardinality_fits_usize(removed);
                     }
                     num_unmapped += 1;
-                    #[verus_spec(with Tracked(tlb_model))]
                     self.flusher.issue_tlb_flush_with(TlbFlushOp::Address(va), frame.into_dyn());
                 },
                 PageTableFrag::StrayPageTable { pt, va, len, num_frames } => {
@@ -1123,13 +1105,9 @@ impl<'a> CursorMut<'a> {
                                 }
                             };
                         };
-                        crate::specs::mm::page_table::mapping_set_lemmas::lemma_wf_subset(
-                            old_adjusted,
-                            new_removed,
-                        );
+                        mapping_set_lemmas::lemma_wf_subset(old_adjusted, new_removed);
                         lemma_vaddr_range_spec_user();
-                        crate::specs::mm::page_table::mapping_set_lemmas::lemma_mapping_set_cardinality_fits_usize(
-                        new_removed);
+                        mapping_set_lemmas::lemma_mapping_set_cardinality_fits_usize(new_removed);
                         // |new_removed| = |old_removed| + |subtree| (disjoint).
                         assert(old_removed.disjoint(
                             prev_mappings.filter(
@@ -1163,10 +1141,8 @@ impl<'a> CursorMut<'a> {
                     proof {
                         assert(0x0000_8000_0000_0000usize < KERNEL_VADDR_RANGE.end as usize)
                             by (compute_only);
-                        crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_va_plus_page_size_no_overflow(
-                        va, len);
+                        lemma_va_plus_page_size_no_overflow(va, len);
                     }
-                    #[verus_spec(with Tracked(tlb_model))]
                     self.flusher.issue_tlb_flush_with(TlbFlushOp::Range(va..va + len), pt);
                 },
             }
@@ -1258,10 +1234,7 @@ impl<'a> CursorMut<'a> {
 
                 // Maintain wf_mapping_set(adjusted_base) — only changes in Mapped case.
                 if is_mapped {
-                    crate::specs::mm::page_table::mapping_set_lemmas::lemma_wf_subset(
-                        old_adjusted,
-                        old_removed,
-                    );
+                    mapping_set_lemmas::lemma_wf_subset(old_adjusted, old_removed);
                     assert forall|m: Mapping, n: Mapping| #[trigger]
                         sm.contains(m) && #[trigger] old_removed.contains(n) implies m.va_range.end
                         <= n.va_range.start || n.va_range.end <= m.va_range.start by {
@@ -1277,10 +1250,7 @@ impl<'a> CursorMut<'a> {
                             assert(old_adjusted.contains(p));
                         }
                     };
-                    crate::specs::mm::page_table::mapping_set_lemmas::lemma_wf_union(
-                        sm,
-                        old_removed,
-                    );
+                    mapping_set_lemmas::lemma_wf_union(sm, old_removed);
                 }
                 // Maintain mappings == adjusted_base \ removed.
 
@@ -1363,8 +1333,11 @@ impl<'a> CursorMut<'a> {
                                                 && p.property == orig.property;
                                         assert(orig.inv());
                                         assert(m.inv());
-                                        crate::specs::mm::page_table::mapping_set_lemmas::lemma_sub_mapping_pa_compose(
-                                        m, p, orig);
+                                        mapping_set_lemmas::lemma_sub_mapping_pa_compose(
+                                            m,
+                                            p,
+                                            orig,
+                                        );
                                     }
                                 } else if p.va_range.start >= end_va {
                                     assert(false);  // p.start <= m.start < end_va, contradiction.
@@ -1381,8 +1354,7 @@ impl<'a> CursorMut<'a> {
                                             == orig.property;
                                     assert(orig.inv());
                                     assert(m.inv());
-                                    crate::specs::mm::page_table::mapping_set_lemmas::lemma_sub_mapping_pa_compose(
-                                    m, p, orig);
+                                    mapping_set_lemmas::lemma_sub_mapping_pa_compose(m, p, orig);
                                 }
                             }
                         }
@@ -1429,8 +1401,7 @@ impl<'a> CursorMut<'a> {
                                             && p.property == orig.property;
                                     assert(orig.inv());
                                     assert(m.inv());
-                                    crate::specs::mm::page_table::mapping_set_lemmas::lemma_sub_mapping_pa_compose(
-                                    m, p, orig);
+                                    mapping_set_lemmas::lemma_sub_mapping_pa_compose(m, p, orig);
                                 }
                             }
                         }
@@ -1499,6 +1470,10 @@ impl<'a> CursorMut<'a> {
     /// make the decision yourself on when and how to flush the TLB using
     /// [`Self::flusher`].
     ///
+    /// # Panics
+    ///
+    /// Panics if the length is longer than the remaining range of the cursor.
+    ///
     /// # Verified Properties
     /// ## Preconditions
     /// - **Safety Invariants**: The page table cursor safety invariants
@@ -1510,8 +1485,6 @@ impl<'a> CursorMut<'a> {
     /// ## Postconditions
     /// - **Correctness**: If the metadata region was well-formed before the call, it will be
     ///   well-formed after.
-    /// ## Panics
-    /// Panics if the length is longer than the remaining range of the cursor.
     /// ## Safety
     /// - From a soundness perspective changing a userspace page's `prop` field is safe.
     #[verus_spec(r =>
@@ -1536,9 +1509,8 @@ impl<'a> CursorMut<'a> {
                     && <PageTableEntry as PageTableEntryTrait>::new_page_req(pa, level, p_in) ==>
                         <PageTableEntry as PageTableEntryTrait>::new_page_req(pa, level, p_out),
 
-            allowed_to_panic_if(old(self).pt_cursor.0.find_next_panic_condition(len)),
-        ensures
             !old(self).pt_cursor.0.find_next_panic_condition(len),
+        ensures
             final(self).pt_cursor.0.invariants(*final(owner), *final(regions), *final(guards)),
             final(self).pt_cursor.0.barrier_va == old(self).pt_cursor.0.barrier_va,
     )]
@@ -1605,9 +1577,7 @@ impl RCClone for MappedItem {
 
 // SAFETY: `item_into_raw` and `item_from_raw` are implemented correctly,
 unsafe impl PageTableConfig for UserPtConfig {
-    // Work around verus! dropping `open` on trait associated constants.
-    #[verus::internal(open)]
-    const TOP_LEVEL_INDEX_RANGE: Range<usize> = 0..256;
+    open const TOP_LEVEL_INDEX_RANGE: Range<usize> = 0..256;
 
     type E = PageTableEntry;
 

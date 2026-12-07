@@ -25,6 +25,7 @@ use core::{
 use smallvec::{Array, SmallVec};
 use vstd::{
     layout::{align_of, size_of},
+    pervasive::obeys_clone_eq,
     prelude::*,
     slice::SliceIndexSpec,
     std_specs::iter::{FromIteratorSpec, IteratorSpec},
@@ -154,6 +155,14 @@ pub assume_specification<A: Array>[ SmallVec::<A>::len ](v: &SmallVec<A>) -> usi
         smallvec_view(v).len() as usize,
 ;
 
+/// `smallvec` 1.15.0 clones the elements of `as_slice()` in order.
+pub assume_specification<A: Array>[ <SmallVec<A> as Clone>::clone ](source: &SmallVec<A>) -> (ret:
+    SmallVec<A>) where A::Item: Clone
+    ensures
+        obeys_smallvec_array::<A>() && obeys_clone_eq::<A::Item>() ==> smallvec_view(&ret)
+            == smallvec_view(source),
+;
+
 /// Borrows the element at `index`.
 pub assume_specification<A: Array, I: SliceIndex<[A::Item]>>[ SmallVec::<A>::index ](
     v: &SmallVec<A>,
@@ -261,8 +270,7 @@ pub assume_specification<A: Array>[ <SmallVec<A> as DerefMut>::deref_mut ](
         },
 ;
 
-/// Verus proxy for the owned `SmallVec` iterator `smallvec::IntoIter`
-/// (mirrors the array-IntoIter precedent in `crate::external::iter`).
+/// Verus proxy for the owned `SmallVec` iterator `smallvec::IntoIter`.
 #[verifier::external_type_specification]
 #[verifier::external_body]
 #[verifier::reject_recursive_types(A)]
