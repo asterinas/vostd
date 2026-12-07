@@ -537,11 +537,24 @@ impl OpsStack {
         }
     }
 
-    #[verifier::external_body]
+    #[verus_spec(
+        ensures
+            final(self)@ == FlushSet::empty(),
+            final(self).remaining_slots() == FLUSH_ALL_OPS_THRESHOLD,
+    )]
+    // This verifies traversal and queue reset. `perform_on_current` remains
+    // the trusted hardware boundary; no stale-entry removal is claimed here.
     fn flush_all(&mut self) {
+        proof! {
+            use_type_invariant(&*self);
+        }
         if self.need_flush_all {
-            unimplemented!() /*crate::arch::mm::tlb_flush_all_excluding_global();*/
+            // Origin Rust: crate::arch::mm::tlb_flush_all_excluding_global();
+            // Use the existing operation boundary while the arch primitives
+            // and their connection to the current CPU remain unverified.
+            TlbFlushOp::All.perform_on_current();
         } else {
+            #[verus_spec(invariant self.size <= FLUSH_ALL_OPS_THRESHOLD)]
             for i in 0..self.size {
                 if let Some(op) = &self.ops[i] {
                     op.perform_on_current();
