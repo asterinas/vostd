@@ -16,11 +16,12 @@ use crate::util::range_alloc::FreePermit;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use log::{debug, info};
+/*use log::{debug, info};*/
 /*use spin::Once;*/
 
 use crate::{
-    io::io_mem::IoMem,
+    debug, /*info,*/
+    io::io_mem::{IoMem, Sensitive},
     mm::{CachePolicy, PageFlags},
     util::range_alloc::RangeAllocator,
 };
@@ -179,8 +180,36 @@ impl IoMemAllocatorBuilder {
         }
         Self { allocators }
     }
+}
 
-    /* /// Removes access to a specific memory I/O range.
+impl IoMemAllocatorBuilder {
+    /// Reserves `range` from the allocator for sensitive MMIO with the specified cache policy.
+    ///
+    /// # Panics
+    ///
+    /// This function will panic if the specified range is not available.
+    #[cfg_attr(target_arch = "loongarch64", expect(unused))]
+    pub(crate) fn reserve(
+        &self,
+        range: Range<usize>,
+        cache_policy: CachePolicy,
+    ) -> IoMem<Sensitive> {
+        debug!(
+            "Try to reserve security-sensitive MMIO range: {:#x?} with cache policy: {:?}",
+            range, cache_policy
+        );
+
+        self.remove(range.start..range.end);
+
+        // SAFETY:
+        // 1. The `IoMemAllocatorBuilder` instance is constructed after the
+        //    kernel page table is activated.
+        // 2. The range falls within I/O memory area and does not overlap
+        //    with other system devices' I/O memory.
+        unsafe { IoMem::new(range, PageFlags::RW, cache_policy) }
+    }
+
+    /// Removes access to a specific memory I/O range.
     ///
     /// All drivers in OSTD must use this method to prevent peripheral drivers from accessing illegal memory I/O range.
     pub(crate) fn remove(&self, range: Range<usize>) {
@@ -197,7 +226,7 @@ impl IoMemAllocatorBuilder {
                 range, err
             );
         }
-    }*/
+    }
 }
 
 verus! {
@@ -222,7 +251,7 @@ closed spec fn windows_match_registered(allocators: Seq<RangeAllocator>) -> bool
 }
 
 /// The ranges passed across the unsafe builder boundary represent the abstract windows.
-pub open spec fn usize_ranges_match_registered(ranges: Seq<Range<usize>>) -> bool {
+pub(crate) open spec fn usize_ranges_match_registered(ranges: Seq<Range<usize>>) -> bool {
     &&& ranges.len() == registered_io_mem_windows().len()
     &&& forall|i: int|
         #![trigger ranges[i]]
@@ -242,13 +271,13 @@ impl View for IoMemAllocatorBuilder {
 
 impl IoMemAllocatorBuilder {
     /// Whether these local windows match the boot-time MMIO registry.
-    pub closed spec fn has_registered_windows(self) -> bool {
+    pub(crate) closed spec fn has_registered_windows(self) -> bool {
         windows_match_registered(self.allocators@)
     }
 
     /// The builder always holds the disjoint windows handed to [`IoMemAllocatorBuilder::new`].
     #[verifier::type_invariant]
-    pub closed spec fn type_inv(self) -> bool {
+    pub(crate) closed spec fn type_inv(self) -> bool {
         windows_disjoint(self.allocators@)
     }
 }
@@ -281,7 +310,7 @@ impl IoMemAllocator {
 
     /// The allocator inherits the disjoint windows of the builder it was built from.
     #[verifier::type_invariant]
-    pub closed spec fn type_inv(self) -> bool {
+    pub(crate) closed spec fn type_inv(self) -> bool {
         windows_disjoint(self.allocators@)
     }
 }

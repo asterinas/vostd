@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: MPL-2.0
 //! RISC-V ISA extensions.
-use vstd::prelude::*;
-
+use bitflags::bitflags;
 use spin::Once;
 
 use crate::arch::boot::DEVICE_TREE;
 
 /// Detects available RISC-V ISA extensions.
-pub fn init() {
+pub(in crate::arch) fn init() {
     let mut global_isa_extensions = IsaExtensions::all();
 
     let device_tree = DEVICE_TREE.get().expect("Device tree not initialized");
     let mut cpu_count = 0;
 
     for cpu in device_tree.cpus() {
+        // FIXME: We should find a robust method to identify the management
+        // harts. Here we simply skip those harts without MMU, which is supposed
+        // to work in most cases.
+        if cpu.property("mmu-type").is_none() {
+            continue;
+        }
+
         cpu_count += 1;
 
         let cpu_isa_extensions = if let Some(isa_extensions) = cpu.property("riscv,isa-extensions")
@@ -22,7 +28,7 @@ pub fn init() {
         } else if let Some(isa) = cpu.property("riscv,isa") {
             parse_isa_string(&isa)
         } else {
-            log::error!(
+            crate::error!(
                 "CPU {} has no riscv,isa or riscv,isa-extensions property",
                 cpu_count - 1
             );
@@ -31,6 +37,8 @@ pub fn init() {
 
         global_isa_extensions &= cpu_isa_extensions;
     }
+
+    crate::info!("Detected ISA extensions: {:?}", global_isa_extensions);
 
     GLOBAL_ISA_EXTENSIONS.call_once(|| global_isa_extensions);
 }
@@ -61,7 +69,7 @@ fn parse_isa_string(isa: &fdt::node::NodeProperty) -> IsaExtensions {
         for ch in first_part.chars() {
             if let Some(ext_data) = EXTENSION_TABLE
                 .iter()
-                .find(|e| e.name.len() == 1 && e.name.chars().next() == Some(ch))
+                .find(|e| e.name.len() == 1 && e.name.starts_with(ch))
             {
                 extensions |= ext_data.flag;
             }
@@ -86,10 +94,10 @@ fn parse_isa_extensions_list(isa_extensions: &fdt::node::NodeProperty) -> IsaExt
         if str.is_empty() {
             continue;
         }
-        if let Ok(ext_name) = core::str::from_utf8(str) {
-            if let Some(ext_data) = EXTENSION_TABLE.iter().find(|e| e.name == ext_name) {
-                extensions |= ext_data.flag;
-            }
+        if let Ok(ext_name) = core::str::from_utf8(str)
+            && let Some(ext_data) = EXTENSION_TABLE.iter().find(|e| e.name == ext_name)
+        {
+            extensions |= ext_data.flag;
         }
     }
 
@@ -105,8 +113,9 @@ macro_rules! define_isa_extensions {
             $name:ident = $bit:expr, $str:expr, $doc:expr;
         )*
     ) => {
-        bitflags::bitflags! {
-            /// RISC-V ISA extensions
+        bitflags! {
+            /// RISC-V ISA extensions.
+            #[derive(Clone, Copy, Debug)]
             pub struct IsaExtensions: u128 {
                 $(
                     #[doc = $doc]

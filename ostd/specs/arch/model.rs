@@ -14,7 +14,10 @@
 use vstd::prelude::*;
 use vstd_extra::arithmetic::lemma_mod_0_add;
 
-use crate::mm::{Paddr, PagingConstsTrait, Vaddr};
+use crate::mm::{
+    Paddr, PagingConstsTrait,
+    kspace::{LINEAR_MAPPING_BASE_VADDR, VMALLOC_BASE_VADDR, paddr_to_vaddr},
+};
 
 verus! {
 
@@ -22,83 +25,43 @@ verus! {
 ///
 /// The associated paging constants are still supplied by the existing
 /// `PagingConstsTrait`; this trait supplies the modeled physical-address bound
-/// and the kernel's linear mapping, together with their compatibility proofs.
+/// and proves its compatibility with the kernel's linear mapping.
 pub trait ArchAddressSpaceModel {
     type C: PagingConstsTrait;
 
+    /// The exclusive upper bound on physical addresses supported by this architecture's leaf PTEs.
+    const ARCH_MAX_PADDR: Paddr;
+
     /// The exclusive upper bound for modeled physical frame addresses.
-    spec fn max_paddr_spec() -> Paddr;
-
-    /// The base of the kernel's physical-to-virtual linear mapping.
-    spec fn linear_mapping_base_vaddr_spec() -> Vaddr;
-
-    /// The first virtual address reserved for vmalloc mappings.
-    spec fn vmalloc_base_vaddr_spec() -> Vaddr;
+    const MAX_PADDR: Paddr;
 
     /// Proves that the physical range and linear mapping satisfy the model requirements.
     proof fn lemma_model_requirements()
         ensures
-            0 < Self::max_paddr_spec(),
-            Self::C::BASE_PAGE_SIZE <= Self::max_paddr_spec(),
-            Self::max_paddr_spec() % Self::C::BASE_PAGE_SIZE == 0,
-            Self::linear_mapping_base_vaddr_spec() % Self::C::BASE_PAGE_SIZE == 0,
-            Self::max_paddr_spec() + Self::linear_mapping_base_vaddr_spec()
-                < Self::vmalloc_base_vaddr_spec(),
+            0 < Self::MAX_PADDR,
+            Self::C::BASE_PAGE_SIZE <= Self::MAX_PADDR <= Self::ARCH_MAX_PADDR,
+            Self::MAX_PADDR % Self::C::BASE_PAGE_SIZE == 0,
+            LINEAR_MAPPING_BASE_VADDR % Self::C::BASE_PAGE_SIZE == 0,
+            Self::MAX_PADDR + LINEAR_MAPPING_BASE_VADDR < VMALLOC_BASE_VADDR,
     ;
 }
 
 /// A physical address that can identify a base-page frame for architecture `A`.
 pub open spec fn valid_frame_paddr_for<A: ArchAddressSpaceModel>(pa: Paddr) -> bool {
-    pa % A::C::BASE_PAGE_SIZE == 0 && pa < A::max_paddr_spec()
-}
-
-/// Convert a physical address through architecture `A`'s linear mapping.
-pub open spec fn paddr_to_vaddr_for<A: ArchAddressSpaceModel>(pa: Paddr) -> Vaddr {
-    (pa + A::linear_mapping_base_vaddr_spec()) as usize
-}
-
-/// Convert a linear-mapped virtual address back to a physical address.
-pub open spec fn vaddr_to_paddr_for<A: ArchAddressSpaceModel>(va: Vaddr) -> Paddr {
-    (va - A::linear_mapping_base_vaddr_spec()) as usize
-}
-
-/// Maps a physical offset into the linear mapping window and back without loss.
-pub proof fn lemma_paddr_to_vaddr_properties_for<A: ArchAddressSpaceModel>(pa: Paddr)
-    requires
-        pa < A::vmalloc_base_vaddr_spec() - A::linear_mapping_base_vaddr_spec(),
-    ensures
-        A::linear_mapping_base_vaddr_spec() <= paddr_to_vaddr_for::<A>(pa)
-            < A::vmalloc_base_vaddr_spec(),
-        vaddr_to_paddr_for::<A>(paddr_to_vaddr_for::<A>(pa)) == pa,
-{
-}
-
-/// Maps a linear-mapped virtual address to a physical offset and back without loss.
-pub proof fn lemma_vaddr_to_paddr_properties_for<A: ArchAddressSpaceModel>(va: Vaddr)
-    requires
-        A::linear_mapping_base_vaddr_spec() <= va < A::vmalloc_base_vaddr_spec(),
-    ensures
-        vaddr_to_paddr_for::<A>(va) < A::vmalloc_base_vaddr_spec()
-            - A::linear_mapping_base_vaddr_spec(),
-        paddr_to_vaddr_for::<A>(vaddr_to_paddr_for::<A>(va)) == va,
-{
+    pa % A::C::BASE_PAGE_SIZE == 0 && pa < A::MAX_PADDR
 }
 
 /// Preserves base-page alignment when mapping a physical offset into the linear window.
 pub proof fn lemma_paddr_to_vaddr_aligned_for<A: ArchAddressSpaceModel>(pa: Paddr)
     requires
-        pa < A::vmalloc_base_vaddr_spec() - A::linear_mapping_base_vaddr_spec(),
+        pa < VMALLOC_BASE_VADDR - LINEAR_MAPPING_BASE_VADDR,
         pa % A::C::BASE_PAGE_SIZE == 0,
     ensures
-        paddr_to_vaddr_for::<A>(pa) % A::C::BASE_PAGE_SIZE == 0,
+        paddr_to_vaddr(pa) % A::C::BASE_PAGE_SIZE == 0,
 {
     A::C::lemma_paging_consts_requirements();
     A::lemma_model_requirements();
-    lemma_mod_0_add(
-        pa as int,
-        A::linear_mapping_base_vaddr_spec() as int,
-        A::C::BASE_PAGE_SIZE as int,
-    );
+    lemma_mod_0_add(pa as int, LINEAR_MAPPING_BASE_VADDR as int, A::C::BASE_PAGE_SIZE as int);
 }
 
 } // verus!

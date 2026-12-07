@@ -2,11 +2,12 @@
 #![allow(non_snake_case)]
 //! A verified subset of [`bitflags` 2.13.0](https://docs.rs/bitflags/2.13.0/bitflags/).
 //!
-//! [`bitflags!`] uses one private integer field, preserves layout attributes, and
-//! provides `Clone`, `Copy`, `Default`, `PartialEq`, `Eq`, and `Debug`:
+//! [`bitflags!`] forwards derives and layout attributes to the flags type.
+//! The flags type can derive traits such as `Clone`, `Copy`, `Default`,
+//! `PartialEq`, `Eq`, and `Debug`.
 //!
 //! ```text
-//! pub struct Flags { bits: T } // bits is private
+//! pub struct Flags(InternalFlags); // backing storage is private
 //! impl Flags {
 //!     pub const A: Self;   // one associated constant per declared flag
 //!     ...
@@ -168,7 +169,10 @@ macro_rules! __bitflags_flag {
 /// # Example
 ///
 /// ```rust,norun
+/// use bitflags::bitflags;
+///
 /// bitflags! {
+///     #[derive(Clone, Copy)]
 ///     pub struct Flags: u32 {
 ///         const A = 0b00000001;
 ///         const B = 0b00000010;
@@ -180,7 +184,6 @@ macro_rules! __bitflags_flag {
 /// let f = Flags::A | Flags::B;
 /// assert!(f.contains(Flags::A));
 /// ```
-// Upstream expands ordinary Rust; this macro embeds `verus!` and forwards layout attributes.
 #[macro_export]
 macro_rules! bitflags {
     (
@@ -194,38 +197,15 @@ macro_rules! bitflags {
         $($rest:tt)*
     ) => {
         $crate::paste::paste! {
-        verus! {
+        ::vstd::prelude::verus! {
+            // Put the standard trait implementations on the backing type so callers
+            // can choose which traits to implement on the public flags type.
+            #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+            #[repr(transparent)]
+            struct [< __Bitflags $name >] { bits: $T }
+
             $(#[$outer])*
-            $vis struct $name {
-                /// The raw bits backing this flags value.
-                bits: $T,
-            }
-
-            impl ::core::clone::Clone for $name {
-                #[inline]
-                fn clone(&self) -> (r: Self)
-                    returns self
-                {
-                    Self {
-                        bits: self.bits,
-                    }
-                }
-            }
-
-            impl ::core::marker::Copy for $name {}
-
-            impl ::core::default::Default for $name {
-                #[inline]
-                fn default() -> (r: Self)
-                    ensures
-                        r.bits() == 0,
-                        r.flags_spec() == Self::flags_from_bits(0),
-                    returns
-                        Self::empty(),
-                {
-                    Self::empty()
-                }
-            }
+            $vis struct $name([< __Bitflags $name >]);
 
             impl ::vstd::view::View for $name {
                 type V = ::vstd::set::Set<[< __ghost $name >]>;
@@ -283,7 +263,7 @@ macro_rules! bitflags {
                 }
 
                 closed spec fn from_bits_unchecked_spec(bits: $T) -> Self {
-                    Self { bits }
+                    Self([< __Bitflags $name >] { bits })
                 }
 
                 #[verifier::when_used_as_spec(from_bits_unchecked_spec)]
@@ -294,7 +274,7 @@ macro_rules! bitflags {
                     returns
                         Self::from_bits_unchecked(bits),
                 {
-                    Self { bits }
+                    Self([< __Bitflags $name >] { bits })
                 }
 
                 $(
@@ -391,13 +371,13 @@ macro_rules! bitflags {
                 }
 
                 /// The raw bits stored inside this flags value.
-                pub closed spec fn bits_spec(&self) -> $T { self.bits }
+                pub closed spec fn bits_spec(&self) -> $T { self.0.bits }
 
                 #[verifier::when_used_as_spec(bits_spec)]
                 pub const fn bits(&self) -> $T
                     returns self.bits(),
                 {
-                    self.bits
+                    self.0.bits
                 }
 
                 pub closed spec fn empty_spec() -> Self {
@@ -445,7 +425,7 @@ macro_rules! bitflags {
                 pub const fn known_bits(&self) -> (r: $T)
                     returns self.known_bits(),
                 {
-                    self.bits & Self::all().bits()
+                    self.0.bits & Self::all().bits()
                 }
 
                 /// The bits in `self` that do not correspond to declared flags.
@@ -457,7 +437,7 @@ macro_rules! bitflags {
                 pub const fn unknown_bits(&self) -> (r: $T)
                     returns self.unknown_bits(),
                 {
-                    self.bits & !Self::all().bits()
+                    self.0.bits & !Self::all().bits()
                 }
 
                 /// This method returns `true` if any unknown bits are set.
@@ -481,7 +461,7 @@ macro_rules! bitflags {
                 pub const fn is_empty(&self) -> (r: bool)
                     returns self.is_empty(),
                 {
-                    self.bits == 0
+                    self.0.bits == 0
                 }
 
                 /// Whether all known bits are set.
@@ -493,7 +473,7 @@ macro_rules! bitflags {
                 pub const fn is_all(&self) -> (r: bool)
                     returns self.is_all(),
                 {
-                    Self::all().bits() | self.bits == self.bits
+                    Self::all().bits() | self.0.bits == self.0.bits
                 }
 
                 /// Whether all set bits in `other` are also set in `self`.
@@ -509,7 +489,7 @@ macro_rules! bitflags {
                 pub const fn contains(&self, other: Self) -> (r: bool)
                     returns self.contains(other),
                 {
-                    (self.bits & other.bits) == other.bits
+                    (self.0.bits & other.0.bits) == other.0.bits
                 }
 
                 /// Whether any set bits in `other` are also set in `self`.
@@ -521,7 +501,7 @@ macro_rules! bitflags {
                 pub const fn intersects(&self, other: Self) -> (r: bool)
                     returns self.intersects(other),
                 {
-                    (self.bits & other.bits) != 0
+                    (self.0.bits & other.0.bits) != 0
                 }
 
                 pub closed spec fn from_bits_truncate_spec(bits: $T) -> Self {
@@ -705,7 +685,7 @@ macro_rules! bitflags {
                         r.bits() == (self.bits() | other.bits()),
                     returns self.union(other),
                 {
-                    Self::from_bits_unchecked(self.bits | other.bits)
+                    Self::from_bits_unchecked(self.0.bits | other.0.bits)
                 }
 
                 pub closed spec fn intersection_spec(self, other: Self) -> Self {
@@ -718,7 +698,7 @@ macro_rules! bitflags {
                         r.bits() == (self.bits() & other.bits()),
                     returns self.intersection(other),
                 {
-                    Self::from_bits_unchecked(self.bits & other.bits)
+                    Self::from_bits_unchecked(self.0.bits & other.0.bits)
                 }
 
                 pub closed spec fn difference_spec(self, other: Self) -> Self {
@@ -731,7 +711,7 @@ macro_rules! bitflags {
                         r.bits() == (self.bits() & !other.bits()),
                     returns self.difference(other),
                 {
-                    Self::from_bits_unchecked(self.bits & !other.bits)
+                    Self::from_bits_unchecked(self.0.bits & !other.0.bits)
                 }
 
                 pub closed spec fn symmetric_difference_spec(self, other: Self) -> Self {
@@ -744,7 +724,7 @@ macro_rules! bitflags {
                         r.bits() == (self.bits() ^ other.bits()),
                     returns self.symmetric_difference(other),
                 {
-                    Self::from_bits_unchecked(self.bits ^ other.bits)
+                    Self::from_bits_unchecked(self.0.bits ^ other.0.bits)
                 }
 
                 pub closed spec fn complement_spec(self) -> Self {
@@ -758,27 +738,9 @@ macro_rules! bitflags {
                         r.flags_spec() == Self::flags_from_bits(!self.bits() & Self::all().bits()),
                     returns self.complement(),
                 {
-                    Self::from_bits_truncate(!self.bits)
+                    Self::from_bits_truncate(!self.0.bits)
                 }
             }
-
-            impl core::cmp::PartialEq for $name {
-                fn eq(&self, other: &Self) -> (r: bool)
-                    ensures r == (self.bits() == other.bits()),
-                {
-                    self.bits == other.bits
-                }
-            }
-
-            impl ::vstd::std_specs::cmp::PartialEqSpecImpl for $name {
-                closed spec fn obeys_eq_spec() -> bool { true }
-
-                closed spec fn eq_spec(&self, other: &Self) -> bool {
-                    self.bits() == other.bits()
-                }
-            }
-
-            impl core::cmp::Eq for $name {}
 
             impl ::vstd::std_specs::ops::BitOrSpecImpl for $name {
                 open spec fn obeys_bitor_spec() -> bool { true }
@@ -882,52 +844,57 @@ macro_rules! bitflags {
             }
 
         } // verus!
-        impl ::core::fmt::Debug for $name {
+        impl ::core::fmt::Debug for [< __Bitflags $name >] {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                // Match upstream Debug: flag names followed by remaining bits in hex.
-                struct FlagsDebug<'a>(&'a $name);
-                impl ::core::fmt::Debug for FlagsDebug<'_> {
-                    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                        let source = self.0.bits;
-                        if source == 0 {
-                            return ::core::write!(f, "{:#x}", 0 as $T);
-                        }
-                        let mut remaining = source;
-                        let mut first = true;
-                        $(
-                            $crate::__bitflags_cfg_guarded_stmt!(
-                                ($(#[$inner $($args)*])*)
-                                {
-                                    let name = $name::[< __ $Flag _NAME >];
-                                    let bits = $name::$Flag.bits;
-                                    if !name.is_empty() && source & bits == bits && remaining & bits != 0 {
-                                        if !first {
-                                            f.write_str(" | ")?;
-                                        }
-                                        first = false;
-                                        f.write_str(name)?;
-                                        remaining &= !bits;
-                                    }
-                                }
-                            );
-                        )*
-                        if remaining != 0 {
-                            if !first {
-                                f.write_str(" | ")?;
-                            }
-                            ::core::write!(f, "{:#x}", remaining)?;
-                        }
-                        Ok(())
-                    }
+                let source = self.bits;
+                if source == 0 {
+                    return ::core::write!(f, "{:#x}", 0 as $T);
                 }
-                f.debug_tuple(stringify!($name)).field(&FlagsDebug(self)).finish()
+                let mut remaining = source;
+                let mut first = true;
+                $(
+                    $crate::__bitflags_cfg_guarded_stmt!(
+                        ($(#[$inner $($args)*])*)
+                        {
+                            let name = $name::[< __ $Flag _NAME >];
+                            let bits = $name::$Flag.bits();
+                            if !name.is_empty() && source & bits == bits && remaining & bits != 0 {
+                                if !first {
+                                    f.write_str(" | ")?;
+                                }
+                                first = false;
+                                f.write_str(name)?;
+                                remaining &= !bits;
+                            }
+                        }
+                    );
+                )*
+                if remaining != 0 {
+                    if !first {
+                        f.write_str(" | ")?;
+                    }
+                    ::core::write!(f, "{:#x}", remaining)?;
+                }
+                Ok(())
             }
         }
 
-        impl ::core::ops::BitOrAssign for $name {
-            #[inline]
-            fn bitor_assign(&mut self, other: Self) {
-                self.insert(other);
+        ::vstd::prelude::verus! {
+            impl ::vstd::std_specs::ops::BitOrAssignSpecImpl for $name {
+                open spec fn obeys_bitor_assign_spec() -> bool { true }
+                open spec fn bitor_assign_req(&self, rhs: Self) -> bool { true }
+                open spec fn bitor_assign_spec(&self, rhs: Self) -> &Self {
+                    &self.union(rhs)
+                }
+            }
+            impl ::core::ops::BitOrAssign for $name {
+                #[inline]
+                fn bitor_assign(&mut self, other: Self)
+                    ensures final(self).bits() == (old(self).bits() | other.bits()),
+                {
+                    self.insert(other);
+                    proof { $name::lemma_eq_from_bits(*self, old(self).union(other)); }
+                }
             }
         }
 
@@ -964,6 +931,7 @@ macro_rules! bitflags {
 // ---------------------------------------------------------------------------
 
 bitflags! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct Flags: u32 {
         const A = 0b00000001;
         const B = 0b00000010;
@@ -977,6 +945,8 @@ verus! {
 #[allow(dead_code)]
 fn _bitflags_smoke_test() {
     let a = Flags::A;
+    let cloned = a.clone();
+    assert(cloned == a);
     let b = Flags::B;
     let c = Flags::C;
     let mut flags = Flags::ABC;

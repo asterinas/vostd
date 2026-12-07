@@ -1,50 +1,39 @@
 // SPDX-License-Identifier: MPL-2.0
 #![expect(dead_code)]
 
-use vstd::{arithmetic::div_mod::lemma_small_mod, prelude::*, raw_ptr::axiom_ptr_mut_from_data};
-use vstd_extra::{debug_assert, external::ptr, layout::lemma_primitive_layout};
+use vstd::prelude::*;
 
 use crate::specs::context::cpu_feature_model;
 
-use x86::apic::xapic;
+use x86::{
+    apic::xapic,
+    msr::{IA32_APIC_BASE, rdmsr, wrmsr},
+};
 
 use super::ApicTimer;
-use crate::mm;
+use crate::{
+    io::{IoMem, Sensitive},
+    mm::{HasPaddr, HasSize},
+};
 
 verus! {
 
-broadcast use axiom_ptr_mut_from_data;
-
-const IA32_APIC_BASE_MSR: u32 = 0x1B;
-
-// Processor is a BSP
-const IA32_APIC_BASE_MSR_BSP: u32 = 0x100;
-
-// Enable bit
-const IA32_APIC_BASE_MSR_ENABLE: u64 = 0x800;
-
-const APIC_LVT_MASK_BITS: u32 = 1 << 16;
-
 #[derive(Debug)]
-pub struct XApic {
-    mmio_start: *mut u32,
+pub(super) struct XApic {
+    io_mem: IoMem<Sensitive>,
 }
 
 impl XApic {
-    // The register file fits in the address space and is u32-aligned.
+    pub(super) closed spec fn mapping(self) -> IoMem<Sensitive> {
+        self.io_mem
+    }
+
     #[verifier::type_invariant]
     closed spec fn type_inv(self) -> bool {
-        self.mmio_start.addr() + 1024 <= usize::MAX && self.mmio_start.addr() % 4 == 0
+        &&& self.io_mem.length() == XAPIC_MMIO_SIZE
+        &&& self.io_mem.mapped_start_spec() % 4 == 0
+        &&& self.io_mem.mapped_start_spec() + XAPIC_MMIO_SIZE <= usize::MAX
     }
-
-    /// The MMIO register-file base address, closed so `new`'s contract can
-    /// name it without exposing the private field.
-    pub closed spec fn mmio_addr(self) -> usize {
-        self.mmio_start.addr()
-    }
-
-    /// Trusted: the register-file vaddr, as `XApic::new` maps it.
-    pub uninterp spec fn apic_register_file_vaddr_spec() -> usize;
 }
 
 } // verus!
@@ -55,147 +44,125 @@ impl !Sync for XApic {}
 
 #[verus_verify]
 impl XApic {
-    /// Creates an APIC instance for the local CPU's MMIO register file.
-    /* Trusted (external_body): the usize-to-`*mut u32` cast is rejected by
-     * the verifier; the address is pinned to the spec model and claimed
-     * in-bounds and page-aligned (the MSR base field is page-aligned). */
     #[verus_verify(external_body)]
     #[verus_spec(ret =>
+        requires
+            io_mem.mapped_start_spec() % 4 == 0,
+            io_mem.mapped_start_spec() + XAPIC_MMIO_SIZE <= usize::MAX,
         ensures
             cpu_feature_model().max_basic_leaf >= 1 ==> (ret is Some) == cpu_feature_model().supports_xapic,
             ret matches Some(x) ==> {
-                &&& x.mmio_addr() == XApic::apic_register_file_vaddr_spec()
-                &&& XApic::apic_register_file_vaddr_spec() + 1024 <= usize::MAX
-                &&& XApic::apic_register_file_vaddr_spec() % 4 == 0
+                &&& x.mapping().paddr() == io_mem.paddr()
+                &&& x.mapping().mapped_start_spec() == io_mem.mapped_start_spec()
             },
     )]
-    pub fn new() -> Option<Self> {
+    pub(super) fn new(io_mem: &IoMem<Sensitive>) -> Option<Self> {
         if !Self::has_xapic() {
             return None;
         }
-        let address = mm::paddr_to_vaddr(get_xapic_base_address());
+
+        // SAFETY: xAPIC is present.
+        assert_eq!(io_mem.paddr(), unsafe { read_xapic_base_address() });
+        assert_eq!(io_mem.size(), XAPIC_MMIO_SIZE);
         Some(Self {
-            mmio_start: address as *mut u32,
+            io_mem: io_mem.clone(),
         })
     }
+}
 
-    /// Reads a register from the MMIO region.
-    #[verus_spec(
-        requires
-            offset % 4 == 0,
-            offset < 1024,
-    )]
-    fn read(&self, offset: u32) -> u32 {
-        assert!(offset as usize % 4 == 0);
-        let index = offset as usize / 4;
-        debug_assert!(index < 256);
-        proof! {
-            lemma_primitive_layout();
-            use_type_invariant(self);
-            lemma_small_mod(
-                (self.mmio_start.addr() + index * size_of::<u32>()) as nat,
-                usize::MAX as nat + 1,
-            );
-        }
-        /* MMIO uses wrappers without allocation permissions.
-         * Origin Rust: unsafe { core::ptr::read_volatile(self.mmio_start.add(index)) }
-         */
-        unsafe {
-            #[verus_spec(with Ghost(false), Tracked(None))]
-            ptr::read_volatile_wrapper(ptr::ptr_mut_add(self.mmio_start, index))
-        }
-    }
-
-    /// Writes a register in the MMIO region.
-    #[verus_spec(
-        requires
-            offset % 4 == 0,
-            offset < 1024,
-    )]
-    fn write(&self, offset: u32, val: u32) {
-        assert!(offset as usize % 4 == 0);
-        let index = offset as usize / 4;
-        debug_assert!(index < 256);
-        proof! {
-            lemma_primitive_layout();
-            use_type_invariant(self);
-            lemma_small_mod(
-                (self.mmio_start.addr() + index * size_of::<u32>()) as nat,
-                usize::MAX as nat + 1,
-            );
-        }
-        /* MMIO uses wrappers without allocation permissions.
-         * Origin Rust: unsafe { core::ptr::write_volatile(self.mmio_start.add(index), val) }
-         */
-        unsafe {
-            #[verus_spec(with Ghost(false), Tracked(None))]
-            ptr::write_volatile_wrapper(ptr::ptr_mut_add(self.mmio_start, index), val)
-        }
-    }
-
-    pub fn enable(&mut self) {
-        proof! {
-            use_type_invariant(&*self);
-        }
-        // Enable xAPIC
-        set_apic_base_address(get_xapic_base_address());
-
-        // Set SVR, Enable APIC and set Spurious Vector to 15 (Reserved irq number)
-        let svr: u32 = (1 << 8) | 15;
-        self.write(xapic::XAPIC_SVR, svr);
-    }
-
+#[verus_verify]
+impl XApic {
     #[verus_spec(ret =>
         ensures
-            cpu_feature_model().max_basic_leaf >= 1 ==> ret == cpu_feature_model().supports_xapic,
+            ret == cpu_feature_model().supports_xapic,
     )]
     pub(super) fn has_xapic() -> bool {
-        let value = unsafe { core::arch::x86_64::__cpuid(1) };
-        // asterinas/asterinas#2395 corrected this check from EDX[8] (CMPXCHG8B) to EDX[9] (APIC).
-        value.edx & (1 << 9) != 0
+        use crate::arch::cpu::extension::{IsaExtensions, has_extensions};
+
+        has_extensions(IsaExtensions::XAPIC)
+    }
+}
+
+#[verus_verify]
+impl XApic {
+    pub(super) fn enable(&mut self) {
+        proof! { use_type_invariant(&*self); vstd_extra::layout::lemma_primitive_layout(); }
+        const XAPIC_ENABLE_BITS: u64 = {
+            // IA32_APIC_BASE MSR's EN bit: xAPIC global enable/disable
+            const EN_BIT_IDX: u8 = 11;
+
+            1 << EN_BIT_IDX
+        };
+
+        // SAFETY: These operations enable xAPIC, which is safe because `XApic` will only be
+        // constructed if xAPIC is known to be present.
+        unsafe {
+            // Enable xAPIC if it is not enabled by default.
+            wrmsr(
+                IA32_APIC_BASE,
+                self.io_mem.paddr() as u64 | XAPIC_ENABLE_BITS,
+            );
+
+            // Set SVR. Enable APIC and set Spurious Vector to 15 (reserved IRQ number).
+            let svr: u32 = (1 << 8) | 15;
+            self.io_mem.write_once(xapic::XAPIC_SVR as usize, &svr);
+        }
     }
 }
 
 #[verus_verify]
 impl super::Apic for XApic {
+    #[verus_spec(ret => ensures ret <= u8::MAX)]
     fn id(&self) -> u32 {
-        proof! {
-            use_type_invariant(self);
-        }
-        self.read(xapic::XAPIC_ID)
+        proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
+        let raw: u32 = unsafe { self.io_mem.read_once(xapic::XAPIC_ID as usize) };
+        proof! { assert((raw >> 24) & 0xff <= 0xffu32) by (bit_vector); }
+        // Bits 31-24: APIC ID.
+        (raw >> 24) & 0xff
     }
 
     fn version(&self) -> u32 {
-        proof! {
-            use_type_invariant(self);
-        }
-        self.read(xapic::XAPIC_VERSION)
+        proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
+        unsafe { self.io_mem.read_once(xapic::XAPIC_VERSION as usize) }
     }
 
     fn eoi(&self) {
-        proof! {
-            use_type_invariant(self);
-        }
-        self.write(xapic::XAPIC_EOI, 0);
+        proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
+        unsafe { self.io_mem.write_once(xapic::XAPIC_EOI as usize, &0u32) };
     }
 
-    /* The polling loop terminates only on hardware action; whole op unverified. */
-    #[verus_verify(external_body)]
+    #[verifier::exec_allows_no_decreases_clause]
     unsafe fn send_ipi(&self, icr: super::Icr) {
-        let _guard = crate::trap::irq::disable_local();
-        self.write(xapic::XAPIC_ESR, 0);
-        // The upper 32 bits of ICR must be written into XAPIC_ICR1 first,
-        // because writing into XAPIC_ICR0 will trigger the action of
-        // interrupt sending.
-        self.write(xapic::XAPIC_ICR1, icr.upper());
-        self.write(xapic::XAPIC_ICR0, icr.lower());
-        loop {
-            let icr = self.read(xapic::XAPIC_ICR0);
-            if ((icr >> 12) & 0x1) == 0 {
-                break;
-            }
-            if self.read(xapic::XAPIC_ESR) > 0 {
-                break;
+        proof! {
+            use_type_invariant(self);
+            vstd_extra::layout::lemma_primitive_layout();
+        }
+        let _guard = crate::irq::disable_local();
+
+        // SAFETY: These operations write the interrupt command to APIC and wait for results. The
+        // caller guarantees it's safe to execute this interrupt command.
+        unsafe {
+            self.io_mem.write_once(xapic::XAPIC_ESR as usize, &0u32);
+            // The upper 32 bits of ICR must be written into XAPIC_ICR1 first,
+            // because writing into XAPIC_ICR0 will trigger the action of
+            // interrupt sending.
+            self.io_mem
+                .write_once(xapic::XAPIC_ICR1 as usize, &icr.upper());
+            self.io_mem
+                .write_once(xapic::XAPIC_ICR0 as usize, &icr.lower());
+            #[verus_spec(invariant
+                self.type_inv(),
+                size_of::<u32>() == 4,
+                align_of::<u32>() == 4,
+            )]
+            loop {
+                let icr = self.io_mem.read_once::<u32>(xapic::XAPIC_ICR0 as usize);
+                if ((icr >> 12) & 0x1) == 0 {
+                    break;
+                }
+                if self.io_mem.read_once::<u32>(xapic::XAPIC_ESR as usize) > 0 {
+                    break;
+                }
             }
         }
     }
@@ -204,57 +171,64 @@ impl super::Apic for XApic {
 #[verus_verify]
 impl ApicTimer for XApic {
     fn set_timer_init_count(&self, value: u64) {
-        proof! {
-            use_type_invariant(self);
-        }
-        self.write(xapic::XAPIC_TIMER_INIT_COUNT, value as u32);
+        proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
+        unsafe {
+            self.io_mem
+                .write_once(xapic::XAPIC_TIMER_INIT_COUNT as usize, &(value as u32))
+        };
     }
 
     fn timer_current_count(&self) -> u64 {
-        proof! {
-            use_type_invariant(self);
+        proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
+        unsafe {
+            self.io_mem
+                .read_once::<u32>(xapic::XAPIC_TIMER_CURRENT_COUNT as usize) as u64
         }
-        self.read(xapic::XAPIC_TIMER_CURRENT_COUNT) as u64
     }
 
     fn set_lvt_timer(&self, value: u64) {
-        proof! {
-            use_type_invariant(self);
-        }
-        self.write(xapic::XAPIC_LVT_TIMER, value as u32);
+        proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
+        unsafe {
+            self.io_mem
+                .write_once(xapic::XAPIC_LVT_TIMER as usize, &(value as u32))
+        };
     }
 
     fn set_timer_div_config(&self, div_config: super::DivideConfig) {
-        proof! {
-            use_type_invariant(self);
-        }
-        self.write(xapic::XAPIC_TIMER_DIV_CONF, div_config as u32);
+        proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
+        unsafe {
+            self.io_mem
+                .write_once(xapic::XAPIC_TIMER_DIV_CONF as usize, &(div_config as u32))
+        };
     }
 }
 
-/// Sets APIC base address and enables it
-#[verus_verify]
-fn set_apic_base_address(address: usize) {
-    unsafe {
-        x86_64::registers::model_specific::Msr::new(IA32_APIC_BASE_MSR)
-            .write(address as u64 | IA32_APIC_BASE_MSR_ENABLE);
-    }
-}
-
-/// Gets xAPIC base address
+/// Reads xAPIC base address from the MSR.
+///
+/// # Safety
+///
+/// The caller must ensure that xAPIC is present.
 #[verus_verify]
 #[verus_spec(base =>
     ensures
-        base % mm::PAGE_SIZE == 0,
-        base + 1024 <= usize::MAX,
+        base % XAPIC_MMIO_SIZE == 0,
+        base + XAPIC_MMIO_SIZE <= usize::MAX,
+        base <= 0xffff_f000usize,
 )]
-pub(super) fn get_xapic_base_address() -> usize {
+pub(super) unsafe fn read_xapic_base_address() -> usize {
     proof! {
-        assert(forall|msr: u64| ((msr & 0xf_ffff_f000) as usize) % mm::PAGE_SIZE == 0)
+        assert(forall|msr: u64| ((msr & 0xffff_f000) as usize) % XAPIC_MMIO_SIZE == 0)
+            by (bit_vector);
+        assert(forall|msr: u64| ((msr & 0xffff_f000) as usize) <= 0xffff_f000usize)
             by (bit_vector);
     }
-    unsafe {
-        (x86_64::registers::model_specific::Msr::new(IA32_APIC_BASE_MSR).read() & 0xf_ffff_f000)
-            as usize
-    }
+    (unsafe { rdmsr(IA32_APIC_BASE) & 0xffff_f000 }) as usize
 }
+
+/// The size of the xAPIC MMIO region.
+///
+/// Intel(R) 64 and IA-32 Architectures Software Developer's Manual, CHAPTER 11 ADVANCED
+/// PROGRAMMABLE INTERRUPT CONTROLLER (APIC) says "The local-APIC register-address space comprises
+/// the 4 KBytes at the physical address specified in the IA32_APIC_BASE MSR."
+#[verus_verify]
+pub(super) const XAPIC_MMIO_SIZE: usize = crate::mm::PAGE_SIZE;

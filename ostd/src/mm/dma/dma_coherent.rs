@@ -268,7 +268,6 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaCoherent<M> {
         }
         proof {
             lemma_max_paddr_range();
-            lemma_paddr_to_vaddr_properties(this@.data.segment.start_paddr());
         }
 
         let vaddr = paddr_to_vaddr(this.segment.start_paddr());
@@ -315,7 +314,6 @@ impl<M: AnyUFrameMeta + ?Sized + OwnerOf> DmaCoherent<M> {
         }
         proof {
             lemma_max_paddr_range();
-            lemma_paddr_to_vaddr_properties(this@.data.segment.start_paddr());
         }
 
         let vaddr = paddr_to_vaddr(this.segment.start_paddr());
@@ -611,7 +609,7 @@ impl<M: AnyUFrameMeta + ?Sized + Send + Sync + OwnerOf> VmIo<
         new_writer_own: VmIoOwner,
         old_owner: DmaCoherentVmIoOwner<M>,
         new_owner: DmaCoherentVmIoOwner<M>,
-        r: core::result::Result<(), Error>,
+        r: Result<(), Error>,
     ) -> bool {
         &&& self.inv()
         &&& new_owner == old_owner
@@ -640,7 +638,7 @@ impl<M: AnyUFrameMeta + ?Sized + Send + Sync + OwnerOf> VmIo<
         new_reader_own: VmIoOwner,
         old_owner: DmaCoherentVmIoOwner<M>,
         new_owner: DmaCoherentVmIoOwner<M>,
-        r: core::result::Result<(), Error>,
+        r: Result<(), Error>,
     ) -> bool {
         &&& self.inv()
         &&& new_owner == old_owner
@@ -666,7 +664,7 @@ impl<M: AnyUFrameMeta + ?Sized + Send + Sync + OwnerOf> VmIo<
         writer: &mut VmWriter<'_>,
         Tracked(writer_own): Tracked<&mut VmIoOwner>,
         Tracked(owner): Tracked<&mut DmaCoherentVmIoOwner<M>>,
-    ) -> core::result::Result<(), Error> {
+    ) -> Result<(), Error> {
         proof {
             assert(Self::obeys_vmio_spec());
             assert(Self::obeys_vmio_read_requires());
@@ -731,7 +729,7 @@ impl<M: AnyUFrameMeta + ?Sized + Send + Sync + OwnerOf> VmIo<
         reader: &mut VmReader<'_>,
         Tracked(reader_own): Tracked<&mut VmIoOwner>,
         Tracked(owner): Tracked<&mut DmaCoherentVmIoOwner<M>>,
-    ) -> core::result::Result<(), Error> {
+    ) -> Result<(), Error> {
         proof {
             assert(Self::obeys_vmio_spec());
             assert(Self::obeys_vmio_write_requires());
@@ -803,15 +801,12 @@ impl<M: AnyUFrameMeta + ?Sized + Send + Sync + OwnerOf> VmIoOnce for DmaCoherent
     }
 
     #[verifier::external_body]
-    fn read_once<T: PodOnce>(&self, offset: usize) -> core::result::Result<T, Error> {
+    fn read_once<T: PodOnce>(&self, offset: usize) -> Result<T, Error> {
         self.reader().skip(offset).read_once()
     }
 
     #[verifier::external_body]
-    fn write_once<T: PodOnce>(&self, offset: usize, new_val: &T) -> core::result::Result<
-        (),
-        Error,
-    > {
+    fn write_once<T: PodOnce>(&self, offset: usize, new_val: &T) -> Result<(), Error> {
         self.writer().skip(offset).write_once(new_val)
     }
 }

@@ -2,7 +2,7 @@
 
 // The load address of the setup section is CODE32_START (0x100000).
 // See the linker script.
-.section ".setup", "ax"
+.section ".setup", "ax", @progbits
 CODE32_START = 0x100000
 
 .code32
@@ -24,6 +24,12 @@ entry_efi_handover32:
     // its offset is needed in the header. We provide a dummy implementation
     // just in case.
     jmp entry_legacy32
+
+// The 32-bit EFI handover offset expected by the Linux boot header.
+// Keep this as an absolute symbol so header.S does not need to subtract
+// symbols defined in another assembly unit.
+.global entry_efi_handover_offset32
+.set entry_efi_handover_offset32, (entry_efi_handover32 - entry_legacy32)
 
 // The 64-bit Linux legacy entry point must be 0x200 bytes after the 32-bit
 // one. This is required by the x86 Linux boot protocol.

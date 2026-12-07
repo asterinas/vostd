@@ -10,6 +10,7 @@
 #![feature(iter_advance_by)]
 #![feature(iter_from_coroutine)]
 #![feature(linkage)]
+#![feature(macro_metavar_expr)]
 #![feature(min_specialization)]
 //#![feature(negative_impls)]
 #![feature(ptr_metadata)]
@@ -30,6 +31,15 @@
 #![allow(non_snake_case)]
 
 extern crate alloc;
+/*#[macro_use]
+extern crate ostd_pod;*/
+
+// Set this crate's log prefix for `ostd::log`.
+macro_rules! __log_prefix {
+    () => {
+        ""
+    };
+}
 
 #[cfg(target_arch = "x86_64")]
 #[path = "arch/x86/mod.rs"]
@@ -41,14 +51,15 @@ pub mod arch;
 #[path = "arch/loongarch/mod.rs"]
 pub mod arch;
 pub mod boot;
-pub mod bus;
-/*pub mod console;*/
+pub mod console;
 pub mod cpu;
 pub mod error;
 pub mod io;
-/*pub mod logger;*/
+pub mod irq;
+pub mod log;
 pub mod mm;
 /*pub mod panic;*/
+/*pub mod power;*/
 pub mod prelude;
 /*pub mod smp;*/
 #[path = "../specs/mod.rs"]
@@ -56,16 +67,18 @@ pub mod specs;
 pub mod sync;
 pub mod task;
 pub mod timer;
-pub mod trap;
 pub mod user;
 pub mod util;
 
-/*use core::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "coverage")]
+mod coverage;
+
+/*use core::sync::atomic::{AtomicBool, Ordering};*/
 
 pub use ostd_macros::{
-    global_frame_allocator, global_heap_allocator, global_heap_allocator_slot_map, main,
-    panic_handler,
-};*/
+    early_cmdline_parser, /*global_frame_allocator, global_heap_allocator,
+                         global_heap_allocator_slot_map, main, panic_handler,*/
+};
 pub use ostd_pod::Pod;
 
 pub use self::{error::Error, prelude::Result};
@@ -91,15 +104,18 @@ unsafe fn init() {
     // and after memory regions are initialized.
     unsafe { mm::frame::allocator::init_early_allocator() };
 
+    let early_cmdline = boot::parse_early_cmdline();
+
     #[cfg(target_arch = "x86_64")]
     arch::if_tdx_enabled!({
     } else {
-        arch::serial::init();
+        // SAFETY: This function is called only once on the BSP.
+        unsafe { arch::serial::init(&early_cmdline) };
     });
     #[cfg(not(target_arch = "x86_64"))]
-    arch::serial::init();
+    arch::serial::init(&early_cmdline);
 
-    logger::init();
+    log::init(&early_cmdline);
 
     // SAFETY:
     // 1. They are only called once in the boot context of the BSP.
@@ -116,6 +132,9 @@ unsafe fn init() {
 
     mm::kspace::init_kernel_page_table(meta_pages);
 
+    // SAFETY: This function is called only once on the BSP.
+    unsafe { mm::kspace::activate_kernel_page_table() };
+
     sync::init();
 
     boot::init_after_heap();
@@ -126,17 +145,17 @@ unsafe fn init() {
 
     #[cfg(target_arch = "x86_64")]
     arch::if_tdx_enabled!({
-        arch::serial::init();
+        // SAFETY: This function is called only once on the BSP.
+        unsafe { arch::serial::init(&early_cmdline) };
     });
 
     smp::init();
 
-    // SAFETY: This function is called only once on the BSP.
-    unsafe {
-        mm::kspace::activate_kernel_page_table();
-    }
-
-    bus::init();
+    // SAFETY:
+    // 1. The kernel page table is activated on the BSP.
+    // 2. The function is called only once on the BSP.
+    // 3. No remaining `with_borrow` invocations from now.
+    unsafe { mm::page_table::boot_pt::dismiss() };
 
     arch::irq::enable_local();
 
@@ -164,6 +183,8 @@ fn invoke_ffi_init_funcs() {
         }
     }
 }
+
+*/
 
 /// Simple unit tests for the ktest framework.
 #[cfg(ktest)]
@@ -200,4 +221,3 @@ pub mod ktest {
     pub use ostd_macros::{test_main as main, test_panic_handler as panic_handler};
     pub use ostd_test::*;
 }
-*/
