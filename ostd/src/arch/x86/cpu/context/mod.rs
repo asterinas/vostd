@@ -3,44 +3,39 @@
 use vstd::prelude::*;
 
 /*use alloc::boxed::Box;
-use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};
+use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};*/
 
 use bitflags::bitflags;
-use ostd_pod::{FromZeros, IntoBytes};
+
+/*use ostd_pod::{FromZeros, IntoBytes};
 use spin::Once;
-use x86::bits64::segmentation::{rdfsbase, rdgsbase, swapgs, wrfsbase, wrgsbase};
+use x86::bits64::segmentation::{rdfsbase, rdgsbase, swapgs, wrfsbase, wrgsbase};*/
+
 use x86_64::registers::{
-    control::{Cr0, Cr0Flags},
+    /* control::{Cr0, Cr0Flags}, */
     rflags::RFlags,
-    xcontrol::XCr0,
+    /* xcontrol::XCr0, */
 };
 
 use crate::{
     arch::{
-        irq::HwIrqLine,
-        trap::{RawUserContext, TrapFrame},
+        /* irq::HwIrqLine, */
+        trap::{RawUserContext /*, TrapFrame */},
     },
-    cpu::PrivilegeLevel,
+    /* cpu::PrivilegeLevel,
     debug,
-    irq::{DisabledLocalIrqGuard, call_irq_callback_functions},
+    irq::{DisabledLocalIrqGuard, call_irq_callback_functions}, */
     mm::Vaddr,
-    user::{ReturnReason, UserContextApi, UserContextApiInternal, UserModeHooks},
+    user::{/* ReturnReason, */ UserContextApi, /* UserContextApiInternal, UserModeHooks, */},
 };
 
-cfg_select! {
+/*cfg_select! {
     feature = "cvm_guest" => {
         mod tdx;
 
         use tdx::VirtualizationExceptionHandler;
     }
-}
-
-*/
-
-use bitflags::bitflags;
-use x86_64::registers::rflags::RFlags;
-
-use crate::{arch::trap::RawUserContext, mm::Vaddr, user::UserContextApi};
+}*/
 
 /// RFLAGS bits that non-privileged code may modify.
 ///
@@ -187,9 +182,7 @@ impl GsBase {
             swapgs();
         }
     }
-}
-
-*/
+}*/
 /// Architectural CPU exceptions (x86-64 vectors 0-31).
 ///
 /// For the authoritative specification of each vector, see the
@@ -496,9 +489,7 @@ impl UserContext {
             ss: 0,
         }
     }
-}
-
-*/
+}*/
 
 /// Types of CPU exceptions.
 ///
@@ -607,31 +598,31 @@ impl UserContextApi for UserContext {
         self.user_context.error_code
     }
 
-    fn set_instruction_pointer(&mut self, ip: usize)
-        ensures
-            final(self).general_regs_spec() == (GeneralRegs {
-                rip: ip,
-                ..old(self).general_regs_spec()
-            }),
-            final(self).rflags_spec() == old(self).rflags_spec(),
-            final(self).trap_number_spec() == old(self).trap_number_spec(),
-            final(self).trap_error_code_spec() == old(self).trap_error_code_spec(),
-            final(self).exception_spec() == old(self).exception_spec(),
-    {
+    #[verus_spec(ensures
+        final(self).general_regs_spec() == (GeneralRegs {
+            rip: ip,
+            ..old(self).general_regs_spec()
+        }),
+        final(self).rflags_spec() == old(self).rflags_spec(),
+        final(self).trap_number_spec() == old(self).trap_number_spec(),
+        final(self).trap_error_code_spec() == old(self).trap_error_code_spec(),
+        final(self).exception_spec() == old(self).exception_spec(),
+    )]
+    fn set_instruction_pointer(&mut self, ip: usize) {
         self.set_rip(ip);
     }
 
-    fn set_stack_pointer(&mut self, sp: usize)
-        ensures
-            final(self).general_regs_spec() == (GeneralRegs {
-                rsp: sp,
-                ..old(self).general_regs_spec()
-            }),
-            final(self).rflags_spec() == old(self).rflags_spec(),
-            final(self).trap_number_spec() == old(self).trap_number_spec(),
-            final(self).trap_error_code_spec() == old(self).trap_error_code_spec(),
-            final(self).exception_spec() == old(self).exception_spec(),
-    {
+    #[verus_spec(ensures
+        final(self).general_regs_spec() == (GeneralRegs {
+            rsp: sp,
+            ..old(self).general_regs_spec()
+        }),
+        final(self).rflags_spec() == old(self).rflags_spec(),
+        final(self).trap_number_spec() == old(self).trap_number_spec(),
+        final(self).trap_error_code_spec() == old(self).trap_error_code_spec(),
+        final(self).exception_spec() == old(self).exception_spec(),
+    )]
+    fn set_stack_pointer(&mut self, sp: usize) {
         self.set_rsp(sp)
     }
 
@@ -696,8 +687,7 @@ cpu_context_impl_getter_setter!(
     [rip, set_rip]
 );
 
-/*
-/// The FPU context of a user task.
+/*/// The FPU context of a user task.
 ///
 /// This could be used for saving both legacy and modern state format.
 #[derive(Debug)]

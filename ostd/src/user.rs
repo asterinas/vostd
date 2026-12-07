@@ -48,10 +48,6 @@ pub trait UserContextApi {
     ;
 
     /// Sets the instruction pointer
-    ///
-    /// # Verified Properties
-    /// ## Postconditions
-    /// - Preserves the saved stack pointer and trap metadata.
     fn set_instruction_pointer(&mut self, ip: usize)
         ensures
             final(self).instruction_pointer() == ip,
@@ -68,10 +64,6 @@ pub trait UserContextApi {
     ;
 
     /// Sets the stack pointer
-    ///
-    /// # Verified Properties
-    /// ## Postconditions
-    /// - Preserves the saved instruction pointer and trap metadata.
     fn set_stack_pointer(&mut self, sp: usize)
         ensures
             final(self).stack_pointer() == sp,
