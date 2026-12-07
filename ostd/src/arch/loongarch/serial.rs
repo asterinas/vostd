@@ -43,7 +43,7 @@ impl Ns16550aAccess for SerialAccess {
         proof! {
             lemma_primitive_layout();
         }
-        /* Reuse the modeled volatile read with wrapping_add since MMIO lies outside Rust allocations.
+        /* MMIO lies outside Rust allocations; reuse the volatile read wrapper with wrapping_add.
          * Origin Rust: unsafe { read_once(self.base.add(reg as usize)) }
          */
         // SAFETY: `self.base + reg` is a valid register of the serial port.
@@ -58,7 +58,7 @@ impl Ns16550aAccess for SerialAccess {
         proof! {
             lemma_primitive_layout();
         }
-        /* Reuse the modeled volatile write with wrapping_add since MMIO lies outside Rust allocations.
+        /* MMIO lies outside Rust allocations; reuse the volatile write wrapper with wrapping_add.
          * Origin Rust: unsafe { write_once(self.base.add(reg as usize), val) }
          */
         // SAFETY: `self.base + reg` is a valid register of the serial port.

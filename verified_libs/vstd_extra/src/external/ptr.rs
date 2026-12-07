@@ -129,13 +129,24 @@ pub open spec fn ptr_mut_add_spec<T: PointeeSized + Sized>(p: *mut T, count: usi
     )
 }
 
-/// [`<*mut T>::wrapping_add`](https://doc.rust-lang.org/std/primitive.pointer.html#method.wrapping_add-1)
+/// Advances the address by `count * size_of::<T>()` bytes modulo `2^usize::BITS`.
+/// Provenance and metadata are unchanged.
+#[verifier::inline]
+pub open spec fn spec_wrapping_add<T>(p: *mut T, count: usize) -> *mut T {
+    ptr_mut_from_data(
+        PtrData::<T> { addr: (p@.addr + count * (size_of::<T>() as usize)) as usize, ..p@ },
+    )
+}
+
+/// [`<*mut T>::wrapping_add`](
+/// https://doc.rust-lang.org/std/primitive.pointer.html#method.wrapping_add-1)
 ///
 /// TODO: Upstream this model; remove it when equivalent vstd support is available.
-#[verifier::when_used_as_spec(ptr_mut_add_spec)]
-pub assume_specification<T>[ <*mut T>::wrapping_add ](ptr: *mut T, count: usize) -> *mut T
-    returns
-        ptr_mut_add_spec(ptr, count),
+#[verifier::when_used_as_spec(spec_wrapping_add)]
+#[cfg(verus_keep_ghost)]
+pub assume_specification<T>[ <*mut T>::wrapping_add ](p: *mut T, count: usize) -> (q: *mut T)
+    ensures
+        q == spec_wrapping_add(p, count),
     opens_invariants none
     no_unwind
 ;
