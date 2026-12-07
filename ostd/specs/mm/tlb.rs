@@ -16,10 +16,9 @@
 //! cache.
 //!
 //! The request bookkeeping of `OpsStack` and `TlbFlusher::issue_tlb_flush[_with]`
-//! is verified against [`FlushSet`]. The local queue traversal and reset are
-//! verified as well. `OpsStack::new`, the hardware flushes, and dispatching and
-//! synchronizing flush requests remain trusted. Which CPU runs the code is not
-//! modelled yet.
+//! is verified against [`FlushSet`]. `OpsStack::new`, the hardware flushes, and
+//! dispatching and synchronizing flush requests remain trusted. Which CPU runs
+//! the code is not modelled yet.
 //!
 //! TODO: Page-table updates do not add entries to `stale` yet, and no flush
 //! removes them, so [`TlbModel::coherent`] is not yet tied to the page table or
