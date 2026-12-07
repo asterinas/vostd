@@ -71,7 +71,7 @@ use core::ops::Range;
 
 verus! {
 
-broadcast use crate::specs::mm::frame::mapping::lemma_index_to_frame_biinjective;
+broadcast use lemma_index_to_frame_biinjective;
 // =============================================================================
 // Types
 // =============================================================================
@@ -1119,8 +1119,8 @@ proof fn lemma_step_open_cursor<'rcu>(
     // carries (every changed slot went UNUSED → non-UNUSED PT node).
     lemma_accounting_preserved_by_pt_alloc(s_before, *s);
     match res {
-        Option::Some(entry) => {},
-        Option::None => {},
+        Some(entry) => {},
+        None => {},
     }
 }
 
@@ -1143,8 +1143,8 @@ proof fn lemma_step_open_cursor_mut<'rcu>(
     // carries (every changed slot went UNUSED → non-UNUSED PT node).
     lemma_accounting_preserved_by_pt_alloc(s_before, *s);
     match res {
-        Option::Some(entry) => {},
-        Option::None => {},
+        Some(entry) => {},
+        None => {},
     }
 }
 
@@ -1173,8 +1173,8 @@ proof fn lemma_step_query<'rcu>(tracked s: &mut VmStore<'rcu>, c: CursorId)
     let tracked mut entry = s.tracked_extract_cursor(c);
     let ghost res = cursor::cursor_query_step(&mut entry, &mut s.regions);
     match res {
-        Option::None => lemma_preserve_unlinked_slots(s_before, s.regions, None),
-        Option::Some(paddr) => {
+        None => lemma_preserve_unlinked_slots(s_before, s.regions, None),
+        Some(paddr) => {
             let ghost target_idx = frame_to_index(paddr);
             lemma_preserve_unlinked_slots(s_before, s.regions, Some(target_idx));
             let ghost id = fresh_frame_id(s.frames);
@@ -1427,8 +1427,8 @@ proof fn lemma_step_new_vm_io<'rcu>(
     let tracked vm_space_ref = s.vm_spaces.tracked_borrow(vs);
     let tracked res = io::new_vm_io_step(vm_space_ref, Some(vs), vaddr, len, kind);
     match res {
-        Option::Some(entry) => {},
-        Option::None => {},
+        Some(entry) => {},
+        None => {},
     }
 }
 
@@ -1520,7 +1520,7 @@ proof fn lemma_step_frame_from_unused<'rcu>(tracked s: &mut VmStore<'rcu>, paddr
     if !valid_frame_paddr(paddr) || s.regions.slots.contains_key(frame_to_index(paddr)) {
         let tracked res = frame::from_unused_step(&mut s.regions, paddr);
         match res {
-            Option::Some(entry) => {
+            Some(entry) => {
                 let ghost id = fresh_frame_id(s.frames);
                 lemma_fresh_frame_id_not_in_dom(s.frames);
                 let ghost target_idx = frame_to_index(paddr);
@@ -1564,7 +1564,7 @@ proof fn lemma_step_frame_from_unused<'rcu>(tracked s: &mut VmStore<'rcu>, paddr
                     lemma_handle_count_insert_fresh(old_frames, id, entry, idx);
                 };
             },
-            Option::None => {},
+            None => {},
         }
     }
 }
@@ -1581,7 +1581,7 @@ proof fn lemma_step_frame_from_in_use<'rcu>(tracked s: &mut VmStore<'rcu>, paddr
     if !valid_frame_paddr(paddr) || s.regions.slots.contains_key(frame_to_index(paddr)) {
         let tracked res = frame::from_in_use_step(&mut s.regions, paddr);
         match res {
-            Option::Some(entry) => {
+            Some(entry) => {
                 let ghost id = fresh_frame_id(s.frames);
                 lemma_fresh_frame_id_not_in_dom(s.frames);
                 let ghost target_idx = frame_to_index(paddr);
@@ -1625,7 +1625,7 @@ proof fn lemma_step_frame_from_in_use<'rcu>(tracked s: &mut VmStore<'rcu>, paddr
                     lemma_handle_count_insert_fresh(old_frames, id, entry, idx);
                 };
             },
-            Option::None => {},
+            None => {},
         }
     }
 }
@@ -1829,13 +1829,13 @@ proof fn lemma_step_segment_from_unused<'rcu>(tracked s: &mut VmStore<'rcu>, ran
         let ghost s_before = *s;
         let tracked res = segment::from_unused_step(&mut s.regions, range);
         match res {
-            Option::Some(entry) => {
+            Some(entry) => {
                 let ghost id = fresh_segment_id(s.segments);
                 lemma_fresh_segment_id_not_in_dom(s.segments);
                 s.lemma_insert_segment(id, entry);
                 lemma_step_segment_from_unused_accounting(*s, s_before, range, id, entry);
             },
-            Option::None => {},
+            None => {},
         }
     }
     assert forall|idx: int|

@@ -9,7 +9,7 @@ verify = true
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-vstd = { workspace = true }
+vstd.workspace = true
 paste = "1.0"
 
 [lints]

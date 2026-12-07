@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
-use vstd_extra::ownership::Inv;
 
 use crate::mm::UniqueFrame;
 use crate::specs::mm::{
@@ -47,8 +46,6 @@ macro_rules! assume_frame_alloc_succeeds {
 
 // Frame allocation and management tests
 mod frame {
-    use vstd_extra::assert_eq;
-
     use super::*;
 
     /* #[ktest] */
@@ -181,8 +178,6 @@ mod frame {
 
 // Frame linked list tests
 mod linked_list {
-    use vstd_extra::{assert, assert_eq};
-
     use super::*;
     use crate::mm::frame::linked_list::{Link, LinkedList};
 
@@ -285,10 +280,12 @@ mod linked_list {
         let mut cursor = list.cursor_front_mut();
         // *2 1 3 ()
         assert_eq!(
-            (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
-            cursor.current_meta())
-            .unwrap()
-            .value,
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
             2
         );
         #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
@@ -296,10 +293,12 @@ mod linked_list {
         proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
         // 2 *1 3 ()
         assert_eq!(
-            (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
-            cursor.current_meta())
-            .unwrap()
-            .value,
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
             1
         );
         #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
@@ -307,10 +306,12 @@ mod linked_list {
         proof! { cursor_own.index = cursor_own.move_next_owner_spec().index; }
         // 2 1 *3 ()
         assert_eq!(
-            (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
-            cursor.current_meta())
-            .unwrap()
-            .value,
+            {
+                (#[verus_spec(with Tracked(&mut cursor_own), Tracked(&*regions))]
+                cursor.current_meta())
+                .unwrap()
+                .value
+            },
             3
         );
         #[verus_spec(with Tracked(&cursor_own), Tracked(&*regions))]
@@ -334,12 +335,14 @@ mod linked_list {
             let tracked mut popped: Option<UniqueFrameOwner<Link<MockUFrameMeta>>>;
         }
         assert_eq!(
-            (#[verus_spec(with Tracked(popped.tracked_borrow()))]
-            (#[verus_spec(with Tracked(regions), Tracked(&mut list_own) => Tracked(popped))]
-            list.pop_front())
-            .unwrap()
-            .meta())
-            .value,
+            {
+                (#[verus_spec(with Tracked(popped.tracked_borrow()))]
+                (#[verus_spec(with Tracked(regions), Tracked(&mut list_own) => Tracked(popped))]
+                list.pop_front())
+                .unwrap()
+                .meta())
+                .value
+            },
             2
         );
         assert_eq!(
@@ -349,12 +352,14 @@ mod linked_list {
         );
         // 1 3
         assert_eq!(
-            (#[verus_spec(with Tracked(popped.tracked_borrow()))]
-            (#[verus_spec(with Tracked(regions), Tracked(&mut list_own) => Tracked(popped))]
-            list.pop_back())
-            .unwrap()
-            .meta())
-            .value,
+            {
+                (#[verus_spec(with Tracked(popped.tracked_borrow()))]
+                (#[verus_spec(with Tracked(regions), Tracked(&mut list_own) => Tracked(popped))]
+                list.pop_back())
+                .unwrap()
+                .meta())
+                .value
+            },
             3
         );
         assert_eq!(
@@ -364,12 +369,14 @@ mod linked_list {
         );
         // 1
         assert_eq!(
-            (#[verus_spec(with Tracked(popped.tracked_borrow()))]
-            (#[verus_spec(with Tracked(regions), Tracked(&mut list_own) => Tracked(popped))]
-            list.pop_front())
-            .unwrap()
-            .meta())
-            .value,
+            {
+                (#[verus_spec(with Tracked(popped.tracked_borrow()))]
+                (#[verus_spec(with Tracked(regions), Tracked(&mut list_own) => Tracked(popped))]
+                list.pop_front())
+                .unwrap()
+                .meta())
+                .value
+            },
             1
         );
         assert_eq!(
@@ -531,8 +538,6 @@ mod linked_list {
 
 // Segment tests
 mod segment {
-    use vstd_extra::assert_eq;
-
     use super::*;
     use crate::{Error, mm::USegment};
 
@@ -758,8 +763,6 @@ mod untyped {
 */
 
 mod frame_ref {
-    use vstd_extra::assert_eq;
-
     use super::*;
     use crate::sync::non_null::NonNullPtr;
 
@@ -786,8 +789,10 @@ mod frame_ref {
         {
             let frame_ref = frame.borrow();
             assert_eq!(
-                (#[verus_spec(with Tracked(Some(frame.tracked_metadata_perm.borrow().tracked_borrow().tracked_borrow())))]
-                frame_ref.meta()).value,
+                {
+                    (#[verus_spec(with Tracked(Some(frame.tracked_metadata_perm.borrow().tracked_borrow().tracked_borrow())))]
+                frame_ref.meta()).value
+                },
                 init_val
             );
             assert_eq!(
@@ -832,9 +837,11 @@ mod frame_ref {
         };
         assert_eq!(frame_from_raw.start_paddr(), ptr);
         assert_eq!(
-            (#[verus_spec(with Tracked(None))]
-            frame_from_raw.meta())
-            .value,
+            {
+                (#[verus_spec(with Tracked(None))]
+                frame_from_raw.meta())
+                .value
+            },
             init_val
         );
 

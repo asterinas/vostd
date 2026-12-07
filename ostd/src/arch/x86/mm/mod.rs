@@ -64,22 +64,15 @@ pub const VA_SIGN_EXT: bool = true;
 pub struct PagingConsts {}
 
 impl PagingConstsTrait for PagingConsts {
-    // Work around verus! dropping `open` on trait associated constants.
-    #[verus::internal(open)]
-    const BASE_PAGE_SIZE: usize = 4096;
-    #[verus::internal(open)]
-    const NR_LEVELS: PagingLevel = 4;
-    #[verus::internal(open)]
-    const ADDRESS_WIDTH: usize = 48;
-    #[verus::internal(open)]
-    const VA_SIGN_EXT: bool = true;
-    #[verus::internal(open)]
-    const HIGHEST_TRANSLATION_LEVEL: PagingLevel = 2;
+    open const BASE_PAGE_SIZE: usize = 4096;
+    open const NR_LEVELS: PagingLevel = 4;
+    open const ADDRESS_WIDTH: usize = 48;
+    open const VA_SIGN_EXT: bool = true;
+    open const HIGHEST_TRANSLATION_LEVEL: PagingLevel = 2;
     /* Verus rejects the size_of call in a trait associated constant initializer.
      * Origin Rust: const PTE_SIZE: usize = core::mem::size_of::<PageTableEntry>();
      */
-    #[verus::internal(open)]
-    const PTE_SIZE: usize = PTE_SIZE;
+    open const PTE_SIZE: usize = PTE_SIZE;
 
     proof fn lemma_paging_consts_requirements()
     {
@@ -102,7 +95,7 @@ impl PagingConstsTrait for PagingConsts {
     }
 }
 
-pub proof fn lemma_nr_subpage_per_huge_eq_nr_entries()
+pub(crate) proof fn lemma_nr_subpage_per_huge_eq_nr_entries()
     ensures
         crate::mm::nr_subpage_per_huge::<PagingConsts>() == NR_ENTRIES,
 {
@@ -112,7 +105,7 @@ pub proof fn lemma_nr_subpage_per_huge_eq_nr_entries()
 }
 
 bitflags::bitflags! {
-    #[derive(Pod)]
+    #[derive(Clone, Copy, Debug)]
     #[repr(C)]
     /// Possible flags for a page table entry.
     pub struct PageTableFlags: usize {
@@ -152,6 +145,13 @@ bitflags::bitflags! {
         const NO_EXECUTE =      1 << 63;
     }
 }
+
+/* The flags macro's backing type does not implement `Pod`.
+ * Origin Rust: #[derive(Pod)]
+ * SAFETY: The C-layout struct contains a single transparent `usize` wrapper,
+ * with no padding or invalid bit patterns.
+ */
+unsafe impl Pod for PageTableFlags {}
 
 verus! {
 
@@ -208,9 +208,9 @@ global layout PageTableEntry is size == 8, align == 8;
 impl PageTableEntry {
     pub proof fn lemma_layout()
         ensures
-            core::mem::size_of::<PageTableEntry>() == 8,
-            core::mem::align_of::<PageTableEntry>() == 8,
-            core::mem::size_of::<PageTableEntry>() % core::mem::align_of::<PageTableEntry>() == 0,
+            size_of::<PageTableEntry>() == 8,
+            align_of::<PageTableEntry>() == 8,
+            size_of::<PageTableEntry>() % align_of::<PageTableEntry>() == 0,
     {
         broadcast use VERUS_layout_of_PageTableEntry;
     }
@@ -511,8 +511,7 @@ impl PageTableEntryTrait for PageTableEntry {
                 flags |= PageTableFlags::NO_CACHE.bits();
             },
             _ => {
-                //panic!("unsupported cache policy");
-                vstd::vpanic!("unsupported cache policy");
+                panic!("unsupported cache policy");
             },
         }
         proof {

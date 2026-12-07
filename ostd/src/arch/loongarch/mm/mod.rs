@@ -48,28 +48,21 @@ pub(crate) const NR_ENTRIES_PER_PAGE: usize = 512;
 pub struct PagingConsts {}
 
 impl PagingConstsTrait for PagingConsts {
-    // Work around verus! dropping `open` on trait associated constants.
-    #[verus::internal(open)]
-    const BASE_PAGE_SIZE: usize = 4096;
+    open const BASE_PAGE_SIZE: usize = 4096;
 
-    #[verus::internal(open)]
-    const NR_LEVELS: PagingLevel = 4;
+    open const NR_LEVELS: PagingLevel = 4;
 
-    #[verus::internal(open)]
-    const ADDRESS_WIDTH: usize = 48;
+    open const ADDRESS_WIDTH: usize = 48;
 
-    #[verus::internal(open)]
-    const VA_SIGN_EXT: bool = true;
+    open const VA_SIGN_EXT: bool = true;
 
     // TODO: Support huge page
-    #[verus::internal(open)]
-    const HIGHEST_TRANSLATION_LEVEL: PagingLevel = 1;
+    open const HIGHEST_TRANSLATION_LEVEL: PagingLevel = 1;
 
     /* Verus rejects the size_of call in a trait associated constant initializer.
      * Origin Rust: const PTE_SIZE: usize = core::mem::size_of::<PageTableEntry>();
      */
-    #[verus::internal(open)]
-    const PTE_SIZE: usize = PTE_SIZE;
+    open const PTE_SIZE: usize = PTE_SIZE;
 
     proof fn lemma_paging_consts_requirements() {
         assert(Self::BASE_PAGE_SIZE == 4096) by (compute_only);
@@ -84,7 +77,7 @@ impl PagingConstsTrait for PagingConsts {
 
 } // verus!
 bitflags::bitflags! {
-    #[derive(Pod)]
+    #[derive(Clone, Copy, Debug)]
     #[repr(C)]
     /// Possible flags for a page table entry.
     pub struct PageTableFlags: usize {
@@ -132,6 +125,13 @@ bitflags::bitflags! {
         const RPLV = 1 << 63;
     }
 }
+
+/* The flags macro's backing type does not implement `Pod`.
+ * Origin Rust: #[derive(Pod)]
+ * SAFETY: The C-layout struct contains a single transparent `usize` wrapper,
+ * with no padding or invalid bit patterns.
+ */
+unsafe impl Pod for PageTableFlags {}
 
 pub(crate) fn tlb_flush_addr(vaddr: Vaddr) {
     unsafe {
@@ -653,9 +653,9 @@ pub proof fn lemma_nr_subpage_per_huge_eq_nr_entries()
 impl PageTableEntry {
     pub proof fn lemma_layout()
         ensures
-            core::mem::size_of::<PageTableEntry>() == 8,
-            core::mem::align_of::<PageTableEntry>() == 8,
-            core::mem::size_of::<PageTableEntry>() % core::mem::align_of::<PageTableEntry>() == 0,
+            size_of::<PageTableEntry>() == 8,
+            align_of::<PageTableEntry>() == 8,
+            size_of::<PageTableEntry>() % align_of::<PageTableEntry>() == 0,
     {
         broadcast use VERUS_layout_of_PageTableEntry;
 

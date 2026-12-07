@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Statically-allocated CPU-local objects.
+#![cfg_attr(
+    any(
+        target_arch = "riscv64",
+        target_arch = "loongarch64",
+        target_arch = "aarch64"
+    ),
+    expect(dead_code)
+)]
+
 use core::marker::PhantomData;
 
 use super::{__cpu_local_end, __cpu_local_start, AnyStorage, CpuLocal};
-use crate::{arch, cpu::CpuId, trap::irq::DisabledLocalIrqGuard};
+use crate::{arch, cpu::CpuId, irq::DisabledLocalIrqGuard, mm::PAGE_SIZE, util::id_set::Id};
 
 /// Defines a statically-allocated CPU-local variable.
 ///
@@ -13,6 +22,10 @@ use crate::{arch, cpu::CpuId, trap::irq::DisabledLocalIrqGuard};
 /// [`CpuLocal::get_on_cpu`]. Also if you intend to access the inner object
 /// on the current CPU, you can use [`CpuLocal::get_with`]. The latter
 /// accessors can be used even if the inner object is not `Sync`.
+///
+/// The alignment of the type of each variable must not exceed
+/// [`PAGE_SIZE`](crate::mm::PAGE_SIZE). Otherwise, the definition does not
+/// compile.
 ///
 /// # Example
 ///
@@ -31,7 +44,7 @@ use crate::{arch, cpu::CpuId, trap::irq::DisabledLocalIrqGuard};
 ///     let val_of_foo = ref_of_foo.load(Ordering::Relaxed);
 ///     println!("FOO VAL: {}", val_of_foo);
 ///
-///     let irq_guard = trap::irq::disable_local();
+///     let irq_guard = irq::disable_local();
 ///     let bar_guard = BAR.get_with(&irq_guard);
 ///     let val_of_bar = bar_guard.get();
 ///     println!("BAR VAL: {}", val_of_bar);
@@ -41,7 +54,8 @@ use crate::{arch, cpu::CpuId, trap::irq::DisabledLocalIrqGuard};
 macro_rules! cpu_local {
     ($( $(#[$attr:meta])* $vis:vis static $name:ident: $t:ty = $init:expr; )*) => {
         $(
-            #[link_section = ".cpu_local"]
+            // SAFETY: This is properly handled in the linker script.
+            #[unsafe(link_section = ".cpu_local")]
             $(#[$attr])* $vis static $name: $crate::cpu::local::StaticCpuLocal<$t> = {
                 let val = $init;
                 // SAFETY: The per-CPU variable instantiated is statically
@@ -73,7 +87,7 @@ impl<T: 'static> StaticStorage<T> {
         let local_va = local_base + offset;
 
         // A sanity check about the alignment.
-        debug_assert_eq!(local_va % core::mem::align_of::<T>(), 0);
+        debug_assert_eq!(local_va % align_of::<T>(), 0);
 
         local_va as *const T
     }
@@ -81,9 +95,9 @@ impl<T: 'static> StaticStorage<T> {
     /// Gets the offset of the CPU-local object in the CPU-local area.
     fn get_offset(&self) -> usize {
         let bsp_va = self as *const _ as usize;
-        let bsp_base = __cpu_local_start as usize;
+        let bsp_base = __cpu_local_start as *const () as usize;
         // The implementation should ensure that the CPU-local object resides in the `.cpu_local`.
-        debug_assert!(bsp_va + core::mem::size_of::<T>() <= __cpu_local_end as usize);
+        debug_assert!(bsp_va + size_of::<T>() <= __cpu_local_end as *const () as usize);
 
         bsp_va - bsp_base
     }
@@ -119,12 +133,6 @@ unsafe impl<T: 'static> AnyStorage<T> for StaticStorage<T> {
         let offset = self.get_offset();
         (base + offset) as *const T
     }
-
-    fn get_mut_ptr_on_target(&mut self, _: CpuId) -> *mut T {
-        // `StaticStorage<T>` does not support `get_mut_ptr_on_target`, because
-        // statically-allocated CPU-local objects do not require per-CPU initialization.
-        panic!("Can't get the mutable pointer of StaticStorage<T> on a target CPU.");
-    }
 }
 
 impl<T: 'static> CpuLocal<T, StaticStorage<T>> {
@@ -140,6 +148,10 @@ impl<T: 'static> CpuLocal<T, StaticStorage<T>> {
     /// behavior is undefined.
     #[doc(hidden)]
     pub const unsafe fn __new_static(val: T) -> Self {
+        // The copies of the `.cpu_local` section for the APs are only
+        // page-aligned (see `copy_bsp_for_ap`), so an object keeps its
+        // alignment on the APs only if the alignment is at most `PAGE_SIZE`.
+        const { assert!(align_of::<T>() <= PAGE_SIZE) };
         Self {
             storage: StaticStorage(val),
             phantom: PhantomData,
