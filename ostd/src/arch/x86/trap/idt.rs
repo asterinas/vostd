@@ -7,7 +7,6 @@ use vstd_extra::external::x86::idt::{
     valid_vector,
 };
 
-use alloc::boxed::Box;
 use core::arch::global_asm;
 
 use spin::Once;
@@ -17,6 +16,8 @@ use x86_64::{
     structures::{DescriptorTablePointer, idt::Entry},
 };
 
+use crate::mm::Vaddr;
+
 global_asm!(include_str!("trap.S"));
 
 #[verus_verify]
@@ -25,7 +26,7 @@ const NUM_INTERRUPTS: usize = 256;
 #[verus_spec(ensures gate(MISSING_ENTRY).reserved == 0)]
 const MISSING_ENTRY: Entry<()> = Entry::missing();
 
-extern "C" {
+unsafe extern "C" {
     #[link_name = "trap_handler_table"]
     static VECTORS: [usize; NUM_INTERRUPTS];
 }
@@ -45,13 +46,23 @@ pub(super) unsafe fn vector_table() -> &'static [usize; NUM_INTERRUPTS] {
     unsafe { &VECTORS }
 }
 
-/* The cached slice needs a type invariant that also holds on cache hits.
- * Origin Rust: static GLOBAL_IDT: Once<&'static [Entry<()>]> = Once::new();
+/* Carry the gate invariant with the array stored in the Once cell.
+ * Origin Rust: static GLOBAL_IDT: Once<[Entry<()>; NUM_INTERRUPTS]> = Once::new();
  */
+static GLOBAL_IDT: Once<Idt> = Once::new();
+
+/// Returns the IDT base address.
+pub(in crate::arch) fn idt_base() -> Vaddr {
+    /* The entries are stored inline in the invariant-carrying wrapper.
+     * Origin Rust: GLOBAL_IDT.get().unwrap().as_ptr() as Vaddr
+     */
+    GLOBAL_IDT.get().unwrap().entries.as_ptr() as Vaddr
+}
+
 #[verus_verify]
 #[repr(transparent)]
 struct Idt {
-    entries: &'static [Entry<()>],
+    entries: [Entry<()>; NUM_INTERRUPTS],
 }
 
 #[verifier::external_body]
@@ -66,7 +77,6 @@ struct Idt {
         static_idt_at(result.1.addr() as u64, result.0.entries@),
 )]
 fn published_idt<F: FnOnce() -> Idt>(f: F) -> (&'static Idt, *const Entry<()>) {
-    static GLOBAL_IDT: Once<Idt> = Once::new();
     let idt = GLOBAL_IDT.call_once(f);
     (idt, idt.entries.as_ptr())
 }
@@ -94,18 +104,18 @@ fn published_idt<F: FnOnce() -> Idt>(f: F) -> (&'static Idt, *const Entry<()>) {
                 entry_matches(#[trigger] d.entries[i], vector_table()@[i], i)
         },
 )]
-pub(super) fn init() {
+pub(super) fn init_on_cpu() {
     proof! {
         broadcast use lemma_idt_entry_layout;
     }
-    /* Bind the pointer to the slice published by this Once, including on cache hits.
-     * Origin Rust: let idt = *GLOBAL_IDT.call_once(|| {
+    /* Bind the pointer to the array published by this Once, including on cache hits.
+     * Origin Rust: let idt = GLOBAL_IDT.call_once(|| {
      */
     let (idt, ptr) = published_idt(|| {
         /* Verus requires a named constant for this array repeat.
-         * Origin Rust: let idt = Box::leak(Box::new([const { Entry::missing() }; NUM_INTERRUPTS]));
+         * Origin Rust: let mut idt = [const { Entry::missing() }; NUM_INTERRUPTS];
          */
-        let idt = Box::leak(Box::new([MISSING_ENTRY; NUM_INTERRUPTS]));
+        let mut idt = [MISSING_ENTRY; NUM_INTERRUPTS];
 
         // SAFETY: The vector array is properly initialized, lives for `'static`, and will never be
         // mutated. So it's always fine to create an immutable borrow to it.
@@ -141,7 +151,7 @@ pub(super) fn init() {
             }
         }
 
-        /* Carry the gate invariant with the published slice.
+        /* Carry the gate invariant with the published array.
          * Origin Rust: idt
          */
         Idt { entries: idt }
@@ -158,12 +168,12 @@ pub(super) fn init() {
     }
 
     let idtr = DescriptorTablePointer {
-        /* Both fields describe the slice returned by the same Once.
+        /* vstd models the size of the entries through their slice view.
          * Origin Rust:
-         * limit: (core::mem::size_of_val(idt) - 1) as u16,
+         * limit: (size_of_val(idt) - 1) as u16,
          * base: VirtAddr::new(idt.as_ptr().addr() as u64),
          */
-        limit: (core::mem::size_of_val(idt.entries) - 1) as u16,
+        limit: (size_of_val::<[Entry<()>]>(&idt.entries) - 1) as u16,
         base: VirtAddr::new(ptr.addr() as u64),
     };
     proof_decl! { let tracked mut load = IdtrLoad::tracked_new(); }
@@ -196,7 +206,7 @@ impl Idt {
     }
 }
 
-/// Address of the slice published by `GLOBAL_IDT`.
+/// Address of the array published by `GLOBAL_IDT`.
 pub(super) uninterp spec fn published_idt_base() -> u64;
 
 /// An earlier or racing initializer of `GLOBAL_IDT` can unwind and poison the cell.

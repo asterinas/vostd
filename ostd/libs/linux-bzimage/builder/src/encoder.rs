@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 //! This module is used to compress kernel ELF.
-use vstd::prelude::*;
+use vstd::{prelude::*, string::is_ascii_spec_bytes};
 
 use std::{
     ffi::{OsStr, OsString},
-    io::Write,
     str::FromStr,
 };
 
-use libflate::{gzip, zlib};
+use miniz_oxide::deflate::{compress_to_vec, compress_to_vec_zlib};
 use serde::{Deserialize, Serialize};
 
+/// The DEFLATE compression level (0-10) used for the payload. 6 matches the
+/// common default and balances ratio against build time.
+const COMPRESSION_LEVEL: u8 = 6;
+
 #[verus_verify(external_derive(Serialize), external_derive(Deserialize))]
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum PayloadEncoding {
     #[default]
     #[serde(rename = "raw")]
@@ -40,21 +43,28 @@ impl FromStr for PayloadEncoding {
             },
     )]
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        /* Origin Rust:
-        match s {
-            "raw" => Ok(Self::Raw),
-            "gzip" => Ok(Self::Gzip),
-            "zlib" => Ok(Self::Zlib),
-            _ => Err(format!("Invalid encoding format: {}", s)),
-        }
-        Rewritten to use existing vstd equality, to_owned, and push_str contracts.
-        */
+        /* Verus does not support string literal patterns or specify the contents of `format!`.
+         * Preallocate twice the literal length, as the formatter does for this template.
+         * Origin Rust:
+         * match s {
+         *     "raw" => Ok(Self::Raw),
+         *     "gzip" => Ok(Self::Gzip),
+         *     "zlib" => Ok(Self::Zlib),
+         *     _ => Err(format!("Invalid encoding format: {}", s)),
+         * }
+         */
         match s {
             value if value == "raw" => Ok(Self::Raw),
             value if value == "gzip" => Ok(Self::Gzip),
             value if value == "zlib" => Ok(Self::Zlib),
             _ => {
-                let mut message = "Invalid encoding format: ".to_owned();
+                let prefix = "Invalid encoding format: ";
+                proof! {
+                    reveal_strlit("Invalid encoding format: ");
+                    is_ascii_spec_bytes(prefix);
+                }
+                let mut message = String::with_capacity(2 * prefix.len());
+                message.push_str(prefix);
                 message.push_str(s);
                 Err(message)
             }
@@ -78,15 +88,28 @@ impl From<&OsStr> for PayloadEncoding {
 pub fn encode_kernel(kernel: Vec<u8>, encoding: PayloadEncoding) -> Vec<u8> {
     match encoding {
         PayloadEncoding::Raw => kernel,
-        PayloadEncoding::Gzip => {
-            let mut encoder = gzip::Encoder::new(Vec::new()).unwrap();
-            encoder.write_all(&kernel).unwrap();
-            encoder.finish().into_result().unwrap()
-        }
-        PayloadEncoding::Zlib => {
-            let mut encoder = zlib::Encoder::new(Vec::new()).unwrap();
-            encoder.write_all(&kernel).unwrap();
-            encoder.finish().into_result().unwrap()
-        }
+        PayloadEncoding::Gzip => compress_to_vec_gzip(&kernel, COMPRESSION_LEVEL),
+        PayloadEncoding::Zlib => compress_to_vec_zlib(&kernel, COMPRESSION_LEVEL),
     }
+}
+
+/// Compress the input data to a vector, using the specified compression level (0-10), and with a gzip wrapper.
+fn compress_to_vec_gzip(input: &[u8], level: u8) -> Vec<u8> {
+    // `miniz_oxide` does not produce the gzip wrapper, so build it manually:
+    // the fixed 10-byte header, the raw DEFLATE body, then the CRC32 and the
+    // uncompressed size (mod 2^32) as the footer.
+    //
+    // Reference: <https://datatracker.ietf.org/doc/html/rfc1952>.
+    let mut out = vec![
+        0x1F, 0x8B, // Magic.
+        0x08, // CM: DEFLATE.
+        0x00, // FLG: no optional fields.
+        0x00, 0x00, 0x00, 0x00, // MTIME: none.
+        0x00, // XFL.
+        0xFF, // OS: unknown.
+    ];
+    out.extend_from_slice(&compress_to_vec(input, level));
+    out.extend_from_slice(&crc32fast::hash(input).to_le_bytes());
+    out.extend_from_slice(&(input.len() as u32).to_le_bytes());
+    out
 }

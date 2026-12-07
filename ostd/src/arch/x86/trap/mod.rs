@@ -14,45 +14,30 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 //! Handles trap.
-/*
-pub(super) mod gdt;
-*/
-mod idt;
-/*
-mod syscall;
+use vstd::prelude::*;
 
-use align_ext::AlignExt;
-use cfg_if::cfg_if;
-use log::debug;
-use spin::Once;
+/*pub(super) mod gdt;*/
+pub(super) mod idt;
+/*pub(super) mod syscall;*/
 
-use super::{cpu::context::GeneralRegs, ex_table::ExTable};
-use crate::{
+use super::cpu::context::GeneralRegs;
+/*use crate::{
     arch::{
-        if_tdx_enabled,
-        irq::{disable_local, enable_local},
+        cpu::context::CpuException,
+        irq::{HwIrqLine, disable_local, enable_local},
     },
-    cpu::context::{CpuException, PageFaultErrorCode, RawPageFaultInfo},
-    cpu_local_cell,
-    mm::{
-        MAX_USERSPACE_VADDR, PAGE_SIZE, PageFlags, PrivilegedPageFlags as PrivFlags,
-        kspace::{KERNEL_PAGE_TABLE, LINEAR_MAPPING_BASE_VADDR, LINEAR_MAPPING_VADDR_RANGE},
-        page_prop::{CachePolicy, PageProperty},
-    },
-    task::disable_preempt,
-    trap::call_irq_callback_functions,
+    cpu::PrivilegeLevel,
+    irq::call_irq_callback_functions,
+    mm::fault::TrapFrameApi,
 };
 
-cfg_if! {
-    if #[cfg(feature = "cvm_guest")] {
-        use tdx_guest::{tdcall, handle_virtual_exception};
+cfg_select! {
+    feature = "cvm_guest" => {
+        use tdx_guest::{handle_virtual_exception, tdcall};
+
         use crate::arch::tdx_guest::TrapFrameWrapper;
     }
-}
-
-cpu_local_cell! {
-    static KERNEL_INTERRUPT_NESTED_LEVEL: u8 = 0;
-}
+}*/
 
 /// Trap frame of kernel interrupt
 ///
@@ -61,7 +46,8 @@ cpu_local_cell! {
 /// You need to define a handler function like this:
 ///
 /// ```
-/// #[no_mangle]
+/// // SAFETY: The name does not collide with other symbols.
+/// #[unsafe(no_mangle)]
 /// extern "sysv64" fn trap_handler(tf: &mut TrapFrame) {
 ///     match tf.trap_num {
 ///         3 => {
@@ -72,9 +58,10 @@ cpu_local_cell! {
 ///     }
 /// }
 /// ```
-#[derive(Debug, Default, Clone, Copy)]
-#[repr(C)]
+#[verus_verify]
 #[expect(missing_docs)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct TrapFrame {
     // Pushed by 'trap.S'
     pub rax: usize,
@@ -84,7 +71,6 @@ pub struct TrapFrame {
     pub rsi: usize,
     pub rdi: usize,
     pub rbp: usize,
-    pub rsp: usize,
     pub r8: usize,
     pub r9: usize,
     pub r10: usize,
@@ -93,7 +79,6 @@ pub struct TrapFrame {
     pub r13: usize,
     pub r14: usize,
     pub r15: usize,
-    pub _pad: usize,
 
     pub trap_num: usize,
     pub error_code: usize,
@@ -102,6 +87,27 @@ pub struct TrapFrame {
     pub rip: usize,
     pub cs: usize,
     pub rflags: usize,
+    pub rsp: usize,
+    pub ss: usize,
+}
+
+// Be careful: This assertion is a **soundness** requirement.
+//
+// According to the System V AMD64 ABI, the stack pointer should be aligned to
+// at least 16 bytes. The hardware will align the stack pointer to a 16-byte
+// boundary for exceptions and interrupts ("In IA-32e mode, the RSP is aligned
+// to a 16-byte boundary before pushing the stack frame"), so we only need to
+// ensure the size of a `TrapFrame` is also aligned.
+crate::const_assert!(size_of::<TrapFrame>().is_multiple_of(16));
+
+/*impl TrapFrameApi for TrapFrame {
+    fn set_instruction_pointer(&mut self, ip: usize) {
+        self.rip = ip;
+    }
+
+    fn instruction_pointer(&self) -> usize {
+        self.rip
+    }
 }
 
 /// Initializes interrupt handling on x86_64.
@@ -119,36 +125,43 @@ pub struct TrapFrame {
 ///
 /// # Safety
 ///
-/// This method must be called only in the boot context of each available processor.
-pub(crate) unsafe fn init() {
-    // SAFETY: We're in the boot context, so no preemption can occur.
-    unsafe { gdt::init() };
+/// On the current CPU, this function must be called
+/// - only once and
+/// - before any trap can occur.
+pub(crate) unsafe fn init_on_cpu() {
+    // SAFETY: Since there's no traps, no preemption can occur.
+    unsafe { gdt::init_on_cpu() };
 
-    idt::init();
+    idt::init_on_cpu();
 
-    // SAFETY: `gdt::init` has been called before.
-    unsafe { syscall::init() };
-}
+    // SAFETY:
+    // 1. Since there's no traps, no preemption can occur.
+    // 2. `gdt::init_on_cpu` has been called before.
+    unsafe { syscall::init_on_cpu() };
+}*/
 
 /// Userspace context.
-#[derive(Debug, Default, Clone, Copy, Eq, PartialEq)]
+#[verus_verify]
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct RawUserContext {
     pub(super) general: GeneralRegs,
+    pub(super) rflags: usize,
     pub(super) trap_num: usize,
     pub(super) error_code: usize,
 }
 
-/// Returns true if this function is called within the context of an IRQ handler
-/// and the IRQ occurs while the CPU is executing in the kernel mode.
-/// Otherwise, it returns false.
-pub fn is_kernel_interrupted() -> bool {
-    KERNEL_INTERRUPT_NESTED_LEVEL.load() != 0
-}
+verus! {
 
-/// Handle traps (only from kernel).
-#[no_mangle]
-extern "sysv64" fn trap_handler(f: &mut TrapFrame) {
+global layout TrapFrame is size == 176, align == 8;
+
+global layout RawUserContext is size == 160, align == 8;
+
+} // verus!
+/*/// Handle traps (only from kernel).
+// SAFETY: The name does not collide with other symbols.
+#[unsafe(no_mangle)]
+unsafe extern "sysv64" fn trap_handler(f: &mut TrapFrame) {
     fn enable_local_if(cond: bool) {
         if cond {
             enable_local();
@@ -179,128 +192,29 @@ extern "sysv64" fn trap_handler(f: &mut TrapFrame) {
             *f = *trapframe_wrapper.0;
             disable_local_if(was_irq_enabled);
         }
-        Some(CpuException::PageFault(raw_page_fault_info)) => {
+        Some(page_fault @ CpuException::PageFault(raw_page_fault_info)) => {
             enable_local_if(was_irq_enabled);
-            // The actual user space implementation should be responsible
-            // for providing mechanism to treat the 0 virtual address.
-            if (0..MAX_USERSPACE_VADDR).contains(&raw_page_fault_info.addr) {
-                handle_user_page_fault(f, cpu_exception.as_ref().unwrap());
-            } else {
-                handle_kernel_page_fault(raw_page_fault_info);
-            }
+            crate::mm::fault::handle_user_page_fault(f, &page_fault, raw_page_fault_info.addr);
             disable_local_if(was_irq_enabled);
         }
         Some(exception) => {
             enable_local_if(was_irq_enabled);
             panic!(
-                "cannot handle kernel CPU exception: {:?}, trapframe: {:?}",
+                "Cannot handle kernel CPU exception: {:#x?}; trapframe: {:#x?}",
                 exception, f
             );
         }
         None => {
-            KERNEL_INTERRUPT_NESTED_LEVEL.add_assign(1);
-            call_irq_callback_functions(f, f.trap_num);
-            KERNEL_INTERRUPT_NESTED_LEVEL.sub_assign(1);
+            call_irq_callback_functions(
+                f,
+                &HwIrqLine::new(f.trap_num as u8),
+                PrivilegeLevel::Kernel,
+            );
         }
     }
 }
 
-#[expect(clippy::type_complexity)]
-static USER_PAGE_FAULT_HANDLER: Once<fn(&CpuException) -> core::result::Result<(), ()>> =
-    Once::new();
-
-/// Injects a custom handler for page faults that occur in the kernel and
-/// are caused by user-space address.
-pub fn inject_user_page_fault_handler(
-    handler: fn(info: &CpuException) -> core::result::Result<(), ()>,
-) {
-    USER_PAGE_FAULT_HANDLER.call_once(|| handler);
-}
-
-/// Handles page fault from user space.
-fn handle_user_page_fault(f: &mut TrapFrame, exception: &CpuException) {
-    let handler = USER_PAGE_FAULT_HANDLER
-        .get()
-        .expect("a page fault handler is missing");
-
-    let res = handler(exception);
-    // Copying bytes by bytes can recover directly
-    // if handling the page fault successfully.
-    if res.is_ok() {
-        return;
-    }
-
-    // Use the exception table to recover to normal execution.
-    if let Some(addr) = ExTable::find_recovery_inst_addr(f.rip) {
-        f.rip = addr;
-    } else {
-        panic!("Cannot handle user page fault; Trapframe:{:#x?}.", f);
-    }
-}
-
-/// FIXME: this is a hack because we don't allocate kernel space for IO memory. We are currently
-/// using the linear mapping for IO memory. This is not a good practice.
-fn handle_kernel_page_fault(info: RawPageFaultInfo) {
-    let preempt_guard = disable_preempt();
-
-    let RawPageFaultInfo {
-        error_code,
-        addr: page_fault_vaddr,
-    } = info;
-    debug!(
-        "kernel page fault: address {:?}, error code {:?}",
-        page_fault_vaddr as *const (), error_code
-    );
-
-    assert!(
-        LINEAR_MAPPING_VADDR_RANGE.contains(&page_fault_vaddr),
-        "kernel page fault: the address is outside the range of the linear mapping",
-    );
-
-    const SUPPORTED_ERROR_CODES: PageFaultErrorCode = PageFaultErrorCode::PRESENT
-        .union(PageFaultErrorCode::WRITE)
-        .union(PageFaultErrorCode::INSTRUCTION);
-    assert!(
-        SUPPORTED_ERROR_CODES.contains(error_code),
-        "kernel page fault: the error code is not supported",
-    );
-
-    assert!(
-        !error_code.contains(PageFaultErrorCode::INSTRUCTION),
-        "kernel page fault: the direct mapping cannot be executed",
-    );
-    assert!(
-        !error_code.contains(PageFaultErrorCode::PRESENT),
-        "kernel page fault: the direct mapping already exists",
-    );
-
-    // Do the mapping
-    let page_table = KERNEL_PAGE_TABLE
-        .get()
-        .expect("kernel page fault: the kernel page table is not initialized");
-    let vaddr = page_fault_vaddr.align_down(PAGE_SIZE);
-    let paddr = vaddr - LINEAR_MAPPING_BASE_VADDR;
-
-    let priv_flags = if_tdx_enabled!({
-        PrivFlags::SHARED | PrivFlags::GLOBAL
-    } else {
-        PrivFlags::GLOBAL
-    });
-    let prop = PageProperty {
-        flags: PageFlags::RW,
-        cache: CachePolicy::Uncacheable,
-        priv_flags,
-    };
-
-    let mut cursor = page_table
-        .cursor_mut(&preempt_guard, &(vaddr..vaddr + PAGE_SIZE))
-        .unwrap();
-
-    // SAFETY:
-    // 1. We have checked that the page fault address falls within the address range of the direct
-    //    mapping of physical memory.
-    // 2. We map the address to the correct physical page with the correct flags, where the
-    //    correctness follows the semantics of the direct mapping of physical memory.
-    unsafe { cursor.map(crate::mm::kspace::MappedItem::Untracked(paddr, 1, prop)) }.unwrap();
-}
-*/
+/// User-space code segment selector value.
+pub const USER_CS_VALUE: usize = gdt::USER_CS.0 as usize;
+/// User-space stack segment selector value.
+pub const USER_SS_VALUE: usize = gdt::USER_SS.0 as usize;*/
