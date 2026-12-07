@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 #![expect(dead_code)]
 
-use vstd::prelude::*;
+use vstd::{bits::lemma_low_bits_mask_values, prelude::*};
+use vstd_extra::layout::lemma_primitive_layout;
 
 use bit_field::BitField;
 
@@ -32,15 +33,12 @@ verus! {
 impl IoApic {
     #[verifier::type_invariant]
     closed spec fn type_inv(self) -> bool {
-        &&& self.interrupt_base as int + self.max_redirection_entry as int <= u32::MAX
+        &&& self.interrupt_base + self.max_redirection_entry <= u32::MAX
+        &&& self.max_redirection_entry <= 119
     }
 
     pub(super) closed spec fn max_redirection_entry_spec(&self) -> u8 {
         self.max_redirection_entry
-    }
-
-    pub(super) closed spec fn address_spec(&self) -> usize {
-        self.access.io_mem.paddr()
     }
 }
 
@@ -173,17 +171,17 @@ impl IoApic {
     /// This method will fail if the index exceeds the I/O APIC's maximum redirection entry, or if
     /// the entry is not in use.
     #[verus_spec(ret =>
-        requires
-            index <= self.max_redirection_entry_spec() ==> index <= 119,
         ensures
             *final(self) == *old(self),
             index > old(self).max_redirection_entry_spec() ==> ret == Err(Error::InvalidArgs),
-            index <= old(self).max_redirection_entry_spec() ==> ret == Ok(()),
+            index <= old(self).max_redirection_entry_spec() ==> ret is Ok,
     )]
     pub(super) fn disable(&mut self, index: u8) -> Result<()> {
         if index > self.max_redirection_entry {
             return Err(Error::InvalidArgs);
         }
+
+        proof! { use_type_invariant(&*self); }
 
         // SAFETY: `index` is inbound. Disabling the redirection entry is always safe.
         unsafe {
@@ -204,9 +202,10 @@ impl IoApic {
     }
 
     /// Returns the last number of the global system interrupts controlled by the I/O APIC.
-    #[verus_spec(ret =>
+    #[verus_spec(
         ensures
-            ret as int == self.interrupt_base() as int + self.max_redirection_entry_spec() as int,
+            self.interrupt_base() + self.max_redirection_entry_spec() <= u32::MAX,
+        returns (self.interrupt_base() + self.max_redirection_entry_spec()) as u32,
     )]
     pub(super) fn interrupt_end(&self) -> u32 {
         proof! { use_type_invariant(self); }
@@ -214,7 +213,8 @@ impl IoApic {
     }
 
     /// Returns the base address of the I/O APIC.
-    #[verus_spec(returns self.address_spec())]
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.address())]
     pub(super) fn address(&self) -> usize {
         self.access.io_mem.paddr()
     }
@@ -250,6 +250,9 @@ impl IoApicAccess {
     /// typically use different MMIO pages and (2) TD guests do not support sub-page MMIO regions.
     const MMIO_SIZE: usize = crate::mm::PAGE_SIZE;
 
+    /* Verus rejects `pub(self) const` inside `#[verus_verify] impl`; bare `const` is equally private.
+     * Origin Rust: `pub(self) const` for IOAPICID, IOAPICVER, IOAPICARB, and IOREDTBL.
+     */
     /// IOAPIC ID.
     const IOAPICID: u8 = 0x00;
     /// IOAPIC Version.
@@ -278,7 +281,7 @@ impl IoApicAccess {
     pub(self) unsafe fn read(&mut self, register: u8) -> u32 {
         proof! {
             use_type_invariant(&*self);
-            vstd_extra::layout::lemma_primitive_layout();
+            lemma_primitive_layout();
         }
         // SAFETY: This reads data from an I/O APIC register. The safety is upheld by the caller.
         unsafe {
@@ -295,7 +298,7 @@ impl IoApicAccess {
     pub(self) unsafe fn write(&mut self, register: u8, data: u32) {
         proof! {
             use_type_invariant(&*self);
-            vstd_extra::layout::lemma_primitive_layout();
+            lemma_primitive_layout();
         }
         // SAFETY: This writes data to an I/O APIC register. The safety is upheld by the caller.
         unsafe {
@@ -312,7 +315,7 @@ impl IoApicAccess {
     )]
     pub(self) fn id(&mut self) -> u8 {
         proof! {
-            assert((u32::MAX >> 28) == 15u32) by (compute);
+            lemma_low_bits_mask_values();
             assert(forall|x: u32| #[trigger] ((x >> 24u32) & 15u32) < 16u32) by (bit_vector);
         }
         // IOAPICID: "Bit 24-27: IOAPIC Identification - R/W."

@@ -14,7 +14,6 @@ use crate::{
     Error, Result, arch::kernel::acpi::get_acpi_tables, info, io::IoMemAllocatorBuilder,
     irq::IrqLine, sync::SpinLock,
 };*/
-
 mod ioapic;
 /*mod pic;
 

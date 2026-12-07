@@ -6,7 +6,6 @@ macro_rules! __log_prefix {
         "irq: "
     };
 }*/
-
 pub(super) mod chip;
 /*pub(super) mod ipi;*/
 mod ops;
