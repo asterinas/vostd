@@ -24,7 +24,7 @@ pub open spec fn needs_write_sequence(port: u16) -> bool {
     ||| 0xA0 <= port <= 0xA1
 }
 
-/// Outstanding port writes. Only the I/O layer constructs a sequence or advances it.
+/// Outstanding port writes, consumed in order by `IoPort::write`.
 pub tracked struct PortWriteSequence<T> {
     ghost remaining: Seq<(u16, T)>,
 }
@@ -38,7 +38,7 @@ impl<T> View for PortWriteSequence<T> {
 }
 
 impl<T> PortWriteSequence<T> {
-    pub(super) proof fn new(writes: Seq<(u16, T)>) -> (tracked trace: Self)
+    pub(crate) proof fn new(writes: Seq<(u16, T)>) -> (tracked trace: Self)
         ensures
             trace@ == writes,
     {
@@ -88,7 +88,7 @@ impl<T, A> IoPort<T, A> {
         &&& obeys_io_port_access_spec::<T>()
         &&& valid_io_port_access::<T>(self@)
         &&& self.tracked_claim@ matches Some(claim) ==> {
-            &&& allocator::io_port_allocator_initialized()
+            &&& io_port_allocator_initialized()
             &&& self.claim_matches_set(claim@)
             &&& claim.id() == allocator::io_port_allocator_instance_id()
         }
@@ -125,7 +125,7 @@ impl<T, A> IoPort<T, A> {
 /// a spec-level boot-state predicate.
 #[verifier::external_body]
 #[verus_spec(
-    requires allocator::io_port_allocator_initialized(),
+    requires io_port_allocator_initialized(),
 )]
 fn initialized_allocator() -> &'static allocator::IoPortAllocator {
     allocator::IO_PORT_ALLOCATOR.get().unwrap()
@@ -140,7 +140,7 @@ impl<T, A> IoPort<T, A> {
         requires
             size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4,
             obeys_io_port_access_spec::<T>(),
-            allocator::io_port_allocator_initialized(),
+            io_port_allocator_initialized(),
         ensures
             port + size_of::<T>() > MAX_IO_PORT + 1 ==> result is Err,
             result matches Ok(io_port) ==> {
@@ -167,7 +167,7 @@ impl<T, A> IoPort<T, A> {
         requires
             size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4,
             obeys_io_port_access_spec::<T>(),
-            allocator::io_port_allocator_initialized(),
+            io_port_allocator_initialized(),
         ensures
             port + size_of::<T>() > MAX_IO_PORT + 1 ==> result is Err,
             result matches Ok(io_port) ==> {
@@ -241,7 +241,7 @@ impl<T, A> IoPort<T, A> {
         requires
             obeys_io_port_access_spec::<T>(),
             valid_io_port_access::<T>(port),
-            allocator::io_port_allocator_initialized(),
+            io_port_allocator_initialized(),
             claim.id() == allocator::io_port_allocator_instance_id(),
             claim@ == Set::<usize>::range(
                 port as usize,

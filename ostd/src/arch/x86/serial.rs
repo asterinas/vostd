@@ -1,41 +1,216 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The console I/O.
-use super::device::serial::SerialPort;
-use crate::io::reserve_io_port_range;
+use vstd::prelude::*;
+use vstd_extra::external::{group_io_port_models, valid_io_port_access};
 
-bitflags_upstream::bitflags! {
-  struct LineSts: u8 {
-    const INPUT_FULL = 1;
-    const OUTPUT_EMPTY = 1 << 5;
-  }
+use crate::io::needs_write_sequence;
+
+use spin::Once;
+use x86_64::instructions::port::ReadWriteAccess;
+
+use crate::{
+    boot::EarlyCmdline,
+    console::uart_ns16650a::{Ns16550aAccess, Ns16550aRegister, Ns16550aUart},
+    io::{IoPort, reserve_io_port_range},
+    sync::{LocalIrqDisabled, SpinLock},
+};
+
+/// The primary serial port, which serves as an early console.
+pub static SERIAL_PORT: Once<SpinLock<Ns16550aUart<SerialAccess>, LocalIrqDisabled>> = Once::new();
+
+/// Access to serial registers via I/O ports in x86.
+#[derive(Debug)]
+#[verus_verify]
+pub struct SerialAccess {
+    data: IoPort<u8, ReadWriteAccess>,
+    int_en: IoPort<u8, ReadWriteAccess>,
+    fifo_ctrl: IoPort<u8, ReadWriteAccess>,
+    line_ctrl: IoPort<u8, ReadWriteAccess>,
+    modem_ctrl: IoPort<u8, ReadWriteAccess>,
+    line_stat: IoPort<u8, ReadWriteAccess>,
+    modem_stat: IoPort<u8, ReadWriteAccess>,
 }
 
-static CONSOLE_COM1_PORT: SerialPort = unsafe { SerialPort::new(0x3F8) };
-reserve_io_port_range!(0x3F8..0x400);
+verus! {
 
-/// Initializes the serial port.
-pub(crate) fn init() {
-    CONSOLE_COM1_PORT.init();
+broadcast use group_io_port_models;
+
+impl SerialAccess {
+    #[verifier::type_invariant]
+    closed spec fn port_ranges_disjoint(&self) -> bool {
+        &&& !needs_write_sequence(self.data@)
+        &&& !needs_write_sequence(self.int_en@)
+        &&& !needs_write_sequence(self.fifo_ctrl@)
+        &&& !needs_write_sequence(self.line_ctrl@)
+        &&& !needs_write_sequence(self.modem_ctrl@)
+        &&& !needs_write_sequence(self.line_stat@)
+        &&& !needs_write_sequence(self.modem_stat@)
+    }
 }
 
-fn line_sts() -> LineSts {
-    LineSts::from_bits_truncate(CONSOLE_COM1_PORT.line_status())
+impl View for SerialAccess {
+    type V = Seq<u16>;
+
+    /// Register addresses in offset order, from data through modem status.
+    closed spec fn view(&self) -> Seq<u16> {
+        seq![
+            self.data@,
+            self.int_en@,
+            self.fifo_ctrl@,
+            self.line_ctrl@,
+            self.modem_ctrl@,
+            self.line_stat@,
+            self.modem_stat@,
+        ]
+    }
 }
 
-/// Sends a byte on the serial port.
-pub(crate) fn send(data: u8) {
-    match data {
-        8 | 0x7F => {
-            while !line_sts().contains(LineSts::OUTPUT_EMPTY) {}
-            CONSOLE_COM1_PORT.send(8);
-            while !line_sts().contains(LineSts::OUTPUT_EMPTY) {}
-            CONSOLE_COM1_PORT.send(b' ');
-            while !line_sts().contains(LineSts::OUTPUT_EMPTY) {}
-            CONSOLE_COM1_PORT.send(8);
+} // verus!
+#[verus_verify]
+impl SerialAccess {
+    /// # Safety
+    ///
+    /// The caller must ensure that the base port is a valid serial base port and that it has
+    /// exclusive ownership of the serial registers.
+    #[verus_spec(ret =>
+        requires
+            port <= u16::MAX - 6,
+            forall|addr: u16| port <= addr <= port + 6 ==>
+                !#[trigger] needs_write_sequence(addr),
+        ensures
+            ret@ == Seq::new(7, |i: int| (port + i) as u16),
+            ret@.all(|addr: u16| valid_io_port_access::<u8>(addr)),
+    )]
+    const unsafe fn new(port: u16) -> Self {
+        // SAFETY: The safety is upheld by the caller.
+        unsafe {
+            Self {
+                data: IoPort::new(port),
+                int_en: IoPort::new(port + 1),
+                fifo_ctrl: IoPort::new(port + 2),
+                line_ctrl: IoPort::new(port + 3),
+                modem_ctrl: IoPort::new(port + 4),
+                line_stat: IoPort::new(port + 5),
+                modem_stat: IoPort::new(port + 6),
+            }
         }
-        _ => {
-            while !line_sts().contains(LineSts::OUTPUT_EMPTY) {}
-            CONSOLE_COM1_PORT.send(data);
+    }
+
+    /// Detects whether a UART is present at the legacy COM1 serial port.
+    ///
+    /// Reference: <https://elixir.bootlin.com/linux/v7.2.2/source/drivers/tty/serial/8250/8250_port.c#L1094>
+    #[verus_spec(ensures final(self)@ == old(self)@)]
+    fn probe(&mut self) -> bool {
+        // A real UART echoes values written to its interrupt enable register, while
+        // an unbacked port reads 0xFF or 0x00 on every access. We perform the
+        // existence check by checking if the register works as expected.
+
+        // Some UARTs (e.g., the TL 16C754B) only allow IER[7:4] to be modified when
+        // an EFR bit is set, so only the low four bits are tested.
+        const IER_ALL_INTR: u8 = 0x0F;
+
+        let saved_ier = self.read(Ns16550aRegister::IntEnOrDivisorHi);
+
+        let is_ok1 = {
+            self.write(Ns16550aRegister::IntEnOrDivisorHi, 0x00);
+            self.read(Ns16550aRegister::IntEnOrDivisorHi) & IER_ALL_INTR == 0
+        };
+        let is_ok2 = {
+            self.write(Ns16550aRegister::IntEnOrDivisorHi, IER_ALL_INTR);
+            self.read(Ns16550aRegister::IntEnOrDivisorHi) & IER_ALL_INTR == IER_ALL_INTR
+        };
+
+        self.write(Ns16550aRegister::IntEnOrDivisorHi, saved_ier);
+
+        is_ok1 && is_ok2
+    }
+}
+
+#[verus_verify]
+#[verifier::allow(undeclared_external_trait)]
+impl Ns16550aAccess for SerialAccess {
+    fn read(&self, reg: Ns16550aRegister) -> u8 {
+        match reg {
+            Ns16550aRegister::DataOrDivisorLo => self.data.read(),
+            Ns16550aRegister::IntEnOrDivisorHi => self.int_en.read(),
+            Ns16550aRegister::FifoCtrl => self.fifo_ctrl.read(),
+            Ns16550aRegister::LineCtrl => self.line_ctrl.read(),
+            Ns16550aRegister::ModemCtrl => self.modem_ctrl.read(),
+            Ns16550aRegister::LineStat => self.line_stat.read(),
+            Ns16550aRegister::ModemStat => self.modem_stat.read(),
+        }
+    }
+
+    #[verus_spec(ensures final(self)@ == old(self)@)]
+    fn write(&mut self, reg: Ns16550aRegister, val: u8) {
+        proof! { use_type_invariant(&*self); }
+        match reg {
+            Ns16550aRegister::DataOrDivisorLo =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.data.write(val)
+            }
+            Ns16550aRegister::IntEnOrDivisorHi =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.int_en.write(val)
+            }
+            Ns16550aRegister::FifoCtrl =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.fifo_ctrl.write(val)
+            }
+            Ns16550aRegister::LineCtrl =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.line_ctrl.write(val)
+            }
+            Ns16550aRegister::ModemCtrl =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.modem_ctrl.write(val)
+            }
+            Ns16550aRegister::LineStat =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.line_stat.write(val)
+            }
+            Ns16550aRegister::ModemStat =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.modem_stat.write(val)
+            }
         }
     }
 }
+
+/// Initializes the serial port.
+///
+/// # Safety
+///
+/// This function should be called only once.
+pub(crate) unsafe fn init(early_cmdline: &EarlyCmdline) {
+    if !early_cmdline.has_early_console {
+        return;
+    }
+
+    // SAFETY:
+    // 1. The legacy COM1 serial port at 0x3F8 can be disabled via the command line.
+    //    (FIXME: This needs to be confirmed by checking the ACPI table or using more specific
+    //    kernel parameters to obtain early information for building the early console.)
+    // 2. `reserve_io_port_range` guarantees exclusive ownership of the I/O registers.
+    let mut access = unsafe { SerialAccess::new(0x3F8) };
+    if !access.probe() {
+        // The `IoPort`s in the access are backed by statically reserved ranges,
+        // but dropping the access would recycle these ranges through the port
+        // allocator, which is not initialized yet at this point.
+        core::mem::forget(access);
+        return;
+    }
+
+    let mut serial = Ns16550aUart::new(access);
+    serial.init();
+
+    SERIAL_PORT.call_once(|| verus_exec_expr! { SpinLock::new(serial, Ghost(()), Tracked(())) });
+}
+reserve_io_port_range!(0x3F8..0x400);

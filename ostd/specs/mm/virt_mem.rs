@@ -486,11 +486,11 @@ impl VirtPtr {
     pub fn read_volatile<T: PodOnce>(self, Tracked(mem): Tracked<&MemView>) -> (val: T)
         requires
             self.inv(),
-            core::mem::size_of::<T>() <= self.range@.end - self.vaddr,
-            self.vaddr % core::mem::align_of::<T>() == 0,
+            size_of::<T>() <= self.range@.end - self.vaddr,
+            self.vaddr % align_of::<T>() == 0,
             forall|i: usize|
                 #![trigger mem.addr_transl(i)]
-                self.vaddr <= i < self.vaddr + core::mem::size_of::<T>() ==> {
+                self.vaddr <= i < self.vaddr + size_of::<T>() ==> {
                     &&& mem.addr_transl(i) is Some
                     &&& mem.memory.contains_key((mem.addr_transl(i)->0).0)
                     &&& mem.memory[(mem.addr_transl(i)->0).0].contents[(mem.addr_transl(
@@ -498,7 +498,7 @@ impl VirtPtr {
                     )->0).1 as int] is Init
                 },
         ensures
-            pod_bytes(val) == mem.read_bytes(self.vaddr, core::mem::size_of::<T>()),
+            pod_bytes(val) == mem.read_bytes(self.vaddr, size_of::<T>()),
     {
         let pnt = self.vaddr as *const T;
         unsafe { pnt.read_volatile() }
@@ -533,11 +533,11 @@ impl VirtPtr {
     pub fn write_volatile<T: Pod>(self, Tracked(mem): Tracked<&mut MemView>, val: T)
         requires
             self.inv(),
-            core::mem::size_of::<T>() <= self.range@.end - self.vaddr,
-            self.vaddr % core::mem::align_of::<T>() == 0,
+            size_of::<T>() <= self.range@.end - self.vaddr,
+            self.vaddr % align_of::<T>() == 0,
             forall|i: usize|
                 #![trigger old(mem).addr_transl(i)]
-                self.vaddr <= i < self.vaddr + core::mem::size_of::<T>() ==> {
+                self.vaddr <= i < self.vaddr + size_of::<T>() ==> {
                     &&& old(mem).addr_transl(i) is Some
                 },
         ensures

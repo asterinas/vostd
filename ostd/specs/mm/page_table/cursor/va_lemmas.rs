@@ -9,23 +9,14 @@
 /// - Lemmas relating the concrete VA to the page table view range.
 /// - Specifications and proofs for repositioning the cursor inside its current node.
 use vstd::prelude::*;
-use vstd_extra::{arithmetic::nat_align_down, ghost_tree::*, ownership::*};
+use vstd_extra::{ghost_tree::*, ownership::*};
 
 use crate::specs::{
     arch::*,
-    mm::page_table::{
-        cursor::{
-            owners::{CursorContinuation, CursorOwner},
-            page_size_lemmas::*,
-        },
-        owners::*,
-        *,
-    },
+    mm::page_table::{cursor::page_size_lemmas::*, owners::*, *},
 };
 
-use crate::mm::{Paddr, PagingConstsTrait, PagingLevel, Vaddr, page_size, page_table::*};
-
-use core::ops::Range;
+use crate::mm::{Paddr, page_table::*};
 
 verus! {
 
@@ -106,9 +97,9 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
         lemma_page_size_ge_base::<C>(self.level);
         let ps = page_size::<C>(self.level) as nat;
         let va = self.va as nat;
-        vstd_extra::arithmetic::lemma_nat_align_down_sound(va, ps);
+        lemma_nat_align_down_sound(va, ps);
         vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(va as int, ps as int);
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(va as int, ps as int);
+        lemma_fundamental_div_mod(va as int, ps as int);
     }
 
     /// The current subtree starts at the cursor's aligned slot boundary and contains its VA.

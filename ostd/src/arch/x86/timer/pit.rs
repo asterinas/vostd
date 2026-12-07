@@ -15,11 +15,11 @@ use crate::io::PortWriteSequence;
 use crate::{
     arch::{
         device::io_port::WriteOnlyAccess,
-        /* kernel::{IRQ_CHIP, MappedIrqLine}, */
-        timer::TIMER_FREQ,
+        /* irq::{IRQ_CHIP, MappedIrqLine}, */
     },
     io::{IoPort, sensitive_io_port},
-    /* trap::irq::IrqLine, */
+    /* irq::IrqLine, */
+    timer::TIMER_FREQ,
 };
 
 verus! {
@@ -32,7 +32,7 @@ verus! {
 /// Note that if IOAPIC is used to manage interrupts and square wave mode is enabled, the frequency at which
 /// clock interrupts are generated is `Frequency/2`.
 #[repr(u8)]
-pub enum OperatingMode {
+pub(in crate::arch) enum OperatingMode {
     /// Triggers an interrupt (only on channel 0) when the counter is terminated (1 -> 0).
     /// The data port needs to be reset before the next interrupt.
     /// ```text,ignore
@@ -140,7 +140,7 @@ enum Channel {
     ReadBackCommand = 0b11,
 }
 
-pub(crate) open spec fn init_writes(operating_mode: OperatingMode) -> Seq<(u16, u8)> {
+pub(in crate::arch) open spec fn init_writes(operating_mode: OperatingMode) -> Seq<(u16, u8)> {
     let command: u8 = match operating_mode {
         OperatingMode::InterruptOnTerminalCount => 0x30,
         OperatingMode::OneShotHardwareRetriggerable => 0x32,
@@ -194,7 +194,7 @@ const TIMER_INTERRUPT: u8 = 0; // ISA interrupt.
     requires init_writes(operating_mode).is_prefix_of(old(remaining)@),
     ensures old(remaining)@ == init_writes(operating_mode) + final(remaining)@,
 )]
-pub(crate) fn init(operating_mode: OperatingMode) {
+pub(in crate::arch) fn init(operating_mode: OperatingMode) {
     // Set PIT mode
     // Bit 0 is BCD/binary mode, which is always set to binary mode(value: 0)
     /* Name the byte checked below.
@@ -230,9 +230,9 @@ pub(crate) fn init(operating_mode: OperatingMode) {
     proof! { assert(old(remaining)@ =~= init_writes(operating_mode) + remaining@); }
 }
 
-/* IRQ routing is outside the enabled kernel IRQ module.
+/*
 /// Enables the interrupt line that is connected to the PIT.
-pub(crate) fn enable_interrupt(irq_line: IrqLine) -> MappedIrqLine {
+pub(in crate::arch) fn enable_interrupt(irq_line: IrqLine) -> MappedIrqLine {
     IRQ_CHIP
         .get()
         .unwrap()

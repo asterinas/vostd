@@ -18,6 +18,7 @@ pub ghost struct CpuFeatureModel {
     pub supports_avx512f: bool,
     pub supports_xapic: bool,
     pub supports_x2apic: bool,
+    pub supports_rdrand: bool,
     /// CPUID.(0x15, 0):EAX, the denominator of the TSC/core crystal clock ratio.
     pub tsc_denominator: u32,
     /// CPUID.(0x15, 0):EBX, the numerator of that ratio.
@@ -38,9 +39,20 @@ impl CpuFeatureModel {
             supports_avx512f: max_basic_leaf >= 7 && reference((7, 0)).ebx & (1u32 << 16) != 0,
             supports_xapic: max_basic_leaf >= 1 && features.edx & (1u32 << 9) != 0,
             supports_x2apic: max_basic_leaf >= 1 && features.ecx & (1u32 << 21) != 0,
+            supports_rdrand: max_basic_leaf >= 1 && features.ecx & (1u32 << 30) != 0,
             tsc_denominator: tsc.eax,
             tsc_numerator: tsc.ebx,
             crystal_hz: tsc.ecx,
+        }
+    }
+
+    /// The nominal TSC frequency in Hz, when CPUID enumerates the clock and its ratio.
+    pub open spec fn tsc_frequency_hz(self) -> Option<u64> {
+        if self.max_basic_leaf < 0x15 || self.tsc_denominator == 0 || self.tsc_numerator == 0
+            || self.crystal_hz == 0 {
+            None
+        } else {
+            Some((self.crystal_hz as int * self.tsc_numerator / self.tsc_denominator as int) as u64)
         }
     }
 }
@@ -73,6 +85,7 @@ pub open spec fn cpuid_consistent(
             &&& model.supports_avx == (result.ecx & (1u32 << 28) != 0)
             &&& model.supports_xapic == (result.edx & (1u32 << 9) != 0)
             &&& model.supports_x2apic == (result.ecx & (1u32 << 21) != 0)
+            &&& model.supports_rdrand == (result.ecx & (1u32 << 30) != 0)
         },
         7 => model.supports_avx512f == (result.ebx & (1u32 << 16) != 0),
         0x15 => (result.eax, result.ebx, result.ecx) == (
@@ -103,6 +116,17 @@ pub assume_specification[ core::arch::x86_64::__cpuid_count ](leaf: u32, subleaf
         cpuid_consistent(cpu_feature_model(), leaf, subleaf, result),
     opens_invariants none
     no_unwind
+;
+
+/// OSTD trusts [`core::arch::x86_64::_rdrand64_step`](https://doc.rust-lang.org/core/arch/x86_64/fn._rdrand64_step.html)
+/// to execute `RDRAND` without unwinding once CPUID reports `RDRAND` support.
+pub assume_specification[ core::arch::x86_64::_rdrand64_step ](val: &mut u64) -> (flag: i32)
+    requires
+        cpu_feature_model().supports_rdrand,
+    ensures
+        flag == 0 || flag == 1,
+    opens_invariants none
+    no_unwind when cpu_feature_model().supports_rdrand
 ;
 
 /// `raw-cpuid` implements the native read behind `cpuid!` by copying the four

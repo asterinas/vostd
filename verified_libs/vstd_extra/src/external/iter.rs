@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Specifications for iterator operations not yet modeled by `vstd`.
-use core::cmp::Ordering;
 use vstd::{
     laws_cmp::obeys_cmp,
     prelude::*,
     std_specs::{cmp::OrdSpec, iter::IteratorSpec},
 };
+
+use core::cmp::Ordering;
 
 verus! {
 
@@ -47,10 +48,7 @@ pub broadcast axiom fn axiom_iterator_min_postcondition<
         ret is None <==> iter.remaining().len() == 0,
         obeys_cmp::<A>() ==> (ret matches Some(least) ==> {
             &&& iter.remaining().contains(least)
-            &&& forall|k: int|
-                #![trigger iter.remaining()[k]]
-                0 <= k < iter.remaining().len() ==> least.cmp_spec(&iter.remaining()[k])
-                    != Ordering::Greater
+            &&& iter.remaining().all(|item: A| least.cmp_spec(&item) != Ordering::Greater)
             &&& exists|j: int|
                 0 <= j < iter.remaining().len() && iter.remaining()[j] == least && forall|k: int|
                     0 <= k < j ==> (#[trigger] iter.remaining()[k]).cmp_spec(&least)
@@ -96,10 +94,7 @@ pub broadcast axiom fn axiom_iterator_max_postcondition<
         ret is None <==> iter.remaining().len() == 0,
         obeys_cmp::<A>() ==> (ret matches Some(greatest) ==> {
             &&& iter.remaining().contains(greatest)
-            &&& forall|k: int|
-                #![trigger iter.remaining()[k]]
-                0 <= k < iter.remaining().len() ==> greatest.cmp_spec(&iter.remaining()[k])
-                    != Ordering::Less
+            &&& iter.remaining().all(|item: A| greatest.cmp_spec(&item) != Ordering::Less)
             &&& exists|j: int|
                 0 <= j < iter.remaining().len() && iter.remaining()[j] == greatest && forall|k: int|
 
@@ -107,24 +102,6 @@ pub broadcast axiom fn axiom_iterator_max_postcondition<
                         &greatest,
                     ) == Ordering::Less
         }),
-;
-
-/// Verus proxy for the standard library's array `IntoIter`.
-#[verifier::external_type_specification]
-#[verifier::external_body]
-#[verifier::reject_recursive_types(T)]
-pub struct ExArrayIntoIter<T, const N: usize>(core::array::IntoIter<T, N>);
-
-/// The array iterator yields the array view from left to right and terminates.
-/// See [`array::into_iter`](https://doc.rust-lang.org/std/primitive.array.html#method.into_iter).
-pub assume_specification<T, const N: usize>[ <[T; N] as IntoIterator>::into_iter ](
-    array: [T; N],
-) -> (iter: <[T; N] as IntoIterator>::IntoIter)
-    ensures
-        IteratorSpec::obeys_prophetic_iter_laws(&iter),
-        IteratorSpec::produces(&iter) == Seq::new(N as nat, |i: int| true),
-        IteratorSpec::remaining(&iter) == array@,
-        IteratorSpec::decrease(&iter) == Some(N as nat),
 ;
 
 } // verus!

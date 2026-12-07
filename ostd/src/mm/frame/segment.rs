@@ -3,17 +3,17 @@
 use vstd::{
     prelude::*,
     std_specs::{
-        convert::FromSpecImpl,
+        convert::{FromSpec, FromSpecImpl},
         iter::{IteratorSpec, IteratorSpecImpl},
     },
 };
-use vstd_extra::{assert, cast_ptr::*, ownership::*, prelude::*, raw_ptr::ExposedPointsTo};
+use vstd_extra::{cast_ptr::*, ownership::*, prelude::*, raw_ptr::ExposedPointsTo};
 
 use crate::specs::{
     arch::*,
     mm::frame::{
         frame_specs::FrameRawPerms, mapping::*, meta_owners::*,
-        meta_region_owners::MetaRegionOwners, segment::*,
+        meta_region_owners::MetaRegionOwners,
     },
 };
 
@@ -34,7 +34,7 @@ use super::{
     //inc_frame_ref_count,
     meta::{AnyFrameMeta, GetFrameError},
 };
-use crate::mm::{AnyUFrameMeta, PAGE_SIZE, Paddr};
+use crate::mm::{AnyUFrameMeta, /* PAGE_SIZE, */ Paddr};
 
 verus! {
 
@@ -585,6 +585,11 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> Segment<M> {
     /// The resulting frames cannot be empty. So the offset cannot be neither
     /// zero nor the length of the frames.
     ///
+    /// # Panics
+    ///
+    /// The function panics if the offset is out of bounds, at either ends, or
+    /// not base-page-aligned.
+    ///
     /// # Verified Properties
     /// ## Preconditions
     /// - the segment must satisfy its invariant;
@@ -651,11 +656,15 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> Segment<M> {
                 >= REF_COUNT_MAX
     }
 
-    // [FIXED] BUG FOUND BY FV: potential overflow. https://github.com/asterinas/asterinas/pull/3587
     /// Gets an extra handle to the frames in the byte offset range.
     ///
     /// The sliced byte offset range in indexed by the offset from the start of
     /// the contiguous frames. The resulting frames holds extra reference counts.
+    ///
+    /// # Panics
+    ///
+    /// The function panics if the byte offset range is out of bounds, or if
+    /// any of the ends of the byte offset range is not base-page aligned.
     ///
     /// # Verified Properties
     /// ## Postconditions
@@ -892,6 +901,25 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage>> FromSpecImpl<Frame<M>> for Segment
     }
 }
 
+impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> Segment<M> {
+    /// Exposes the single-frame conversion without opening its representation.
+    pub proof fn lemma_from_frame(frame: Frame<M>)
+        requires
+            frame.inv(),
+        ensures
+            ({
+                let segment = <Self as FromSpec<Frame<M>>>::from_spec(frame);
+                &&& segment.inv()
+                &&& segment.start_paddr() == frame.start_paddr_spec()
+                &&& segment.size() == PAGE_SIZE
+                &&& IteratorSpec::remaining(&segment) == seq![frame]
+            }),
+    {
+        let segment = <Self as FromSpec<Frame<M>>>::from_spec(frame);
+        assert(IteratorSpec::remaining(&segment) == seq![frame]);
+    }
+}
+
 #[verus_verify]
 impl<M: AnyFrameMeta + Repr<MetaSlotStorage>> From<Frame<M>> for Segment<M> {
     fn from(frame: Frame<M>) -> Self {
@@ -905,7 +933,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage>> From<Frame<M>> for Segment<M> {
                     slot_perm: *frame.tracked_slot_perm.borrow(),
                     metadata_perm: frame.tracked_metadata_perm.tracked_take()
                 };
-            let tracked perms = Seq::tracked_empty();
+            let tracked mut perms = Seq::tracked_empty();
             perms.tracked_push(frame_perm);
         }
         let _ = ManuallyDrop::new(frame);
@@ -974,7 +1002,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> IteratorSpecImpl for Seg
         Seq::new(IteratorSpec::remaining(self).len(), |i: int| true)
     }
 
-    closed spec fn decrease(&self) -> Option<nat> {
+    open spec fn decrease(&self) -> Option<nat> {
         Some(self.len() as nat)
     }
 
@@ -1215,6 +1243,13 @@ impl<M: AnyFrameMeta + ?Sized> Inv for Segment<M> {
                 &&& self.raw_perms()[i].inv()
             }
     }
+}
+
+/// Helper spec: the slot index of the j-th frame in a segment whose physical
+/// range starts at `range_start`.
+#[verifier::inline]
+spec fn frame_idx_at(range_start: usize, j: int) -> int {
+    frame_to_index((range_start + j * PAGE_SIZE) as usize)
 }
 
 } // verus!

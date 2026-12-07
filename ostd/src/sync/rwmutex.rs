@@ -233,12 +233,12 @@ const READER_MASK: usize = usize::MAX >> 4;
 
 const MAX_READER_MASK: usize = usize::MAX >> 3;
 
-pub closed spec fn no_max_reader_overflow(v: usize) -> bool {
+pub(crate) closed spec fn no_max_reader_overflow(v: usize) -> bool {
     v & MAX_READER_MASK < MAX_READER_MASK
 }
 
 impl<T> RwMutex<T> {
-    pub closed spec fn cell_id(self) -> cell::CellId {
+    pub closed spec fn cell_id(self) -> CellId {
         self.val.id()
     }
 
@@ -916,7 +916,6 @@ impl<'a, T> RwMutexUpgradeableGuard<'a, T> {
         }
     }
 
-    // [FIXED] BUG FOUND BY FV: deadlock. https://github.com/asterinas/asterinas/pull/3007
     /// Attempts to upgrade this upread guard to a write guard atomically.
     ///
     /// This function will return immediately.
@@ -931,7 +930,7 @@ impl<'a, T> RwMutexUpgradeableGuard<'a, T> {
             lemma_consts_properties();
         }
         proof_decl! {
-            let tracked upread_guard_token = self.tracked_token.get();
+            let tracked mut upread_guard_token = self.tracked_token.get();
             let tracked mut write_perm: Option<PointsTo<T>> = None;
             let tracked mut err_upread_guard_token: Option<OneLeftOwner<HalfPerm<T>, NoPerm<T>, 3>> = None;
             let tracked mut retract_upgrade_token: Option<UniqueToken> = None;
@@ -1009,7 +1008,7 @@ impl<'a, T> RwMutexUpgradeableGuard<'a, T> {
             lemma_consts_properties();
         }
         proof_decl! {
-            let tracked guard_token = self.tracked_token.get();
+            let tracked mut guard_token = self.tracked_token.get();
         }
         let res =
             atomic_with_ghost!(

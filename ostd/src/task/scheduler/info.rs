@@ -6,6 +6,7 @@ use vstd::{
 };
 
 use crate::cpu::{axiom_cpu_count_bounds, cpu_count, lemma_cpu_id_model, lemma_type_inv_range};
+use crate::util::id_set::Id;
 
 // use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -61,7 +62,7 @@ impl AtomicCpuId {
                 && final(perm).view().value == old(perm).view().value,
             Self::inv_value(final(perm).view().value),
     )]
-    pub fn set_if_is_none(&self, cpu_id: CpuId) -> core::result::Result<(), CpuId> {
+    pub fn set_if_is_none(&self, cpu_id: CpuId) -> Result<(), CpuId> {
         proof! {
             broadcast use {
                 axiom_cpu_count_bounds,
