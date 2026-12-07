@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
 
-/* use alloc::boxed::Box;
+/*use alloc::boxed::Box;*/
 
-use bit_field::BitField;
+/*use bit_field::BitField;*/
 use spin::Once;
-use xapic::get_xapic_base_address;
 
-use crate::{cpu::PinCurrentCpu, cpu_local, io::IoMemAllocatorBuilder};
-
-static APIC_TYPE: Once<ApicType> = Once::new(); */
+use crate::{
+    /*cpu::PinCurrentCpu,
+    cpu_local,*/
+    io::{IoMem, IoMemAllocatorBuilder, Sensitive},
+};
 
 mod x2apic;
 mod xapic;
+
+static APIC_TYPE: Once<ApicType> = Once::new();
 
 /*
 /// Returns a reference to the local APIC instance of the current CPU.
@@ -40,7 +43,7 @@ mod xapic;
 /// let ticks = apic.timer_current_count();
 /// apic.set_timer_init_count(0);
 /// ```
-pub fn get_or_init(_guard: &dyn PinCurrentCpu) -> &(dyn Apic + 'static) {
+pub(in crate::arch) fn get_or_init(_guard: &dyn PinCurrentCpu) -> &(dyn Apic + 'static) {
     struct ForceSyncSend<T>(T);
 
     // SAFETY: `ForceSyncSend` is `Sync + Send`, but accessing its contained value is unsafe.
@@ -73,12 +76,12 @@ pub fn get_or_init(_guard: &dyn PinCurrentCpu) -> &(dyn Apic + 'static) {
 
     // Initialize the APIC instance now.
     apic_instance.call_once(|| match APIC_TYPE.get().unwrap() {
-        ApicType::XApic => {
-            let mut xapic = xapic::XApic::new().unwrap();
+        ApicType::XApic(io_mem) => {
+            let mut xapic = xapic::XApic::new(io_mem).unwrap();
             xapic.enable();
             let version = xapic.version();
-            log::info!(
-                "xAPIC ID:{:x}, Version:{:x}, Max LVT:{:x}",
+            crate::info!(
+                "xAPIC ID: {:x}, Version: {:x}, Max LVT: {:x}",
                 xapic.id(),
                 version & 0xff,
                 (version >> 16) & 0xff
@@ -89,8 +92,8 @@ pub fn get_or_init(_guard: &dyn PinCurrentCpu) -> &(dyn Apic + 'static) {
             let mut x2apic = x2apic::X2Apic::new().unwrap();
             x2apic.enable();
             let version = x2apic.version();
-            log::info!(
-                "x2APIC ID:{:x}, Version:{:x}, Max LVT:{:x}",
+            crate::info!(
+                "x2APIC ID: {:x}, Version: {:x}, Max LVT: {:x}",
                 x2apic.id(),
                 version & 0xff,
                 (version >> 16) & 0xff
@@ -109,7 +112,7 @@ pub fn get_or_init(_guard: &dyn PinCurrentCpu) -> &(dyn Apic + 'static) {
 
 verus! {
 
-pub trait Apic: ApicTimer {
+pub(in crate::arch) trait Apic: ApicTimer {
     fn id(&self) -> u32;
 
     fn version(&self) -> u32;
@@ -121,7 +124,7 @@ pub trait Apic: ApicTimer {
     unsafe fn send_ipi(&self, icr: Icr);
 }
 
-pub trait ApicTimer {
+pub(in crate::arch) trait ApicTimer {
     /// Sets the initial timer count, the APIC timer will count down from this value.
     fn set_timer_init_count(&self, value: u64);
 
@@ -141,7 +144,7 @@ pub trait ApicTimer {
 }
 
 enum ApicType {
-    XApic,
+    XApic(IoMem<Sensitive>),
     X2Apic,
 }
 
@@ -170,10 +173,10 @@ enum ApicType {
 /// - **Bit 18-19** Destination Shorthand   :Indicates destination set.
 /// - **Bit 20-55** Reserved
 /// - **Bit 56-63** Destination Field       :Specifies the target processor or processors.
-pub struct Icr(u64);
+pub(in crate::arch) struct Icr(u64);
 
 /// Logical ICR contents; the active APIC mode is not encoded here.
-pub ghost struct IcrState {
+pub(in crate::arch) ghost struct IcrState {
     /// xAPIC ID in bits 24–31, or the full x2APIC ID.
     pub destination: u32,
     pub destination_shorthand: DestinationShorthand,
@@ -187,7 +190,7 @@ pub ghost struct IcrState {
 
 impl IcrState {
     /// Encodes the ICR with reserved bits cleared.
-    pub open spec fn encode(self) -> u64 {
+    pub(in crate::arch) open spec fn encode(self) -> u64 {
         ((self.destination as u64) << 32) | ((self.destination_shorthand@) << 18) | ((
         self.trigger_mode@) << 15) | ((self.level@) << 14) | ((self.delivery_status@) << 12) | ((
         self.destination_mode@) << 11) | ((self.delivery_mode@) << 8) | (self.vector as u64)
@@ -268,7 +271,7 @@ impl Icr {
             }),
     )]
     #[expect(clippy::too_many_arguments)]
-    pub fn new(
+    pub(in crate::arch) fn new(
         destination: ApicId,
         destination_shorthand: DestinationShorthand,
         trigger_mode: TriggerMode,
@@ -346,7 +349,7 @@ impl Icr {
 
     /// Returns the lower 32 bits of the ICR.
     #[verus_spec(returns self@.encode() as u32)]
-    pub fn lower(&self) -> u32 {
+    pub(in crate::arch) fn lower(&self) -> u32 {
         proof! {
             use_type_invariant(self);
         }
@@ -355,7 +358,7 @@ impl Icr {
 
     /// Returns the higher 32 bits of the ICR.
     #[verus_spec(returns self@.destination)]
-    pub fn upper(&self) -> u32 {
+    pub(in crate::arch) fn upper(&self) -> u32 {
         proof! {
             use_type_invariant(self);
         }
@@ -368,14 +371,14 @@ verus! {
 /// The core identifier. ApicId can be divided into Physical ApicId and Logical ApicId.
 /// The Physical ApicId is the value read from the LAPIC ID Register, while the Logical ApicId has different
 /// encoding modes in XApic and X2Apic.
-pub enum ApicId {
+pub(in crate::arch) enum ApicId {
     XApic(u8),
     X2Apic(u32),
 }
 
 impl ApicId {
     /// The raw 32-bit local APIC ID value, regardless of the variant.
-    pub(crate) closed spec fn raw_id_spec(self) -> u32 {
+    pub(in crate::arch) closed spec fn raw_id_spec(self) -> u32 {
         match self {
             ApicId::XApic(id) => id as u32,
             ApicId::X2Apic(id) => id,
@@ -383,12 +386,12 @@ impl ApicId {
     }
 
     /// The logical cluster ID: x2APIC ID\[19:4\].
-    pub closed spec fn x2apic_logical_cluster_id_spec(self) -> u32 {
+    pub(in crate::arch) closed spec fn x2apic_logical_cluster_id_spec(self) -> u32 {
         (self.raw_id_spec() >> 4) & 0xffff
     }
 
     /// The logical field ID: x2APIC ID\[3:0\].
-    pub closed spec fn x2apic_logical_field_id_spec(self) -> u32 {
+    pub(in crate::arch) closed spec fn x2apic_logical_field_id_spec(self) -> u32 {
         self.raw_id_spec() & 0xf
     }
 }
@@ -404,7 +407,7 @@ impl ApicId {
     #[verus_spec(returns (self.x2apic_logical_cluster_id_spec() << 16)
         | (1u32 << self.x2apic_logical_field_id_spec()))]
     #[expect(unused)]
-    pub fn x2apic_logical_id(&self) -> u32 {
+    pub(in crate::arch) fn x2apic_logical_id(&self) -> u32 {
         (self.x2apic_logical_cluster_id() << 16) | (1 << self.x2apic_logical_field_id())
     }
 
@@ -416,19 +419,18 @@ impl ApicId {
             ret < 0x10000,
         returns self.x2apic_logical_cluster_id_spec(),
     )]
-    pub fn x2apic_logical_cluster_id(&self) -> u32 {
+    pub(in crate::arch) fn x2apic_logical_cluster_id(&self) -> u32 {
         let apic_id = match *self {
             ApicId::XApic(id) => id as u32,
             ApicId::X2Apic(id) => id,
         };
-        /* `bit_field::BitField::get_bits` is a provided trait method, so it
-         * cannot be given a Verus specification; the bit extraction is
-         * rewritten in the equivalent arithmetic form.
-         * Origin Rust: apic_id.get_bits(4..=19)
-         */
         proof! {
             assert(((apic_id >> 4) & 0xffff) < 0x10000) by (bit_vector);
         }
+        /* The third-party `BitField::get_bits` has no Verus contract. Extract
+         * the same field directly so its value and bounds can be proved.
+         * Origin Rust: apic_id.get_bits(4..=19)
+         */
         (apic_id >> 4) & 0xffff
     }
 
@@ -442,19 +444,18 @@ impl ApicId {
             ret < 0x10,
         returns self.x2apic_logical_field_id_spec(),
     )]
-    pub fn x2apic_logical_field_id(&self) -> u32 {
+    pub(in crate::arch) fn x2apic_logical_field_id(&self) -> u32 {
         let apic_id = match *self {
             ApicId::XApic(id) => id as u32,
             ApicId::X2Apic(id) => id,
         };
-        /* `bit_field::BitField::get_bits` is a provided trait method, so it
-         * cannot be given a Verus specification; the bit extraction is
-         * rewritten in the equivalent arithmetic form.
-         * Origin Rust: apic_id.get_bits(0..=3)
-         */
         proof! {
             assert((apic_id & 0xf) < 0x10) by (bit_vector);
         }
+        /* The third-party `BitField::get_bits` has no Verus contract. Extract
+         * the same field directly so its value and bounds can be proved.
+         * Origin Rust: apic_id.get_bits(0..=3)
+         */
         apic_id & 0xf
     }
 }
@@ -463,7 +464,7 @@ impl ApicId {
 impl From<u32> for ApicId {
     fn from(value: u32) -> Self {
         match APIC_TYPE.get().unwrap() {
-            ApicType::XApic => ApicId::XApic(value as u8),
+            ApicType::XApic(_) => ApicId::XApic(value as u8),
             ApicType::X2Apic => ApicId::X2Apic(value),
         }
     }
@@ -481,7 +482,7 @@ verus! {
 /// to all processors in the system including the sender, IPIs to all processors
 /// in the system excluding the sender.
 #[repr(u64)]
-pub enum DestinationShorthand {
+pub(in crate::arch) enum DestinationShorthand {
     NoShorthand = 0b00,
     #[expect(dead_code)]
     MySelf = 0b01,
@@ -490,13 +491,13 @@ pub enum DestinationShorthand {
 }
 
 #[repr(u64)]
-pub enum TriggerMode {
+pub(in crate::arch) enum TriggerMode {
     Edge = 0,
     Level = 1,
 }
 
 #[repr(u64)]
-pub enum Level {
+pub(in crate::arch) enum Level {
     Deassert = 0,
     Assert = 1,
 }
@@ -505,21 +506,21 @@ pub enum Level {
 /// **0 (Idle)**            Indicates that this local APIC has completed sending any previous IPIs.
 /// **1 (Send Pending)**    Indicates that this local APIC has not completed sending the last IPI.
 #[repr(u64)]
-pub enum DeliveryStatus {
+pub(in crate::arch) enum DeliveryStatus {
     Idle = 0,
     #[expect(dead_code)]
     SendPending = 1,
 }
 
 #[repr(u64)]
-pub enum DestinationMode {
+pub(in crate::arch) enum DestinationMode {
     Physical = 0,
     #[expect(dead_code)]
     Logical = 1,
 }
 
 #[repr(u64)]
-pub enum DeliveryMode {
+pub(in crate::arch) enum DeliveryMode {
     /// Delivers the interrupt specified in the vector field to the target processor or processors.
     Fixed = 0b000,
     /// Same as fixed mode, except that the interrupt is delivered to the processor executing at
@@ -543,15 +544,15 @@ pub enum DeliveryMode {
 }
 
 #[derive(Debug)]
-pub enum ApicInitError {
+pub(in crate::arch) enum ApicInitError {
     /// No x2APIC or xAPIC found.
     NoApic,
 }
 
-#[derive(Debug)]
-#[repr(u32)]
 #[expect(dead_code)]
-pub enum DivideConfig {
+#[repr(u32)]
+#[derive(Debug)]
+pub(in crate::arch) enum DivideConfig {
     Divide1 = 0b1011,
     Divide2 = 0b0000,
     Divide4 = 0b0001,
@@ -562,28 +563,29 @@ pub enum DivideConfig {
     Divide128 = 0b1010,
 }
 
-/*
-pub fn init(io_mem_builder: &IoMemAllocatorBuilder) -> Result<(), ApicInitError> {
+} // verus!
+pub(in crate::arch) fn init(io_mem_builder: &IoMemAllocatorBuilder) -> Result<(), ApicInitError> {
     if x2apic::X2Apic::has_x2apic() {
-        log::info!("x2APIC found!");
+        crate::info!("x2APIC found!");
         APIC_TYPE.call_once(|| ApicType::X2Apic);
         Ok(())
     } else if xapic::XApic::has_xapic() {
-        log::info!("xAPIC found!");
-        let base_address = get_xapic_base_address();
-        io_mem_builder.remove(base_address..(base_address + size_of::<[u32; 256]>()));
-        APIC_TYPE.call_once(|| ApicType::XApic);
+        crate::info!("xAPIC found!");
+        // SAFETY: xAPIC is present.
+        let base_address = unsafe { xapic::read_xapic_base_address() };
+        let io_mem = io_mem_builder.reserve(
+            base_address..(base_address + xapic::XAPIC_MMIO_SIZE),
+            crate::mm::CachePolicy::Uncacheable,
+        );
+        APIC_TYPE.call_once(|| ApicType::XApic(io_mem));
         Ok(())
     } else {
-        log::warn!("Neither x2APIC nor xAPIC found!");
+        crate::warn!("Neither x2APIC nor xAPIC found!");
         Err(ApicInitError::NoApic)
     }
 }
 
-pub fn exists() -> bool {
-    APIC_TYPE.is_completed()
-}
-*/
+verus! {
 
 // ICR encoding helpers; bit-vector lemmas isolate enum casts.
 /// Combines the shifted destination with the encoded control fields.
@@ -698,7 +700,7 @@ macro_rules! impl_icr_field_view {
             type V = u64;
 
             /// The field's numeric register encoding.
-            open spec fn view(&self) -> u64 {
+            open(in crate::arch) spec fn view(&self) -> u64 {
                 match self {
                     $(Self::$variant => $value,)+
                 }

@@ -16,15 +16,12 @@
  * SPDX-License-Identifier: MPL-2.0
  */
 
-.code64
 
 .text
-    # extern "sysv64" fn syscall_return(&mut UserContext)
-.global syscall_return
-syscall_return:
-    # disable interrupt
-    cli
+.code64
 
+.global syscall_return
+syscall_return: # (regs: &mut RawUserContext)
     # save callee-saved registers
     push r15
     push r14
@@ -58,8 +55,6 @@ syscall_return:
     pop r15
     # rip
     # rflags
-    # fsbase
-    # gsbase
     # trap_num
     # error_code
 
@@ -70,21 +65,21 @@ syscall_return:
     # Reference: <https://elixir.bootlin.com/linux/v6.0.9/source/arch/x86/entry/entry_64.S#L122>.
 
     cmp qword ptr [rsp], rcx      # sysret requires rcx = rip
-    jne iret
+    jne _syscall_iret
 
     cmp qword ptr [rsp + 8], r11  # sysret requires r11 = rflags
-    jne iret 
+    jne _syscall_iret
 
     test r11, 0x10100             # sysret requires rflags not contain RF and TF flags
-    jnz iret
+    jnz _syscall_iret
 
     shl rcx, 64 - {ADDRESS_WIDTH}
     sar rcx, 64 - {ADDRESS_WIDTH}
     cmp qword ptr [rsp], rcx      # sysret requires rip be a canonical address
-    je sysret
+    je _syscall_sysret
     mov rcx, [rsp]
 
-iret:
+_syscall_iret:
     # construct trap frame
     push {USER_SS}          # push ss
     push [rsp - 8*8]        # push rsp
@@ -94,15 +89,14 @@ iret:
 
     iretq
 
-sysret:
+_syscall_sysret:
     mov rsp, [rsp - 9*8]    # load rsp
-
-    sysretq
 
     # sysretq instruction do:
     # - load cs, ss
     # - load rflags <- r11
     # - load rip <- rcx
+    sysretq
 
 .global syscall_entry
 syscall_entry:
@@ -117,10 +111,9 @@ syscall_entry:
     mov gs:12, rsp          # store user rsp -> scratch at TSS.sp1
     mov rsp, gs:4           # load kernel rsp <- TSS.sp0
     pop rsp                 # load rsp <- UserContext
-    add rsp, 21*8           # rsp -> error code of UserContext
+    add rsp, 19*8           # rsp -> error code of UserContext
 
     push 0x100              # push trap_num
-    sub rsp, 16             # skip fsbase, gsbase
     # push general registers
     push r11                # push rflags
     push rcx                # push rip

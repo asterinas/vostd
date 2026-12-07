@@ -17,13 +17,13 @@ std = ["vstd/std"]
 vstd.workspace = true
 bitvec.workspace = true
 smallvec.workspace = true
+spin.workspace = true
 acpi.workspace = true
 xmas-elf.workspace = true
 uefi-raw.workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 bit_field.workspace = true
-volatile.workspace = true
 x86_64.workspace = true
 x86.workspace = true
 tdx-guest.workspace = true
