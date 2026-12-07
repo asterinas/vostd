@@ -352,6 +352,13 @@ impl UserContext {
     pub closed spec fn exception_spec(&self) -> Option<CpuException> {
         self.exception
     }
+
+    pub open spec fn same_state_except_general_regs(&self, other: &Self) -> bool {
+        &&& self.rflags_spec() == other.rflags_spec()
+        &&& self.trap_number_spec() == other.trap_number_spec()
+        &&& self.trap_error_code_spec() == other.trap_error_code_spec()
+        &&& self.exception_spec() == other.exception_spec()
+    }
 }
 
 } // verus!
@@ -365,13 +372,10 @@ impl UserContext {
     }
 
     /// Returns a mutable reference to the general registers.
-    #[verus_spec(r => ensures
-        *r == old(self).general_regs_spec(),
-        *final(r) == final(self).general_regs_spec(),
-        final(self).rflags_spec() == old(self).rflags_spec(),
-        final(self).trap_number_spec() == old(self).trap_number_spec(),
-        final(self).trap_error_code_spec() == old(self).trap_error_code_spec(),
-        final(self).exception_spec() == old(self).exception_spec(),
+    #[verus_spec(regs => ensures
+        *regs == old(self).general_regs_spec(),
+        *final(regs) == final(self).general_regs_spec(),
+        final(self).same_state_except_general_regs(old(self)),
     )]
     pub fn general_regs_mut(&mut self) -> &mut GeneralRegs {
         &mut self.user_context.general
@@ -603,10 +607,7 @@ impl UserContextApi for UserContext {
             rip: ip,
             ..old(self).general_regs_spec()
         }),
-        final(self).rflags_spec() == old(self).rflags_spec(),
-        final(self).trap_number_spec() == old(self).trap_number_spec(),
-        final(self).trap_error_code_spec() == old(self).trap_error_code_spec(),
-        final(self).exception_spec() == old(self).exception_spec(),
+        final(self).same_state_except_general_regs(old(self)),
     )]
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.set_rip(ip);
@@ -617,10 +618,7 @@ impl UserContextApi for UserContext {
             rsp: sp,
             ..old(self).general_regs_spec()
         }),
-        final(self).rflags_spec() == old(self).rflags_spec(),
-        final(self).trap_number_spec() == old(self).trap_number_spec(),
-        final(self).trap_error_code_spec() == old(self).trap_error_code_spec(),
-        final(self).exception_spec() == old(self).exception_spec(),
+        final(self).same_state_except_general_regs(old(self)),
     )]
     fn set_stack_pointer(&mut self, sp: usize) {
         self.set_rsp(sp)
@@ -654,10 +652,7 @@ macro_rules! cpu_context_impl_getter_setter {
                     final(self).general_regs_spec() == (GeneralRegs {
                         $field: $field, ..old(self).general_regs_spec()
                     }),
-                    final(self).rflags_spec() == old(self).rflags_spec(),
-                    final(self).trap_number_spec() == old(self).trap_number_spec(),
-                    final(self).trap_error_code_spec() == old(self).trap_error_code_spec(),
-                    final(self).exception_spec() == old(self).exception_spec(),
+                    final(self).same_state_except_general_regs(old(self)),
                 )]
                 pub fn $setter_name(&mut self, $field: usize) {
                     self.user_context.general.$field = $field;
