@@ -596,7 +596,7 @@ impl<V, const N: usize> ArrayPtr<V, N> {
             forall|i: int|
                 0 <= i < N ==> #[trigger] perm@.opt_value()[i] == raw_ptr::MemContents::Init(dft),
     {
-        let (p, Tracked(mut perm)) = ArrayPtr::empty();
+        let (p, Tracked(perm)) = ArrayPtr::empty();
         proof {
             assert(perm.wf());
             assert(perm.is_pptr(p));

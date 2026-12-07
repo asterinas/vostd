@@ -222,10 +222,8 @@ spec fn flat_binary_spec(input: &[u8]) -> Seq<u8> {
     flat_binary_prefix(elf_program_headers(&elf), input@, elf_program_headers(&elf).len())
 }
 
-const R_X86_64_RELATIVE: u32 = 8;
-
 spec fn is_relative_reloc(entry: xmas_elf::sections::Rela<u64>) -> bool {
-    entry.get_type() == R_X86_64_RELATIVE
+    entry.get_type() == 8
 }
 
 spec fn elf64_reloc_supported(input: &[u8]) -> bool {
@@ -262,14 +260,14 @@ spec fn elf_reloc_reads_ok(elf: &xmas_elf::ElfFile<'_>) -> bool {
         && elf64_reloc_supported(elf_file)
 )]
 fn assert_elf64_reloc_supported(elf_file: &[u8]) {
+    const R_X86_64_RELATIVE: u32 = 8;
+
     /* vstd's Result::unwrap lacks a conditional no_unwind contract.
      * Origin Rust: let elf = xmas_elf::ElfFile::new(elf_file).unwrap();
      */
     let elf = match xmas_elf::ElfFile::new(elf_file) {
         Ok(elf) => elf,
-        Err(error) => std::panic::panic_any(format!(
-            "called `Result::unwrap()` on an `Err` value: {error:?}"
-        )),
+        Err(error) => panic!("called `Result::unwrap()` on an `Err` value: {error:?}"),
     };
 
     /* Check Group before get_data because xmas-elf 0.10.0 does not validate
@@ -280,18 +278,15 @@ fn assert_elf64_reloc_supported(elf_file: &[u8]) {
      *     .get_data(&elf).unwrap() else { panic!("the ELF64 relocation data is not of the correct type"); };
      */
     let Some(section) = elf.find_section_by_name(".rela") else {
-        std::panic::panic_any("called `Option::unwrap()` on a `None` value");
+        panic!("called `Option::unwrap()` on a `None` value");
     };
-    const WRONG_SECTION: &str = "the ELF64 relocation data is not of the correct type";
     if matches!(section.get_type(), Ok(ShType::Group)) {
-        std::panic::panic_any(WRONG_SECTION);
+        panic!("the ELF64 relocation data is not of the correct type");
     }
     let rela64 = match section.get_data(&elf) {
         Ok(SectionData::Rela64(entries)) => entries,
-        Ok(_) => std::panic::panic_any(WRONG_SECTION),
-        Err(error) => std::panic::panic_any(format!(
-            "called `Result::unwrap()` on an `Err` value: {error:?}"
-        )),
+        Ok(_) => panic!("the ELF64 relocation data is not of the correct type"),
+        Err(error) => panic!("called `Result::unwrap()` on an `Err` value: {error:?}"),
     };
 
     /* Slice::split_first has the no_unwind contract missing from iter and for_each.
