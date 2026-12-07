@@ -6,7 +6,7 @@ use vstd_extra::{external::ptr, layout::lemma_primitive_layout};
 use spin::Once;
 
 use crate::{
-    arch::{boot::DEVICE_TREE, mm::paddr_to_daddr},
+    arch::{boot::DEVICE_TREE, /*io::io_mem::{read_once, write_once},*/ mm::paddr_to_daddr},
     boot::EarlyCmdline,
     console::uart_ns16650a::{Ns16550aAccess, Ns16550aRegister, Ns16550aUart},
     sync::{LocalIrqDisabled, SpinLock},
@@ -43,7 +43,7 @@ impl Ns16550aAccess for SerialAccess {
         proof! {
             lemma_primitive_layout();
         }
-        /* MMIO uses wrapping_add and volatile wrappers without allocation permissions.
+        /* Reuse the modeled volatile read with wrapping_add since MMIO lies outside Rust allocations.
          * Origin Rust: unsafe { read_once(self.base.add(reg as usize)) }
          */
         // SAFETY: `self.base + reg` is a valid register of the serial port.
@@ -53,11 +53,12 @@ impl Ns16550aAccess for SerialAccess {
         }
     }
 
+    #[verus_spec(ensures *final(self) == *old(self))]
     fn write(&mut self, reg: Ns16550aRegister, val: u8) {
         proof! {
             lemma_primitive_layout();
         }
-        /* MMIO uses wrapping_add and volatile wrappers without allocation permissions.
+        /* Reuse the modeled volatile write with wrapping_add since MMIO lies outside Rust allocations.
          * Origin Rust: unsafe { write_once(self.base.add(reg as usize), val) }
          */
         // SAFETY: `self.base + reg` is a valid register of the serial port.
