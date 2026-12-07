@@ -4,6 +4,7 @@
 //! They are subject to change if `vstd` covers more cases in the future.
 pub mod acpi;
 mod bitvec;
+pub mod btree;
 pub mod cmp;
 pub mod convert;
 pub mod fmt;
@@ -20,6 +21,7 @@ pub mod range;
 pub mod slice;
 pub mod smallvec;
 pub mod smart_ptr;
+pub mod spin;
 pub mod str;
 #[cfg(target_arch = "x86_64")]
 pub mod tdx_guest;
