@@ -256,6 +256,7 @@ pub trait ExPageSize: Copy + Eq + PartialOrd + Ord {
 #[verifier::external_body]
 pub struct ExSize4KiB(Size4KiB);
 
+#[verifier::assume_external_impl]
 impl PageSizeSpecImpl for Size4KiB {
     open spec fn obeys_page_size_spec() -> bool {
         true

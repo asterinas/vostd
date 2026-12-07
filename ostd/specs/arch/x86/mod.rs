@@ -6,7 +6,7 @@ use vstd_extra::prelude::*;
 
 use crate::specs::{
     arch::{
-        CurrentArch, lemma_max_paddr_range, lemma_paddr_to_vaddr_properties,
+        CurrentArch, lemma_max_paddr_range,
         model::{ArchAddressSpaceModel, lemma_paddr_to_vaddr_aligned_for},
     },
     mm::{
@@ -40,27 +40,18 @@ pub ghost struct X86Arch;
 impl ArchAddressSpaceModel for X86Arch {
     type C = PagingConsts;
 
-    #[verus::internal(open)]
-    const ARCH_MAX_PADDR: Paddr = 0x0010_0000_0000_0000;
+    open const ARCH_MAX_PADDR: Paddr = 0x0010_0000_0000_0000;
 
-    #[verus::internal(open)]
-    const MAX_PADDR: Paddr = MAX_PADDR;
-
-    #[verus::internal(open)]
-    const LINEAR_MAPPING_BASE_VADDR: Vaddr = LINEAR_MAPPING_BASE_VADDR;
-
-    #[verus::internal(open)]
-    const VMALLOC_BASE_VADDR: Vaddr = VMALLOC_BASE_VADDR;
+    open const MAX_PADDR: Paddr = MAX_PADDR;
 
     proof fn lemma_model_requirements() {
         Self::C::lemma_paging_consts_requirements();
-        assert(Self::LINEAR_MAPPING_BASE_VADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
+        assert(LINEAR_MAPPING_BASE_VADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
 
         assert(0 < Self::MAX_PADDR) by (compute_only);
         assert(Self::C::BASE_PAGE_SIZE <= Self::MAX_PADDR) by (compute_only);
         assert(Self::MAX_PADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
-        assert(Self::MAX_PADDR + Self::LINEAR_MAPPING_BASE_VADDR < Self::VMALLOC_BASE_VADDR)
-            by (compute_only);
+        assert(Self::MAX_PADDR + LINEAR_MAPPING_BASE_VADDR < VMALLOC_BASE_VADDR) by (compute_only);
     }
 }
 
@@ -77,7 +68,6 @@ pub broadcast proof fn lemma_meta_frame_vaddr_properties(meta: Vaddr)
     let pa = meta_to_frame(meta);
     lemma_meta_to_frame_soundness(meta);
     lemma_max_paddr_range();
-    lemma_paddr_to_vaddr_properties(pa);
     lemma_paddr_to_vaddr_aligned_for::<CurrentArch>(pa);
 }
 
