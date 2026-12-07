@@ -38,11 +38,14 @@ macro_rules! trusted_zerocopy_as_bytes {
                         no_unwind;
                 }
 
-                $(impl IntoBytesSpecImpl for $ty {
-                    open spec fn audited_size_of(&self) -> Option<nat> {
-                        Some(::vstd::layout::size_of::<Self>())
+                $(
+                    #[verifier::assume_external_impl]
+                    impl IntoBytesSpecImpl for $ty {
+                        open spec fn audited_size_of(&self) -> Option<nat> {
+                            Some(::vstd::layout::size_of::<Self>())
+                        }
                     }
-                })+
+                )+
             }
         }
     };
