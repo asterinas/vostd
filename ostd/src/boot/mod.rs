@@ -106,7 +106,8 @@ mod early_info_witness {
     verus! {
 
 /// Monotone witness that [`EARLY_INFO`] has been initialized with the modeled [`EarlyBootInfo`].
-/// Minted at boot entry after `EARLY_INFO` init (out of scope; current callers are unverified).
+/// Boot entry does not mint this witness yet. A verified boot path must mint it only after
+/// publishing the matching value to `EARLY_INFO`.
 pub(crate) tracked struct EarlyBootInfoInit {
     ghost info: EarlyBootInfo,
 }

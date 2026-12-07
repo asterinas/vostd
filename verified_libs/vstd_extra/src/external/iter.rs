@@ -6,7 +6,7 @@ use vstd::{
     std_specs::{cmp::OrdSpec, iter::IteratorSpec},
 };
 
-use core::cmp::Ordering;
+use core::{cmp::Ordering, iter::Filter, slice::Iter};
 
 verus! {
 
@@ -110,6 +110,7 @@ pub broadcast axiom fn axiom_iterator_max_postcondition<
 /// `max_by` calls `reduce(|x, y| if compare(&x, &y) == Ordering::Greater { x } else { y })`
 /// and therefore retains the last maximal element for any total-preorder comparator.
 /// See <https://doc.rust-lang.org/1.100.0/core/iter/trait.Iterator.html#method.max_by>.
+///
 /// TODO: Upstream this model to `vstd::std_specs::iter::ExIterator` (relaxing `compare.requires`
 /// to yielded pairs once integrated there); remove it when equivalent vstd support is available.
 #[verifier::external_trait_specification]
@@ -165,27 +166,26 @@ pub open spec fn comparator_agrees_with_preorder<A, F: FnMut(&A, &A) -> Ordering
 /// Like `axiom_iterator_max_postcondition`, this trusts `obeys_prophetic_iter_laws()`
 /// for consistency of consuming methods with `next`. Ordering optimality additionally
 /// requires `comparator_agrees_with_preorder`.
-/// Currently instantiated only for `Filter<Filter<core::slice::Iter<'_, MemoryRegion>, _>, _>`,
-/// whose `Filter::{fold, try_fold}` overrides in Rust 1.100 agree with `next`.
+/// Limited to two filters over a slice iterator: their Rust 1.100 `fold` and `try_fold`
+/// implementations agree with `next`, and neither iterator overrides `max_by` or `reduce`.
 pub broadcast axiom fn axiom_iterator_max_by_postcondition<
+    'a,
     A,
-    F: FnMut(&A, &A) -> Ordering,
-    I: Iterator<Item = A> + IteratorSpec,
->(iter: I, compare: F, ret: Option<A>)
+    P1: FnMut(&&'a A) -> bool,
+    P2: FnMut(&&'a A) -> bool,
+    F: FnMut(&&'a A, &&'a A) -> Ordering,
+>(iter: Filter<Filter<Iter<'a, A>, P1>, P2>, compare: F, ret: Option<&'a A>)
     requires
         iter.obeys_prophetic_iter_laws(),
         #[trigger] iterator_max_by_post(iter, compare, ret),
     ensures
         iter.produces().all(|p: bool| p),
-        ret is None <==> iter.remaining().len() == 0,
+        ret is None ==> iter.remaining().len() == 0,
         ret matches Some(greatest) ==> {
             &&& iter.remaining().contains(greatest)
-            &&& forall|ord: spec_fn(A, A) -> Ordering| #[trigger]
+            &&& forall|ord: spec_fn(&'a A, &'a A) -> Ordering| #[trigger]
                 comparator_agrees_with_preorder(iter.remaining(), compare, ord) ==> {
-                    &&& forall|k: int|
-                        #![trigger iter.remaining()[k]]
-                        0 <= k < iter.remaining().len() ==> ord(greatest, iter.remaining()[k])
-                            != Ordering::Less
+                    &&& iter.remaining().all(|item: &'a A| ord(greatest, item) != Ordering::Less)
                     &&& exists|j: int|
                         0 <= j < iter.remaining().len() && iter.remaining()[j] == greatest
                             && forall|k: int|

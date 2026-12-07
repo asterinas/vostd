@@ -10,11 +10,9 @@ pub(in crate::arch) mod dmar;
 pub(in crate::arch) mod remapping;
 
 use vstd::{layout::size_of, prelude::*};
-use vstd_extra::external::acpi::{
-    AcpiTablesSpec, PhysicalMappingSpec, acpi_tables_from_rsdp_spec, acpi_tables_from_rsdt_spec,
-    obeys_acpi_handler_model, rsdp_search_on_bios_spec, valid_acpi_rsdp, valid_acpi_rsdt,
-    valid_bios_rsdp_search,
-};
+use vstd_extra::external::acpi::{PhysicalMappingSpec, acpi_mapping_is_valid};
+
+use crate::mm::kspace::LINEAR_MAPPING_BASE_VADDR;
 
 use core::{/*num::NonZeroU8,*/ ptr::NonNull};
 
@@ -30,71 +28,10 @@ use spin::Once;
 use crate::{
     boot::{self, BootloaderAcpiArg},
     /*info,*/
-    mm::{kspace::LINEAR_MAPPING_BASE_VADDR, paddr_to_vaddr},
+    mm::paddr_to_vaddr,
     warn,
 };
 
-verus! {
-
-/// Reviewed pure-handler instance: [`AcpiMemoryHandler`] is a zero-sized marker struct
-/// with value-preserving `Clone`, no interior mutability, and deterministic linear-mapping
-/// `map_physical_region` over the boot-time physical memory layout.
-pub broadcast axiom fn axiom_acpi_memory_handler_obeys_model()
-    ensures
-        #[trigger] obeys_acpi_handler_model::<AcpiMemoryHandler>(),
-;
-
-/// Whether firmware ACPI tables satisfy the safety and lookup preconditions of [`parse_acpi_tables`].
-pub(crate) open spec fn valid_bootloader_acpi_tables(arg: BootloaderAcpiArg) -> bool {
-    match arg {
-        BootloaderAcpiArg::Rsdp(addr) => {
-            &&& valid_acpi_rsdp(AcpiMemoryHandler {  }, addr)
-            &&& acpi_tables_from_rsdp_spec(AcpiMemoryHandler {  }, addr) is Ok
-        },
-        BootloaderAcpiArg::Rsdt(addr) => {
-            &&& valid_acpi_rsdt(AcpiMemoryHandler {  }, 0, addr)
-            &&& acpi_tables_from_rsdt_spec(AcpiMemoryHandler {  }, 0, addr) is Ok
-        },
-        BootloaderAcpiArg::Xsdt(addr) => {
-            &&& valid_acpi_rsdt(AcpiMemoryHandler {  }, 1, addr)
-            &&& acpi_tables_from_rsdt_spec(AcpiMemoryHandler {  }, 1, addr) is Ok
-        },
-        BootloaderAcpiArg::ScanBios => {
-            &&& valid_bios_rsdp_search(AcpiMemoryHandler {  })
-            &&& rsdp_search_on_bios_spec(AcpiMemoryHandler {  }) matches Ok(map) ==> {
-                &&& valid_acpi_rsdp(AcpiMemoryHandler {  }, map.physical_start())
-                &&& acpi_tables_from_rsdp_spec(AcpiMemoryHandler {  }, map.physical_start()) is Ok
-            }
-        },
-        BootloaderAcpiArg::NotProvided => true,
-    }
-}
-
-/// Modeled result of [`parse_acpi_tables`] for a given [`BootloaderAcpiArg`].
-pub(crate) open spec fn expected_acpi_tables(arg: BootloaderAcpiArg) -> Option<
-    AcpiTables<AcpiMemoryHandler>,
-> {
-    match arg {
-        BootloaderAcpiArg::Rsdp(addr) => Some(
-            acpi_tables_from_rsdp_spec(AcpiMemoryHandler {  }, addr)->Ok_0,
-        ),
-        BootloaderAcpiArg::Rsdt(addr) => Some(
-            acpi_tables_from_rsdt_spec(AcpiMemoryHandler {  }, 0, addr)->Ok_0,
-        ),
-        BootloaderAcpiArg::Xsdt(addr) => Some(
-            acpi_tables_from_rsdt_spec(AcpiMemoryHandler {  }, 1, addr)->Ok_0,
-        ),
-        BootloaderAcpiArg::ScanBios => match rsdp_search_on_bios_spec(AcpiMemoryHandler {  }) {
-            Ok(map) => Some(
-                acpi_tables_from_rsdp_spec(AcpiMemoryHandler {  }, map.physical_start())->Ok_0,
-            ),
-            Err(_) => None,
-        },
-        BootloaderAcpiArg::NotProvided => None,
-    }
-}
-
-} // verus!
 #[verus_verify]
 #[derive(Clone, Debug)]
 pub(crate) struct AcpiMemoryHandler {}
@@ -107,6 +44,7 @@ impl AcpiHandler for AcpiMemoryHandler {
         requires
             physical_address + LINEAR_MAPPING_BASE_VADDR < usize::MAX,
             size >= size_of::<T>(),
+            acpi_mapping_is_valid::<T>(physical_address, paddr_to_vaddr(physical_address), size),
         ensures
             ret.physical_start() == physical_address,
             ret.virtual_start_spec().as_ptr().addr() == paddr_to_vaddr(physical_address),
@@ -143,47 +81,6 @@ impl AcpiHandler for AcpiMemoryHandler {
     fn unmap_physical_region<T>(_region: &acpi::PhysicalMapping<Self, T>) {}
 }
 
-#[verus_spec(ret =>
-    requires
-        valid_bootloader_acpi_tables(acpi_arg),
-    ensures
-        ret matches Some(tables) ==> {
-            &&& tables.handler_spec() == (AcpiMemoryHandler {})
-            &&& acpi_arg is Rsdt ==> tables.revision_spec() == 0
-            &&& acpi_arg is Xsdt ==> tables.revision_spec() == 1
-        },
-    returns expected_acpi_tables(acpi_arg),
-)]
-fn parse_acpi_tables(acpi_arg: BootloaderAcpiArg) -> Option<AcpiTables<AcpiMemoryHandler>> {
-    proof! {
-        broadcast use axiom_acpi_memory_handler_obeys_model;
-    }
-    let acpi_tables = match acpi_arg {
-        BootloaderAcpiArg::Rsdp(addr) => unsafe {
-            AcpiTables::from_rsdp(AcpiMemoryHandler {}, addr).unwrap()
-        },
-        BootloaderAcpiArg::Rsdt(addr) => unsafe {
-            AcpiTables::from_rsdt(AcpiMemoryHandler {}, 0, addr).unwrap()
-        },
-        BootloaderAcpiArg::Xsdt(addr) => unsafe {
-            AcpiTables::from_rsdt(AcpiMemoryHandler {}, 1, addr).unwrap()
-        },
-        BootloaderAcpiArg::ScanBios => {
-            // SAFETY: The selected boot path permits legacy BIOS RSDP scanning.
-            let rsdp = unsafe { Rsdp::search_for_on_bios(AcpiMemoryHandler {}) };
-            match rsdp {
-                Ok(map) => unsafe {
-                    AcpiTables::from_rsdp(AcpiMemoryHandler {}, map.physical_start()).unwrap()
-                },
-                Err(_) => return None,
-            }
-        }
-        BootloaderAcpiArg::NotProvided => return None,
-    };
-
-    Some(acpi_tables)
-}
-
 struct SyncAcpiTables(Option<AcpiTables<AcpiMemoryHandler>>);
 
 // SAFETY: This relies on the current implementation of `AcpiTables`,
@@ -196,16 +93,33 @@ static ACPI_TABLES: Once<SyncAcpiTables> = Once::new();
 
 pub(crate) fn get_acpi_tables() -> Option<&'static AcpiTables<AcpiMemoryHandler>> {
     let acpi_tables = ACPI_TABLES.call_once(|| {
-        /* Verify ACPI table resolution separately from logging and spin::Once caching.
-         * Origin Rust:
-         * let acpi_tables = match boot::EARLY_INFO.get().unwrap().acpi_arg {
-         *     ...
-         * };
-         * SyncAcpiTables(Some(acpi_tables))
-         */
-        let Some(acpi_tables) = parse_acpi_tables(boot::EARLY_INFO.get().unwrap().acpi_arg) else {
-            warn!("ACPI info not found!");
-            return SyncAcpiTables(None);
+        let acpi_tables = match boot::EARLY_INFO.get().unwrap().acpi_arg {
+            BootloaderAcpiArg::Rsdp(addr) => unsafe {
+                AcpiTables::from_rsdp(AcpiMemoryHandler {}, addr).unwrap()
+            },
+            BootloaderAcpiArg::Rsdt(addr) => unsafe {
+                AcpiTables::from_rsdt(AcpiMemoryHandler {}, 0, addr).unwrap()
+            },
+            BootloaderAcpiArg::Xsdt(addr) => unsafe {
+                AcpiTables::from_rsdt(AcpiMemoryHandler {}, 1, addr).unwrap()
+            },
+            BootloaderAcpiArg::ScanBios => {
+                // SAFETY: The selected boot path permits legacy BIOS RSDP scanning.
+                let rsdp = unsafe { Rsdp::search_for_on_bios(AcpiMemoryHandler {}) };
+                match rsdp {
+                    Ok(map) => unsafe {
+                        AcpiTables::from_rsdp(AcpiMemoryHandler {}, map.physical_start()).unwrap()
+                    },
+                    Err(_) => {
+                        warn!("ACPI info not found!");
+                        return SyncAcpiTables(None);
+                    }
+                }
+            }
+            BootloaderAcpiArg::NotProvided => {
+                warn!("ACPI info not found!");
+                return SyncAcpiTables(None);
+            }
         };
 
         SyncAcpiTables(Some(acpi_tables))

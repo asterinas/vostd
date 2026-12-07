@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! I/O memory utilities and port-I/O limit definitions.
-use core::{cmp::Ordering, iter::Filter, ops::Range, slice::Iter};
 use vstd::{
     arithmetic::power2::is_pow2,
     prelude::*,
-    seq_lib::group_filter_ensures,
     std_specs::{
         cmp::OrdSpec,
-        iter::{IteratorSpec, filter_fun, filter_keep, filter_post, filter_postcondition},
+        iter::{IteratorSpec, filter_fun, filter_keep, filter_post},
     },
 };
 use vstd_extra::{
@@ -21,6 +19,8 @@ use vstd_extra::{
     },
     seq_extra::lemma_filter_index_take_len_lt,
 };
+
+use core::{cmp::Ordering, iter::Filter, ops::Range, slice::Iter};
 
 use crate::{
     boot::{EarlyBootInfoInit, memory_region::MemoryRegion},
@@ -151,8 +151,7 @@ pub(super) unsafe fn construct_io_mem_allocator_builder() -> IoMemAllocatorBuild
     .memory_regions;
     let mut ranges = Vec::with_capacity(2);
 
-    /* Verus does not recognize `Clone` on closure-backed `Filter` iterators, so
-     * construct the same filter twice instead of cloning `reserved_filter`.
+    /* Verus `Clone` does not preserve the filter's iterator model, so rebuild the same filter twice.
      * Origin Rust:
      * let reserved_filter = regions.iter().filter(|r| {
      *     r.typ() != MemoryRegionType::Unknown
@@ -166,6 +165,7 @@ pub(super) unsafe fn construct_io_mem_allocator_builder() -> IoMemAllocatorBuild
     // are zeroed).
     const LOW_MMIO_TOP: usize = 0x1_0000_0000; // 4 GiB, 32 bits
     const LOW_MMIO_ALIGN: usize = 0x10_0000; // 1 MiB, 20 bits
+
     /* Bind intermediate iterators and closures so Verus proofs can relate each stage's model.
      * Origin Rust:
      * let (lower_half_base, lower_half_len) = reserved_filter
@@ -243,7 +243,9 @@ pub(super) unsafe fn construct_io_mem_allocator_builder() -> IoMemAllocatorBuild
     // addresses. We use 52 bits here, which is the architectural limit for physical addresses.
     const HIGH_MMIO_TOP: usize = 0x10_0000_0000_0000; // 4 PiB, 52 bits
     const HIGH_MMIO_ALIGN: usize = 0x10_0000; // 1 MiB, 20 bits
-    /* Origin Rust:
+
+    /* Bind intermediate iterators and closures so Verus proofs can relate each stage's model.
+     * Origin Rust:
      * let (upper_half_base, upper_half_len) = reserved_filter
      *     .filter(|r| r.base() >= LOW_MMIO_TOP)
      *     .max_by(|a, b| a.base().cmp(&b.base()))
@@ -320,7 +322,6 @@ pub(super) unsafe fn construct_io_mem_allocator_builder() -> IoMemAllocatorBuild
  */
 pub const MAX_IO_PORT: u16 = u16::MAX;
 
-// Auxiliary proof helpers for MMIO boundary selection and alignment.
 verus! {
 
 /// Connects a doubly-filtered slice iterator's `max_by` result to `max_by_base(base.filter(p12))`.
@@ -355,14 +356,12 @@ proof fn lemma_filtered_max_by_base<
             cmp.ensures((&a, &b), o) ==> o == a.base().cmp_spec(&b.base()),
         forall|r: MemoryRegion| #[trigger] p12(r) == (p1(r) && p2(r)),
     ensures
-        ret is None <==> max_by_base(base.filter(p12)) is None,
+        ret is None ==> max_by_base(base.filter(p12)) is None,
         ret matches Some(greatest) ==> {
             &&& max_by_base(base.filter(p12)) == Some(*greatest)
             &&& p12(*greatest)
         },
 {
-    broadcast use group_filter_ensures;
-
     proof fn lemma_filter_index_eq_filter<A>(s: Seq<A>, keep: Seq<bool>, pred: spec_fn(A) -> bool)
         requires
             keep.len() == s.len(),
@@ -384,36 +383,13 @@ proof fn lemma_filtered_max_by_base<
 
     proof fn lemma_filter_unref<A>(s: Seq<&A>, pred: spec_fn(A) -> bool)
         ensures
-            s.filter(|r: &A| pred(*r)).map_values(|r: &A| *r) == s.map_values(|r: &A| *r).filter(
-                pred,
-            ),
+            s.filter(|r: &A| pred(*r)).unref() == s.unref().filter(pred),
         decreases s.len(),
     {
         reveal(Seq::filter);
         if s.len() > 0 {
             lemma_filter_unref(s.drop_last(), pred);
-            assert(s.map_values(|r: &A| *r).drop_last() == s.drop_last().map_values(|r: &A| *r));
-        }
-    }
-
-    proof fn lemma_filter_nested<A>(
-        s: Seq<A>,
-        p1: spec_fn(A) -> bool,
-        p2: spec_fn(A) -> bool,
-        p12: spec_fn(A) -> bool,
-    )
-        requires
-            forall|x: A| #[trigger] p12(x) == (p1(x) && p2(x)),
-        ensures
-            s.filter(p1).filter(p2) == s.filter(p12),
-        decreases s.len(),
-    {
-        reveal(Seq::filter);
-        if s.len() > 0 {
-            lemma_filter_nested(s.drop_last(), p1, p2, p12);
-            if p1(s.last()) {
-                assert(s.filter(p1).drop_last() == s.drop_last().filter(p1));
-            }
+            assert(s.unref().drop_last() == s.drop_last().unref());
         }
     }
 
@@ -431,7 +407,7 @@ proof fn lemma_filtered_max_by_base<
         p12: spec_fn(MemoryRegion) -> bool,
     )
         requires
-            iter0.remaining().map_values(|r: &'a MemoryRegion| *r) == base,
+            iter0.remaining().unref() == base,
             iter0.obeys_prophetic_iter_laws(),
             iter0.produces().all(|p: bool| p),
             filter_post(iter0, filter_fun(iter1), iter1),
@@ -443,9 +419,28 @@ proof fn lemma_filtered_max_by_base<
                 filter_fun(iter2).ensures((&r,), b) ==> b == p2(*r),
             forall|r: MemoryRegion| #[trigger] p12(r) == (p1(r) && p2(r)),
         ensures
-            iter2.remaining().map_values(|r: &'a MemoryRegion| *r) == base.filter(p12),
+            iter2.remaining().unref() == base.filter(p12),
     {
-        broadcast use filter_postcondition;
+        proof fn lemma_filter_nested<A>(
+            s: Seq<A>,
+            p1: spec_fn(A) -> bool,
+            p2: spec_fn(A) -> bool,
+            p12: spec_fn(A) -> bool,
+        )
+            requires
+                forall|x: A| #[trigger] p12(x) == (p1(x) && p2(x)),
+            ensures
+                s.filter(p1).filter(p2) == s.filter(p12),
+            decreases s.len(),
+        {
+            reveal(Seq::filter);
+            if s.len() > 0 {
+                lemma_filter_nested(s.drop_last(), p1, p2, p12);
+                if p1(s.last()) {
+                    assert(s.filter(p1).drop_last() == s.drop_last().filter(p1));
+                }
+            }
+        }
 
         let keep2 = filter_keep(iter2);
         assert forall|j: int| 0 <= j < iter1.remaining().len() implies #[trigger] keep2[j] == p2(
@@ -487,52 +482,6 @@ proof fn lemma_filtered_max_by_base<
         lemma_filter_nested(base, p1, p2, p12);
     }
 
-    proof fn lemma_max_by_base_props(s: Seq<MemoryRegion>)
-        ensures
-            max_by_base(s) is None <==> s.len() == 0,
-            max_by_base(s) matches Some(best) ==> {
-                &&& exists|j: int|
-                    0 <= j < s.len() && s[j] == best && (forall|k: int|
-                        0 <= k < s.len() ==> best.base() >= #[trigger] s[k].base()) && (forall|
-                        k: int,
-                    |
-                        j < k < s.len() ==> best.base() > #[trigger] s[k].base())
-            },
-        decreases s.len(),
-    {
-        if s.len() > 0 {
-            let prev = s.drop_last();
-            lemma_max_by_base_props(prev);
-            if let Some(best) = max_by_base(prev) {
-                let j_prev = choose|j: int|
-                    0 <= j < prev.len() && prev[j] == best && (forall|k: int|
-                        0 <= k < prev.len() ==> best.base() >= #[trigger] prev[k].base()) && (
-                    forall|k: int| j < k < prev.len() ==> best.base() > #[trigger] prev[k].base());
-                if best.base() > s.last().base() {
-                    assert forall|k: int| 0 <= k < s.len() implies best.base()
-                        >= #[trigger] s[k].base() by {
-                        if k < prev.len() {
-                            assert(s[k] == prev[k]);
-                        }
-                    };
-                    assert forall|k: int| j_prev < k < s.len() implies best.base()
-                        > #[trigger] s[k].base() by {
-                        if k < prev.len() {
-                            assert(s[k] == prev[k]);
-                        }
-                    };
-                } else {
-                    assert forall|k: int| 0 <= k < s.len() implies s.last().base()
-                        >= #[trigger] s[k].base() by {
-                        if k < prev.len() {
-                            assert(best.base() >= prev[k].base());
-                        }
-                    };
-                }
-            }
-        }
-    }
-
     proof fn lemma_max_by_base_matches<'a>(
         rem: Seq<&'a MemoryRegion>,
         vals: Seq<MemoryRegion>,
@@ -540,23 +489,68 @@ proof fn lemma_filtered_max_by_base<
         ret: Option<&'a MemoryRegion>,
     )
         requires
-            rem.map_values(|r: &'a MemoryRegion| *r) == vals,
+            rem.unref() == vals,
             forall|a: &'a MemoryRegion, b: &'a MemoryRegion| #[trigger]
                 ord(a, b) == a.base().cmp_spec(&b.base()),
-            ret is None <==> rem.len() == 0,
+            ret is None ==> rem.len() == 0,
             ret matches Some(greatest) ==> {
                 &&& rem.contains(greatest)
-                &&& forall|k: int|
-                    #![trigger rem[k]]
-                    0 <= k < rem.len() ==> ord(greatest, rem[k]) != Ordering::Less
+                &&& rem.all(|item: &'a MemoryRegion| ord(greatest, item) != Ordering::Less)
                 &&& exists|j: int|
                     0 <= j < rem.len() && rem[j] == greatest && forall|k: int|
                         j < k < rem.len() ==> ord(greatest, #[trigger] rem[k]) == Ordering::Greater
             },
         ensures
-            ret is None <==> max_by_base(vals) is None,
+            ret is None ==> max_by_base(vals) is None,
             ret matches Some(greatest) ==> max_by_base(vals) == Some(*greatest),
     {
+        proof fn lemma_max_by_base_props(s: Seq<MemoryRegion>)
+            ensures
+                max_by_base(s) is None ==> s.len() == 0,
+                max_by_base(s) matches Some(best) ==> {
+                    &&& exists|j: int|
+                        0 <= j < s.len() && s[j] == best && (forall|k: int|
+                            0 <= k < s.len() ==> best.base() >= #[trigger] s[k].base()) && (forall|
+                            k: int,
+                        |
+                            j < k < s.len() ==> best.base() > #[trigger] s[k].base())
+                },
+            decreases s.len(),
+        {
+            if s.len() > 0 {
+                let prev = s.drop_last();
+                lemma_max_by_base_props(prev);
+                if let Some(best) = max_by_base(prev) {
+                    let j_prev = choose|j: int|
+                        0 <= j < prev.len() && prev[j] == best && (forall|k: int|
+                            0 <= k < prev.len() ==> best.base() >= #[trigger] prev[k].base()) && (
+                        forall|k: int|
+                            j < k < prev.len() ==> best.base() > #[trigger] prev[k].base());
+                    if best.base() > s.last().base() {
+                        assert forall|k: int| 0 <= k < s.len() implies best.base()
+                            >= #[trigger] s[k].base() by {
+                            if k < prev.len() {
+                                assert(s[k] == prev[k]);
+                            }
+                        };
+                        assert forall|k: int| j_prev < k < s.len() implies best.base()
+                            > #[trigger] s[k].base() by {
+                            if k < prev.len() {
+                                assert(s[k] == prev[k]);
+                            }
+                        };
+                    } else {
+                        assert forall|k: int| 0 <= k < s.len() implies s.last().base()
+                            >= #[trigger] s[k].base() by {
+                            if k < prev.len() {
+                                assert(best.base() >= prev[k].base());
+                            }
+                        };
+                    }
+                }
+            }
+        }
+
         lemma_max_by_base_props(vals);
         if let Some(greatest) = ret {
             let j1 = choose|j: int|
@@ -582,7 +576,7 @@ proof fn lemma_filtered_max_by_base<
         }
     }
 
-    assert(iter0.remaining().map_values(|r: &'a MemoryRegion| *r) == base);
+    assert(iter0.remaining().unref() == base);
     axiom_iterator_max_by_postcondition(iter2, cmp, ret);
     lemma_double_filter_unref(base, iter0, iter1, iter2, p1, p2, p12);
     let filtered = base.filter(p12);

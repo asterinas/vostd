@@ -93,8 +93,11 @@ pub assume_specification<T: PointeeSized>[ <*const T>::cast_mut ](ptr: *const T)
 ;
 
 /// Audited against Rust 1.100.0 `library/core/src/ptr/mod.rs`:
-/// `with_exposed_provenance_mut(addr)` is `addr as *mut T` with the same address and cannot panic.
-/// TODO: Upstream this specification to Verus `vstd`; remove it when equivalent `vstd` support is available.
+/// [`core::ptr::with_exposed_provenance_mut`] is equivalent to `addr as *mut T` and cannot panic.
+///
+/// [`core::ptr::with_exposed_provenance_mut`]: https://doc.rust-lang.org/std/ptr/fn.with_exposed_provenance_mut.html
+///
+/// TODO: Upstream this model; remove it when equivalent vstd support is available.
 pub assume_specification<T>[ core::ptr::with_exposed_provenance_mut::<T> ](addr: usize) -> (ret:
     *mut T)
     ensures
