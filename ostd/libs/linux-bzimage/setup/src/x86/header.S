@@ -7,7 +7,7 @@
 // The bootloader may fill some fields at runtime, which can
 // be read by the kernel (via `boot_params.hdr`).
 
-.section ".header", "a"
+.section ".header", "a", @progbits
 
 CODE32_START = 0x100000
 
@@ -68,7 +68,7 @@ pref_address:           .quad CODE32_START
 init_size:              .long __executable_size
 
 .if {CFG_TARGET_ARCH_X86_64}
-handover_offset:        .long (entry_efi_handover32 - entry_legacy32)
+handover_offset:        .long entry_efi_handover_offset32
 .else
 handover_offset:        .long 0
 .endif

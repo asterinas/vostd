@@ -1,66 +1,64 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The architecture support of context switch.
-//!
-//! # Verified Properties
-//!
-//! The contracts cover the saved register values in Rust. The assembly
-//! `context_switch` is outside verification; it does not save or restore TLS.
 use vstd::prelude::*;
 
 use crate::task::TaskContextApi;
 
 core::arch::global_asm!(include_str!("switch.S"));
 
-verus! {
+#[verus_verify]
+#[repr(C)]
+#[derive(Clone, Debug)]
+pub(crate) struct TaskContext {
+    regs: CalleeRegs,
+    ra: usize,
+}
 
 #[verus_verify]
-#[derive(Debug, Default, Clone, Copy)]
-#[repr(C)]
-pub(crate) struct TaskContext {
-    pub regs: CalleeRegs,
-    pub pc: usize,
-    pub fsbase: usize,
+impl TaskContext {
+    /// Creates a new `TaskContext`.
+    #[verus_verify(dual_spec)]
+    #[verus_spec(ctx =>
+        ensures
+            ctx.stack_pointer_spec() == 0,
+            ctx.ra_spec() == 0,
+            ctx.saved_registers_spec() == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        returns Self::new(),
+    )]
+    pub(crate) const fn new() -> Self {
+        TaskContext {
+            regs: CalleeRegs::new(),
+            ra: 0,
+        }
+    }
 }
 
 /// Callee-saved registers.
 #[verus_verify]
-#[derive(Debug, Default, Clone, Copy)]
 #[repr(C)]
-pub struct CalleeRegs {
-    /// sp
-    pub sp: u64,
-    /// s0
-    pub s0: u64,
-    /// s1
-    pub s1: u64,
-    /// s2
-    pub s2: u64,
-    /// s3
-    pub s3: u64,
-    /// s4
-    pub s4: u64,
-    /// s5
-    pub s5: u64,
-    /// s6
-    pub s6: u64,
-    /// s7
-    pub s7: u64,
-    /// s8
-    pub s8: u64,
-    /// s9
-    pub s9: u64,
-    /// s10
-    pub s10: u64,
-    /// s11
-    pub s11: u64,
+#[derive(Clone, Debug)]
+struct CalleeRegs {
+    sp: u64,
+    s0: u64,
+    s1: u64,
+    s2: u64,
+    s3: u64,
+    s4: u64,
+    s5: u64,
+    s6: u64,
+    s7: u64,
+    s8: u64,
+    s9: u64,
+    s10: u64,
+    s11: u64,
 }
 
 #[verus_verify]
 impl CalleeRegs {
-    /// Creates new `CalleeRegs`
+    /// Creates a new `CalleeRegs`.
     #[verus_verify(dual_spec)]
     #[verus_spec(returns Self::new())]
-    pub const fn new() -> Self {
+    pub(self) const fn new() -> Self {
         CalleeRegs {
             sp: 0,
             s0: 0,
@@ -79,81 +77,62 @@ impl CalleeRegs {
     }
 }
 
-// Closed projections let public method contracts describe this crate-private type.
-impl TaskContext {
-    /// The saved callee registers, exposed through a closed specification.
-    pub closed spec fn regs_spec(&self) -> CalleeRegs {
-        self.regs
-    }
-
-    /// The saved instruction pointer, exposed through a closed specification.
-    pub closed spec fn pc_spec(&self) -> usize {
-        self.pc
-    }
-
-    /// The saved TLS pointer, exposed through a closed specification.
-    pub closed spec fn fsbase_spec(&self) -> usize {
-        self.fsbase
-    }
-}
-
-#[verus_verify]
-impl TaskContext {
-    #[verus_verify(dual_spec)]
-    #[verus_spec(returns Self::new())]
-    pub const fn new() -> Self {
-        TaskContext { regs: CalleeRegs::new(), pc: 0, fsbase: 0 }
-    }
-
-    /// Sets thread-local storage pointer.
-    #[verus_spec(ensures
-        final(self).fsbase_spec() == tls,
-        final(self).regs_spec() == old(self).regs_spec(),
-        final(self).pc_spec() == old(self).pc_spec(),
-    )]
-    pub fn set_tls_pointer(&mut self, tls: usize) {
-        self.fsbase = tls;
-    }
-
-    /// Gets thread-local storage pointer.
-    #[verus_spec(returns self.fsbase_spec())]
-    pub fn tls_pointer(&self) -> usize {
-        self.fsbase
-    }
-}
-
 #[verus_verify]
 impl TaskContextApi for TaskContext {
     #[verus_spec(ensures
-        final(self).pc_spec() == ip,
-        final(self).regs_spec() == old(self).regs_spec(),
-        final(self).fsbase_spec() == old(self).fsbase_spec(),
+        final(self).ra_spec() == ip,
+        final(self).saved_registers_spec() == old(self).saved_registers_spec(),
+        final(self).stack_pointer_spec() == old(self).stack_pointer_spec(),
     )]
     fn set_instruction_pointer(&mut self, ip: usize) {
-        self.pc = ip;
-    }
-
-    #[verus_spec(returns self.pc_spec())]
-    fn instruction_pointer(&self) -> usize {
-        self.pc
+        self.ra = ip;
     }
 
     #[verus_spec(ensures
-        final(self).regs_spec() == (CalleeRegs { sp: sp as u64, ..old(self).regs_spec() }),
-        final(self).pc_spec() == old(self).pc_spec(),
-        final(self).fsbase_spec() == old(self).fsbase_spec(),
+        final(self).saved_registers_spec() == old(self).saved_registers_spec(),
+        final(self).stack_pointer_spec() == sp,
+        final(self).ra_spec() == old(self).ra_spec(),
     )]
     fn set_stack_pointer(&mut self, sp: usize) {
         self.regs.sp = sp as u64;
     }
+}
 
-    #[verus_spec(returns self.regs_spec().sp as usize)]
-    fn stack_pointer(&self) -> usize {
+unsafe extern "C" {
+    pub(crate) unsafe fn context_switch(nxt: *const TaskContext, cur: *mut TaskContext);
+    pub(crate) unsafe fn first_context_switch(nxt: *const TaskContext);
+    pub(crate) unsafe fn kernel_task_entry_wrapper();
+}
+
+verus! {
+
+impl TaskContext {
+    /// Callee-saved registers other than the stack pointer, in assembly save order.
+    pub closed spec fn saved_registers_spec(&self) -> [u64; 12] {
+        [
+            self.regs.s0,
+            self.regs.s1,
+            self.regs.s2,
+            self.regs.s3,
+            self.regs.s4,
+            self.regs.s5,
+            self.regs.s6,
+            self.regs.s7,
+            self.regs.s8,
+            self.regs.s9,
+            self.regs.s10,
+            self.regs.s11,
+        ]
+    }
+
+    pub closed spec fn stack_pointer_spec(&self) -> usize {
         self.regs.sp as usize
+    }
+
+    /// The saved instruction pointer, exposed through a closed specification.
+    pub closed spec fn ra_spec(&self) -> usize {
+        self.ra
     }
 }
 
 } // verus!
-extern "C" {
-    pub(crate) fn context_switch(cur: *mut TaskContext, nxt: *const TaskContext);
-}

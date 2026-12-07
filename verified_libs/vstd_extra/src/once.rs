@@ -99,6 +99,15 @@ unsafe impl<V, F: ValueInvariant<V>> Sync for OnceImpl<V, F> {
 
 }
 
+/// A non-unwinding initializer for a cached value.
+pub trait OnceInitializer<V, I: ValueInvariant<V>>: Sized {
+    fn initialize(self) -> (value: V)
+        ensures
+            I::inv(value),
+        no_unwind
+    ;
+}
+
 impl<V, F: ValueInvariant<V>> OnceImpl<V, F> {
     pub closed spec fn inv(&self) -> F {
         self.f@
@@ -126,6 +135,20 @@ impl<V, F: ValueInvariant<V>> OnceImpl<V, F> {
         requires
             F::inv(v),
             self.wf(),
+    {
+        self.init_with(
+            || -> (value: V)
+                ensures
+                    F::inv(value),
+                { v },
+        );
+    }
+
+    fn init_with<G: FnOnce() -> V>(&self, f: G)
+        requires
+            self.wf(),
+            f.requires(()),
+            forall|v: V| #[trigger] f.ensures((), v) ==> F::inv(v),
     {
         let cur_state =
             atomic_with_ghost! {
@@ -155,7 +178,7 @@ impl<V, F: ValueInvariant<V>> OnceImpl<V, F> {
 
             if !res.is_err() {
                 let tracked mut points_to = points_to.tracked_unwrap();
-                self.cell.replace(Tracked(&mut points_to), Some(v));
+                self.cell.replace(Tracked(&mut points_to), Some(f()));
                 // Extending the permission to static because `OnceLock` is
                 // often shared among threads and we want to ensure that
                 // the value is accessible globally.
@@ -171,6 +194,34 @@ impl<V, F: ValueInvariant<V>> OnceImpl<V, F> {
                 // wait or abort.
                 return;
             }
+        }
+    }
+
+    /// Returns the published value, running the initializer if this call wins initialization.
+    #[verifier::exec_allows_no_decreases_clause]
+    pub fn call_once<R: OnceInitializer<V, F>>(&self, read: R) -> (value: &V)
+        requires
+            self.wf(),
+        ensures
+            F::inv(*value),
+    {
+        if let Some(value) = self.get() {
+            return value;
+        }
+        self.init_with(
+            || -> (value: V)
+                ensures
+                    F::inv(value),
+                { read.initialize() },
+        );
+        loop
+            invariant
+                self.wf(),
+        {
+            if let Some(value) = self.get() {
+                return value;
+            }
+            core::hint::spin_loop();
         }
     }
 
