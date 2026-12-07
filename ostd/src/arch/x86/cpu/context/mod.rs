@@ -324,7 +324,7 @@ impl CpuException {
         }
     }
 
-    #[verus_verify(dual_spec)]
+    #[verus_verify(dual_spec, open)]
     #[verus_spec(returns Self::is_cpu_exception(trap_num))]
     pub(in crate::arch) const fn is_cpu_exception(trap_num: usize) -> bool {
         trap_num <= 31
