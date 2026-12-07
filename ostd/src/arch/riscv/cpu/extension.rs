@@ -716,8 +716,8 @@ macro_rules! define_isa_extensions {
         )*
     ) => {
         bitflags! {
-            #[derive(Clone, Copy, Debug)]
             /// RISC-V ISA extensions.
+            #[derive(Clone, Copy, Debug)]
             pub struct IsaExtensions: u128 {
                 $(
                     #[doc = $doc]

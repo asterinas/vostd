@@ -16,7 +16,7 @@ use crate::specs::{
 use crate::{
     arch::mm::{NR_ENTRIES, PagingConsts},
     mm::{
-        MAX_PADDR, Paddr, PagingConstsTrait, Vaddr,
+        MAX_PADDR, Paddr, PagingConstsTrait,
         kspace::{KernelPtConfig, LINEAR_MAPPING_BASE_VADDR, VMALLOC_BASE_VADDR},
         vm_space::UserPtConfig,
     },
@@ -34,23 +34,14 @@ pub ghost struct RiscvArch;
 impl ArchAddressSpaceModel for RiscvArch {
     type C = PagingConsts;
 
-    #[verus::internal(open)]
-    const ARCH_MAX_PADDR: Paddr = 0x0100_0000_0000_0000;
+    open const ARCH_MAX_PADDR: Paddr = 0x0100_0000_0000_0000;
 
-    #[verus::internal(open)]
-    const MAX_PADDR: Paddr = MAX_PADDR;
-
-    #[verus::internal(open)]
-    const LINEAR_MAPPING_BASE_VADDR: Vaddr = LINEAR_MAPPING_BASE_VADDR;
-
-    #[verus::internal(open)]
-    const VMALLOC_BASE_VADDR: Vaddr = VMALLOC_BASE_VADDR;
+    open const MAX_PADDR: Paddr = MAX_PADDR;
 
     proof fn lemma_model_requirements() {
-        assert(Self::LINEAR_MAPPING_BASE_VADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
+        assert(LINEAR_MAPPING_BASE_VADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
 
-        assert(Self::MAX_PADDR + Self::LINEAR_MAPPING_BASE_VADDR < Self::VMALLOC_BASE_VADDR)
-            by (compute_only);
+        assert(Self::MAX_PADDR + LINEAR_MAPPING_BASE_VADDR < VMALLOC_BASE_VADDR) by (compute_only);
     }
 }
 
@@ -86,8 +77,8 @@ pub(crate) proof fn lemma_vaddr_range_spec_user()
 {
     reveal(leading_bits_spec);
     lemma_arch_specific_consts_properties::<PagingConsts>();
-    vstd::arithmetic::power2::lemma2_to64();
-    vstd::arithmetic::power2::lemma2_to64_rest();
+    lemma2_to64();
+    lemma2_to64_rest();
 }
 
 /// Checks the kernel address range for RISC-V Sv48.
@@ -101,8 +92,8 @@ pub(crate) proof fn lemma_vaddr_range_spec_kernel()
 {
     reveal(leading_bits_spec);
     lemma_arch_specific_consts_properties::<PagingConsts>();
-    vstd::arithmetic::power2::lemma2_to64();
-    vstd::arithmetic::power2::lemma2_to64_rest();
+    lemma2_to64();
+    lemma2_to64_rest();
     vstd::layout::unsigned_int_max_values();
     assert(nr_page_table_coverage_bits_spec::<PagingConsts>() == 48);
     vaddr_range_proofs::lemma_leading_bits_properties::<KernelPtConfig>();
