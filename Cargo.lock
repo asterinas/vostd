@@ -851,7 +851,6 @@ version = "0.1.0"
 dependencies = [
  "acpi",
  "bitvec",
- "riscv",
  "smallvec",
  "spin",
  "tdx-guest",

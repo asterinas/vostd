@@ -19,15 +19,14 @@ use vstd::prelude::*;
 
 /*use core::arch::{asm, global_asm};*/
 
-use crate::arch::cpu::context::GeneralRegs;
-/*use crate::{
+use crate::{
     arch::cpu::{
         context::GeneralRegs,
-        extension::{IsaExtensions, has_extensions},
+        /*extension::{IsaExtensions, has_extensions},*/
     },
-    irq::DisabledLocalIrqGuard,
-    mm::fault::TrapFrameApi,
-};*/
+    /*irq::DisabledLocalIrqGuard,
+    mm::fault::TrapFrameApi,*/
+};
 
 /// FPU status bits.
 /// Reference: <https://riscv.github.io/riscv-isa-manual/snapshot/privileged/#sstatus>.

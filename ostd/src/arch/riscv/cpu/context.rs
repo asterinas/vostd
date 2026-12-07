@@ -2,9 +2,8 @@
 //! CPU execution context control.
 use vstd::prelude::*;
 
-/*use alloc::boxed::Box;
-use core::arch::global_asm;*/
-use core::fmt::Debug;
+/*use alloc::boxed::Box;*/
+use core::{/*arch::global_asm,*/ fmt::Debug};
 
 /*use ostd_pod::IntoBytes;
 use riscv::{
@@ -18,7 +17,7 @@ use crate::{
         trap::{RawUserContext, /*SSTATUS_FS_MASK,*/ TrapFrame /*, handle_irq*/},
     },
     /*cpu::PrivilegeLevel,*/
-    user::{/*ReturnReason,*/ UserContextApi, UserContextApiInternal /*, UserModeHooks*/},
+    user::{/*ReturnReason,*/ UserContextApi, UserContextApiInternal /*UserModeHooks*/},
 };
 
 /// Userspace CPU context, including general-purpose registers and exception information.

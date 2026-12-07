@@ -16,8 +16,6 @@ pub mod iter;
 pub mod nonnull;
 pub mod ptr;
 pub mod range;
-#[cfg(target_arch = "riscv64")]
-pub mod riscv;
 pub mod slice;
 pub mod smallvec;
 pub mod smart_ptr;
@@ -42,8 +40,6 @@ pub use io_port::*;
 pub use iter::*;
 pub use nonnull::*;
 pub use ptr::*;
-#[cfg(target_arch = "riscv64")]
-pub use riscv::*;
 pub use slice::*;
 pub use smallvec::*;
 pub use smart_ptr::*;
