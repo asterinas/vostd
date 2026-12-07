@@ -3,6 +3,10 @@
 /// A specialized [`Result`] type for this crate.
 ///
 /// [`Result`]: core::result::Result
+#[expect(
+    unused_qualifications,
+    reason = "`error` below is intended to re-export the macro but brings the module into scope"
+)]
 pub type Result<T, E = crate::error::Error> = core::result::Result<T, E>;
 
 pub(crate) use alloc::{boxed::Box, sync::Arc, vec::Vec};
@@ -11,7 +15,8 @@ pub(crate) use alloc::{boxed::Box, sync::Arc, vec::Vec};
 pub use ostd_macros::ktest;
 
 pub use crate::{
-    // alert, crit, debug, early_print as print, early_println as println, emerg, error, info,
+    alert, crit, debug, early_print as print, early_println as println, emerg, error, info,
     mm::{Paddr, UntypedMem, Vaddr},
-    // notice, panic::abort, warn,
+    notice, /* panic::abort, */
+    warn,
 };

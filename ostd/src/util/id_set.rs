@@ -24,24 +24,22 @@ use vstd::{
         power2::{lemma_pow2_unfold, pow2},
     },
     atomic_ghost::{AtomicInvariantPredicate, AtomicU64, atomic_with_ghost},
+    bits::nat_count_ones,
     prelude::*,
     set::group_set_lemmas,
     set_lib::{lemma_set_disjoint_lens, range_set_properties},
     std_specs::{
-        bits::{axiom_u64_count_ones, axiom_u64_trailing_zeros, nat_count_ones},
+        bits::{axiom_u64_count_ones, axiom_u64_trailing_zeros},
         cmp::PartialEqSpec,
         convert::{FromSpecImpl, IntoSpec},
-        iter::{FromIteratorSpec, IteratorSpec, map_iter, map_postcondition},
+        iter::{FromIteratorSpec, IteratorSpec, map_iter, map_post, map_postcondition, usize_sum},
     },
 };
 use vstd_extra::{
     bits::{group_u64_bit_algebra, lemma_u64_and_zero, u64_bit_is_set},
-    external::{
-        iter::{axiom_sum_mapped_slice, sum_usize_seq},
-        smallvec::{
-            axiom_smallvec_array_size_of_array, axiom_smallvec_from_iter_ensures,
-            group_smallvec_models, obeys_smallvec_array, smallvec_view,
-        },
+    external::smallvec::{
+        axiom_smallvec_array_size_of_array, axiom_smallvec_from_iter_ensures,
+        group_smallvec_models, obeys_smallvec_array, smallvec_view,
     },
     ownership::Inv,
 };
@@ -386,28 +384,30 @@ impl<I: Id> IdSet<I> {
     /// Returns the number of IDs in the set.
     #[verus_spec(requires self.inv(), returns self@.len() as usize)]
     pub fn count(&self) -> usize {
-        /* Bind the iterator so the proof can establish the slice-map sum precondition.
+        /* Name the closure so the proof can use its popcount contract.
          * Origin Rust: self.bits.iter().map(|part| part.count_ones() as usize).sum()
          */
-        let parts = self.bits.iter();
         let count_bits = #[verus_spec(ret: usize => ensures ret == part.count_ones())]
         |part: &u64| part.count_ones() as usize;
-        let counts = parts.map(count_bits);
         proof! {
             broadcast use {range_set_properties, group_set_lemmas};
 
-            map_postcondition(parts, count_bits, counts);
             let words = smallvec_view(&self.bits);
-            let items = map_iter(counts).remaining();
-            let value = |part: &u64| part.count_ones() as usize;
-            assert(items.map_values(value) =~= words.map_values(
-                |word: u64| word.count_ones() as usize,
-            ));
-            lemma_bitmap_cardinality(words);
             assert(self@ == bitmap_members(words));
-            axiom_sum_mapped_slice(counts, value);
+            assert(words.as_ref().unref() =~= words);
+            assert(64 * words.len() <= usize::MAX);
+            assert forall|parts: core::slice::Iter<'_, u64>, counts: core::iter::Map<_, _>|
+                #[trigger] map_post(parts, count_bits, counts) && parts.remaining() == words.as_ref()
+                implies {
+                    &&& (<core::iter::Map<_, _> as Iterator>::sum::<usize>).requires((counts,))
+                    &&& forall|n: usize| #[trigger]
+                        (<core::iter::Map<_, _> as Iterator>::sum::<usize>).ensures((counts,), n)
+                        ==> n == self@.len()
+                } by {
+                lemma_sum_word_counts(parts, count_bits, counts);
+            }
         }
-        counts.sum()
+        self.bits.iter().map(count_bits).sum()
     }
 
     /// Returns true if the set is empty.
@@ -1634,12 +1634,52 @@ proof fn lemma_word_cardinality(word: u64, start: int, width: nat)
     }
 }
 
+proof fn lemma_sum_word_counts<'a, F: FnMut(&'a u64) -> usize>(
+    parts: core::slice::Iter<'a, u64>,
+    count_bits: F,
+    mapped: core::iter::Map<core::slice::Iter<'a, u64>, F>,
+)
+    requires
+        map_post(parts, count_bits, mapped),
+        64 * parts.remaining().len() <= usize::MAX,
+        forall|word: &'a u64, result: usize| #[trigger]
+            count_bits.ensures((word,), result) ==> result == word.count_ones(),
+    ensures
+        (<core::iter::Map<_, F> as Iterator>::sum::<usize>).requires((mapped,)),
+        forall|sum: usize| #[trigger]
+            (<core::iter::Map<_, F> as Iterator>::sum::<usize>).ensures((mapped,), sum) ==> sum
+                == bitmap_members(parts.remaining().unref()).len(),
+{
+    map_postcondition(parts, count_bits, mapped);
+    let words = parts.remaining().unref();
+    let counts = mapped.remaining();
+    let produced = mapped.produces();
+    assert forall|i: int|
+        0 <= i <= counts.len() && produced[..i].all(|p: bool| p) implies #[trigger] usize_sum(
+        counts[..i],
+    ) == bitmap_members(words[..i]).len() && usize_sum(counts[..i]) <= usize::MAX by {
+        let prefix = words[..i];
+        assert forall|j: int| 0 <= j < i implies #[trigger] counts[j]
+            == prefix[j].count_ones() as usize by {
+            assert(produced[..i][j]);
+            assert(count_bits.ensures((parts.remaining()[j],), counts[j]));
+        }
+        assert(counts[..i] =~= prefix.map_values(|word: u64| word.count_ones() as usize));
+        lemma_bitmap_cardinality(prefix);
+    }
+    if produced.all(|p: bool| p) {
+        assert(produced[..counts.len()] =~= produced);
+        assert(counts[..counts.len()] =~= counts);
+        assert(words[..counts.len()] =~= words);
+    }
+}
+
 proof fn lemma_bitmap_cardinality(words: Seq<u64>)
     ensures
-        sum_usize_seq(words.map_values(|word: u64| word.count_ones() as usize)) == bitmap_members(
+        usize_sum(words.map_values(|word: u64| word.count_ones() as usize)) == bitmap_members(
             words,
         ).len(),
-        sum_usize_seq(words.map_values(|word: u64| word.count_ones() as usize)) <= 64 * words.len(),
+        usize_sum(words.map_values(|word: u64| word.count_ones() as usize)) <= 64 * words.len(),
     decreases words.len(),
 {
     broadcast use {range_set_properties, group_set_lemmas};

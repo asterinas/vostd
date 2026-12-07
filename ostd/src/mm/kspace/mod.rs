@@ -92,6 +92,28 @@ pub const KERNEL_BASE_VADDR: Vaddr = 0x9000_0000_0000_0000 << ADDR_WIDTH_SHIFT;
 /// End of the kernel address space (non inclusive).
 pub const KERNEL_END_VADDR: Vaddr = 0xffff_ffff_ffff_0000 << ADDR_WIDTH_SHIFT;
 
+/* Verus cannot evaluate a constant shifted by `ADDR_WIDTH_SHIFT`, and the proofs need the
+ * value of this one, so it is written with the 48-bit literal, where `ADDR_WIDTH_SHIFT` is 0.
+ * Origin Rust: pub const MAX_USERSPACE_VADDR: Vaddr = (0x0000_0040_0000_0000 << ADDR_WIDTH_SHIFT) - PAGE_SIZE;
+ */
+
+/// The maximum virtual address of user space (non inclusive).
+///
+/// A typical way to reserve half of the address space for the kernel is
+/// to use the highest `ADDRESS_WIDTH`-bit virtual address space.
+///
+/// Also, the top page is not regarded as usable since it's a workaround
+/// for some x86_64 CPUs' bugs. See
+/// <https://github.com/torvalds/linux/blob/480e035fc4c714fb5536e64ab9db04fedc89e910/arch/x86/include/asm/page_64.h#L68-L78>
+/// for the rationale.
+pub const MAX_USERSPACE_VADDR: Vaddr = 0x0000_8000_0000_0000_usize - PAGE_SIZE;
+
+/// The kernel address space.
+///
+/// They are the high canonical addresses (i.e., the negative part of the
+/// address space, with the most significant bits in the addresses set).
+pub const KERNEL_VADDR_RANGE: Range<Vaddr> = KERNEL_BASE_VADDR..KERNEL_END_VADDR;
+
 /*
 /// The kernel code is linear mapped to this address.
 ///
@@ -627,23 +649,21 @@ impl RCClone for MappedItem {
 //     }
 //     KERNEL_PAGE_TABLE.call_once(|| kpt);
 // }
-// /// Activates the kernel page table.
-// ///
-// /// # Safety
-// ///
-// /// This function should only be called once per CPU.
-// pub unsafe fn activate_kernel_page_table() {
-//     let kpt = KERNEL_PAGE_TABLE
-//         .get()
-//         .expect("The kernel page table is not initialized yet");
-//     // SAFETY: the kernel page table is initialized properly.
-//     unsafe {
-//         kpt.first_activate_unchecked();
-//         crate::arch::mm::tlb_flush_all_including_global();
-//     }
-//     // SAFETY: the boot page table is OK to be dismissed now since
-//     // the kernel page table is activated just now.
-//     unsafe {
-//         crate::mm::page_table::boot_pt::dismiss();
-//     }
-// }
+/*/// Activates the kernel page table.
+///
+/// All address translation of symbols in the boot sections must be manually
+/// done from now on.
+///
+/// # Safety
+///
+/// This function must only be called once per CPU.
+pub(crate) unsafe fn activate_kernel_page_table() {
+    let kpt = KERNEL_PAGE_TABLE
+        .get()
+        .expect("The kernel page table is not initialized yet");
+    // SAFETY: The kernel page table is initialized properly.
+    unsafe {
+        kpt.first_activate_unchecked();
+        crate::arch::mm::tlb_flush_all_including_global();
+    }
+}*/
