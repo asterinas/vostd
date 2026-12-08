@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796706433554,
+  "lastUpdate": 1796726580693,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -17940,6 +17940,96 @@ window.BENCHMARK_DATA = {
             "value": 1458623,
             "unit": "rlimit",
             "extra": "smt-run=343ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "liudugang@szu.edu.cn",
+            "name": "DID-Lab-SZU",
+            "username": "DID-Lab-SZU"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b3321816a48b37cd34ff564fe84e253c6b84516e",
+          "message": "prove: verify x86 PIT configuration and 8259 PIC initialization (#969)\n\n* Verify x86 PIT configuration and 8259 PIC initialization\n\n* Require and expose ordered PIT and PIC register writes\n\n* Revert \"Require and expose ordered PIT and PIC register writes\"\n\nThis reverts commit be886c880569fb4ba115a819b3911a811773ec14.\n\n* Expose checked PIT and PIC writes in initialization contracts\n\n* Require a write sequence for PIC and PIT registers\n\n* Separate x86 port write sequence proof imports\n\n* Remove redundant PIT and I/O port documentation\n\n* Simplify verified x86 PIT, PIC and serial initialization code\n\n---------\n\nCo-authored-by: uuu <3100141307@qq.com>",
+          "timestamp": "2026-12-08T18:34:10+08:00",
+          "tree_id": "91ade482ff7aadbb9dd3d3ac0867f80026739217",
+          "url": "https://github.com/asterinas/vostd/commit/b3321816a48b37cd34ff564fe84e253c6b84516e"
+        },
+        "date": 1796726579925,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1148832359,
+            "unit": "rlimit",
+            "extra": "verified=5358 errors=0 smt-run=384,687ms wall=306,597ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 306284606,
+            "unit": "rlimit",
+            "extra": "smt-run=127,922ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 182179249,
+            "unit": "rlimit",
+            "extra": "smt-run=27,099ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 138089433,
+            "unit": "rlimit",
+            "extra": "smt-run=47,571ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=4,210ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 8787959,
+            "unit": "rlimit",
+            "extra": "smt-run=1,846ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=2,456ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=1,050ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=757ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=937ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1458623,
+            "unit": "rlimit",
+            "extra": "smt-run=556ms"
           }
         ]
       }
