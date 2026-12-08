@@ -197,36 +197,26 @@ const TIMER_INTERRUPT: u8 = 0; // ISA interrupt.
 pub(in crate::arch) fn init(operating_mode: OperatingMode) {
     // Set PIT mode
     // Bit 0 is BCD/binary mode, which is always set to binary mode(value: 0)
-    /* Name the byte checked below.
-     * Origin Rust: MODE_COMMAND_PORT.write(((operating_mode as u8) << 1)
-     *     | ((AccessMode::LowAndHighByte as u8) << 4) | ((Channel::Channel0 as u8) << 6));
-     */
-    let command = ((operating_mode as u8) << 1)
-        | ((AccessMode::LowAndHighByte as u8) << 4)
-        | ((Channel::Channel0 as u8) << 6);
     proof! {
         assert(forall|mode: u8| mode <= 5 ==>
             #[trigger] ((mode << 1u8) | (3u8 << 4u8) | (0u8 << 6u8)) == ((0x30 + mode * 2) as u8)) by (bit_vector);
     }
     #[verus_spec(with Tracked(Some(remaining)))]
-    MODE_COMMAND_PORT.write(command);
+    MODE_COMMAND_PORT.write(
+        ((operating_mode as u8) << 1)
+            | ((AccessMode::LowAndHighByte as u8) << 4)
+            | ((Channel::Channel0 as u8) << 6),
+    );
 
     // Set timer frequency
-    /* Name the two write operands for compile-time verification.
-     * Origin Rust: const CYCLE: u32 = TIMER_RATE / TIMER_FREQ as u32;
-     * CHANNEL0_PORT.write((CYCLE & 0xFF) as _);
-     * CHANNEL0_PORT.write((CYCLE >> 8) as _);
-     */
     const CYCLE: u32 = TIMER_RATE / TIMER_FREQ as u32;
-    const LOW: u8 = (CYCLE & 0xFF) as u8;
-    const HIGH: u8 = (CYCLE >> 8) as u8;
     proof! {
-        assert(TIMER_FREQ == 1000 && CYCLE == 1193 && LOW == 0xA9 && HIGH == 0x04) by (compute);
+        assert(TIMER_FREQ == 1000 && CYCLE == 1193 && (CYCLE & 0xFF) == 0xA9 && (CYCLE >> 8) == 0x04) by (compute);
     }
     #[verus_spec(with Tracked(Some(remaining)))]
-    CHANNEL0_PORT.write(LOW);
+    CHANNEL0_PORT.write((CYCLE & 0xFF) as _);
     #[verus_spec(with Tracked(Some(remaining)))]
-    CHANNEL0_PORT.write(HIGH);
+    CHANNEL0_PORT.write((CYCLE >> 8) as _);
     proof! { assert(old(remaining)@ =~= init_writes(operating_mode) + remaining@); }
 }
 

@@ -38,13 +38,7 @@ broadcast use group_io_port_models;
 impl SerialAccess {
     #[verifier::type_invariant]
     closed spec fn port_ranges_disjoint(&self) -> bool {
-        &&& !needs_write_sequence(self.data@)
-        &&& !needs_write_sequence(self.int_en@)
-        &&& !needs_write_sequence(self.fifo_ctrl@)
-        &&& !needs_write_sequence(self.line_ctrl@)
-        &&& !needs_write_sequence(self.modem_ctrl@)
-        &&& !needs_write_sequence(self.line_stat@)
-        &&& !needs_write_sequence(self.modem_stat@)
+        self@.all(|addr: u16| !needs_write_sequence(addr))
     }
 }
 

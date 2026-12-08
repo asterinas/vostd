@@ -5,7 +5,7 @@ use crate::io::PortWriteSequence;
 
 use crate::{
     arch::device::io_port::{ReadWriteAccess, WriteOnlyAccess},
-    info,
+    /* info, */
     io::{IoPort, sensitive_io_port},
 };
 
@@ -70,23 +70,16 @@ pub(super) fn probe_legacy_pic() -> bool {
 }
 
 /// Initializes and disables the 8259 Programmable Interrupt Controller (PIC).
-pub(super) fn init_and_disable() {
-    info!("Initializing PIC as disabled");
-
-    /* OSTD's logging path stays outside the proof of the register writes.
-     * Origin Rust: set_mask(0xff, 0xff);
-     */
-    init_and_disable_registers();
-}
-
 #[verus_spec(
     with Tracked(remaining): Tracked<&mut PortWriteSequence<u8>>,
     requires mask_writes(0xff, 0xff).is_prefix_of(old(remaining)@),
     ensures old(remaining)@ == mask_writes(0xff, 0xff) + final(remaining)@,
 )]
-pub(super) fn init_and_disable_registers() {
+pub(super) fn init_and_disable() {
+    /* info!("Initializing PIC as disabled"); */
+
     #[verus_spec(with Tracked(remaining))]
-    self::set_mask(0xff, 0xff);
+    set_mask(0xff, 0xff);
 }
 
 #[verus_spec(
