@@ -17,7 +17,11 @@ use crate::{
         trap::{RawUserContext, /*SSTATUS_FS_MASK,*/ TrapFrame /*, handle_irq*/},
     },
     /*cpu::PrivilegeLevel,*/
-    user::{/*ReturnReason,*/ UserContextApi, UserContextApiInternal /*UserModeHooks*/},
+    user::{
+        /*ReturnReason,*/
+        UserContextApi, UserContextApiInternal,
+        /*UserModeHooks,*/
+    },
 };
 
 /// Userspace CPU context, including general-purpose registers and exception information.
@@ -306,8 +310,13 @@ impl UserContext {
     }
 }
 
-#[verus_verify]
+verus! {
+
 impl UserContextApiInternal for UserContext {
+    open spec fn as_trap_frame_spec(&self) -> TrapFrame {
+        self@.frame
+    }
+
     /*fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
         loop {
             crate::task::scheduler::might_preempt();
@@ -357,8 +366,6 @@ impl UserContextApiInternal for UserContext {
             }
         }
     }*/
-
-    #[verus_spec(returns self@.frame)]
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             general: self.user_context.general,
@@ -368,9 +375,15 @@ impl UserContextApiInternal for UserContext {
     }
 }
 
-#[verus_verify]
 impl UserContextApi for UserContext {
-    #[verus_spec(returns self@.frame.sepc)]
+    open spec fn instruction_pointer_spec(&self) -> usize {
+        self@.frame.sepc
+    }
+
+    open spec fn stack_pointer_spec(&self) -> usize {
+        self@.frame.general.sp
+    }
+
     fn instruction_pointer(&self) -> usize {
         self.user_context.sepc
     }
@@ -385,7 +398,6 @@ impl UserContextApi for UserContext {
         self.user_context.sepc = ip;
     }
 
-    #[verus_spec(returns self@.frame.general.sp)]
     fn stack_pointer(&self) -> usize {
         self.sp()
     }
@@ -398,6 +410,7 @@ impl UserContextApi for UserContext {
     }
 }
 
+} // verus!
 macro_rules! cpu_context_impl_getter_setter {
     ( $( [ $field: ident, $setter_name: ident] ),*) => {
         #[verus_verify]
