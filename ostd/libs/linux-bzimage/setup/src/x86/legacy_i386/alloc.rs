@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::prelude::*;
+
+use crate::x86::BootAllocator;
+
 use core::{mem::MaybeUninit, ops::Range};
 
 use crate::sync::Mutex;
@@ -30,6 +34,10 @@ pub(super) unsafe fn init(boot_params: &'static linux_boot_params::BootParams) {
 
     used[0] = (__executable_start as *const () as usize)..(__executable_end as *const () as usize);
 
+    #[verus_spec(
+        requires start + len <= usize::MAX,
+        returns (Range { start, end: (start + len) as usize }),
+    )]
     fn range_from_start_and_len(start: usize, len: usize) -> Range<usize> {
         start..start.checked_add(len).unwrap()
     }
@@ -54,6 +62,62 @@ pub(super) unsafe fn init(boot_params: &'static linux_boot_params::BootParams) {
     });
 }
 
+verus! {
+
+/// RAM entries in scan order and the current contents of the allocator's used slots.
+pub ghost struct AllocationState {
+    pub ram: Seq<(u64, u64)>,
+    pub used: Seq<Range<usize>>,
+}
+
+impl AllocationState {
+    pub open spec fn permits(self, addr: usize, size: usize) -> bool {
+        let end = addr + size;
+        // The scan adds lengths only through the matching entry and skips RAM above addr.
+        &&& exists|i: int|
+            0 <= i < self.ram.len() && {
+                let entry = #[trigger] self.ram[i];
+                &&& entry.0 as usize <= addr
+                &&& end <= ((entry.0 + entry.1) as u64) as usize
+                &&& forall|j: int|
+                    0 <= j <= i ==> {
+                        let scanned = #[trigger] self.ram[j];
+                        scanned.0 as usize <= addr ==> scanned.0 + scanned.1 <= u64::MAX
+                    }
+            }
+        &&& self.used.all(|r: Range<usize>| !(r.start < end && addr < r.end))
+        &&& exists|i: int|
+            0 <= i < self.used.len() && {
+                let slot = #[trigger] self.used[i];
+                slot.start >= slot.end
+            }
+    }
+
+    pub open spec fn after_allocation(self, addr: usize, size: usize) -> Self {
+        let slots = self.used.map_values(|r: Range<usize>| r.start >= r.end);
+        match slots.index_of_first(true) {
+            Some(i) => Self {
+                used: self.used.update(i, Range { start: addr, end: (addr + size) as usize }),
+                ..self
+            },
+            None => self,
+        }
+    }
+}
+
+} // verus!
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+#[verus_spec(dst =>
+    with Tracked(allocator): Tracked<&mut BootAllocator>,
+    requires
+        old(allocator)@.permits(addr, size),
+        addr != 0,
+        addr + size <= usize::MAX,
+        size <= isize::MAX,
+    ensures
+        dst@.len() == size,
+        final(allocator)@ == old(allocator)@.after_allocation(addr, size),
+)]
 pub fn alloc_at(addr: usize, size: usize) -> &'static mut [MaybeUninit<u8>] {
     let mut state = STATE.lock();
     let state = state.as_mut().unwrap();

@@ -6,7 +6,7 @@
 #![feature(min_specialization)]
 #![feature(btree_cursors)]
 #![feature(proc_macro_hygiene)]
-#![cfg_attr(verus_keep_ghost, feature(allocator_ext))]
+#![cfg_attr(verus_keep_ghost, feature(allocator_ext, maybe_uninit_fill))]
 #![allow(non_snake_case)]
 #![allow(unused_parens)]
 #![allow(unused_braces)]
