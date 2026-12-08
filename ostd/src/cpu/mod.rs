@@ -9,6 +9,9 @@ pub use id::{AtomicCpuSet, CpuId, CpuIdFromIntError, CpuSet, PinCurrentCpu, all_
 
 pub use id::{axiom_cpu_count_bounds, cpu_count, lemma_cpu_id_model, lemma_type_inv_range};
 
+#[cfg(target_arch = "x86_64")]
+pub use crate::arch::cpu::context;
+
 /// The CPU privilege level: user mode or kernel mode.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
