@@ -3,7 +3,7 @@
 use core::cmp::Ordering;
 use vstd::{
     prelude::*,
-    std_specs::cmp::{PartialOrdSpec, PartialOrdSpecImpl},
+    std_specs::cmp::{OrdSpec, OrdSpecImpl, PartialOrdSpec, PartialOrdSpecImpl},
 };
 
 use core::fmt;
@@ -140,10 +140,19 @@ pub enum LevelFilter {
 }
 
 // Rust derives PartialOrd for these fieldless enums by comparing their discriminants.
-macro_rules! impl_level_partial_ord_spec {
+macro_rules! impl_level_ord_specs {
     ($ty:ty) => {
         verus! {
-            #[verifier::assume_external_impl]
+            impl OrdSpecImpl for $ty {
+                open spec fn obeys_cmp_spec() -> bool {
+                    true
+                }
+
+                open spec fn cmp_spec(&self, other: &Self) -> Ordering {
+                    <u8 as OrdSpec>::cmp_spec(&(*self as u8), &(*other as u8))
+                }
+            }
+
             impl PartialOrdSpecImpl for $ty {
                 open spec fn obeys_partial_cmp_spec() -> bool {
                     true
@@ -157,8 +166,8 @@ macro_rules! impl_level_partial_ord_spec {
     };
 }
 
-impl_level_partial_ord_spec!(Level);
-impl_level_partial_ord_spec!(LevelFilter);
+impl_level_ord_specs!(Level);
+impl_level_ord_specs!(LevelFilter);
 
 #[verus_verify]
 impl LevelFilter {
