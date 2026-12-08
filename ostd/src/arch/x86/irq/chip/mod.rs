@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-/*use alloc::{boxed::Box, vec::Vec};
+/*
+use alloc::{boxed::Box, vec::Vec};
 use core::{
     fmt,
     ops::{Deref, DerefMut},
@@ -13,9 +14,12 @@ use spin::Once;
 use crate::{
     Error, Result, arch::kernel::acpi::get_acpi_tables, info, io::IoMemAllocatorBuilder,
     irq::IrqLine, sync::SpinLock,
-};*/
+};
+*/
 mod ioapic;
-/*mod pic;
+mod pic;
+
+/*
 
 /// An IRQ chip.
 ///
@@ -281,4 +285,5 @@ fn init_and_disable_pic_if_present(madt_table: Pin<&Madt>) {
     if madt_table.flags & PCAT_COMPAT != 0 || pic::probe_legacy_pic() {
         pic::init_and_disable();
     }
-}*/
+}
+*/
