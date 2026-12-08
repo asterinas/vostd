@@ -6,25 +6,27 @@ use vstd::prelude::*;
 use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};*/
 
 use bitflags::bitflags;
+
 /*use ostd_pod::{FromZeros, IntoBytes};
 use spin::Once;
-use x86::bits64::segmentation::{rdfsbase, rdgsbase, swapgs, wrfsbase, wrgsbase};
+use x86::bits64::segmentation::{rdfsbase, rdgsbase, swapgs, wrfsbase, wrgsbase};*/
+
 use x86_64::registers::{
-    control::{Cr0, Cr0Flags},
+    /* control::{Cr0, Cr0Flags}, */
     rflags::RFlags,
-    xcontrol::XCr0,
-};*/
+    /* xcontrol::XCr0, */
+};
 
 use crate::{
     arch::{
-        /*irq::HwIrqLine,*/
+        /* irq::HwIrqLine, */
         trap::{RawUserContext, TrapFrame},
     },
-    /*cpu::PrivilegeLevel,
+    /* cpu::PrivilegeLevel,
     debug,
-    irq::{DisabledLocalIrqGuard, call_irq_callback_functions},*/
+    irq::{DisabledLocalIrqGuard, call_irq_callback_functions}, */
     mm::Vaddr,
-    user::{/*ReturnReason, UserContextApi,*/ UserContextApiInternal /*UserModeHooks*/},
+    user::{/* ReturnReason, */ UserContextApi, UserContextApiInternal, /* UserModeHooks, */},
 };
 
 /*cfg_select! {
@@ -33,7 +35,7 @@ use crate::{
 
         use tdx::VirtualizationExceptionHandler;
     }
-}
+}*/
 
 /// RFLAGS bits that non-privileged code may modify.
 ///
@@ -53,18 +55,18 @@ pub const USER_MODIFIABLE_RFLAGS: usize = (RFlags::CARRY_FLAG.bits()
     | RFlags::OVERFLOW_FLAG.bits()
     | RFlags::RESUME_FLAG.bits()
     | RFlags::ALIGNMENT_CHECK.bits()
-    | RFlags::NESTED_TASK.bits()) as usize;*/
+    | RFlags::NESTED_TASK.bits()) as usize;
 
 /// Userspace CPU context, including general-purpose registers and exception information.
-#[verus_verify]
 #[repr(C)]
 #[derive(Clone, Debug)]
+#[verus_verify]
 pub struct UserContext {
     user_context: RawUserContext,
     exception: Option<CpuException>,
 }
 
-/*impl Default for UserContext {
+impl Default for UserContext {
     fn default() -> Self {
         // RFLAGS bit 1 is reserved, and Linux always sets it to 1 on x86.
         // Set the interrupt flag to enable the reception of external interrupts in user mode.
@@ -82,7 +84,7 @@ pub struct UserContext {
             exception: None,
         }
     }
-}*/
+}
 
 /// General registers.
 #[verus_verify]
@@ -112,52 +114,6 @@ pub struct GeneralRegs {
 verus! {
 
 global layout GeneralRegs is size == 136, align == 8;
-
-impl UserContext {
-    pub(crate) closed spec fn general_regs_spec(&self) -> GeneralRegs {
-        self.user_context.general
-    }
-
-    pub(crate) closed spec fn rflags_spec(&self) -> usize {
-        self.user_context.rflags
-    }
-
-    pub(crate) closed spec fn trap_number_spec(&self) -> usize {
-        self.user_context.trap_num
-    }
-
-    pub(crate) closed spec fn trap_error_code_spec(&self) -> usize {
-        self.user_context.error_code
-    }
-}
-
-pub(crate) open spec fn as_trap_frame_spec(context: &UserContext) -> TrapFrame {
-    let general = context.general_regs_spec();
-    TrapFrame {
-        rax: general.rax,
-        rbx: general.rbx,
-        rcx: general.rcx,
-        rdx: general.rdx,
-        rsi: general.rsi,
-        rdi: general.rdi,
-        rbp: general.rbp,
-        r8: general.r8,
-        r9: general.r9,
-        r10: general.r10,
-        r11: general.r11,
-        r12: general.r12,
-        r13: general.r13,
-        r14: general.r14,
-        r15: general.r15,
-        trap_num: context.trap_number_spec(),
-        error_code: context.trap_error_code_spec(),
-        rip: general.rip,
-        cs: 0,
-        rflags: context.rflags_spec(),
-        rsp: general.rsp,
-        ss: 0,
-    }
-}
 
 } // verus!
 /*/// The user-mode FS base register.
@@ -243,8 +199,8 @@ impl GsBase {
 // TODO: Some exceptions (like `AlignmentCheck`) also push an
 //       error code onto the stack, but that detail is not yet represented
 //       in this type definition.
-#[verus_verify]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[verus_verify]
 pub enum CpuException {
     ///  0 – #DE  Divide-by-zero error.
     DivisionError,
@@ -301,7 +257,7 @@ pub enum CpuException {
     Reserved,
 }
 
-/*impl CpuException {
+impl CpuException {
     pub(in crate::arch) fn new(trap_num: usize, error_code: usize) -> Option<Self> {
         let exception = match trap_num {
             0 => Self::DivisionError,
@@ -355,6 +311,8 @@ pub enum CpuException {
         Some(exception)
     }
 
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.type_())]
     const fn type_(&self) -> CpuExceptionType {
         match self {
             Self::Debug => CpuExceptionType::FaultOrTrap,
@@ -366,32 +324,72 @@ pub enum CpuException {
         }
     }
 
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns Self::is_cpu_exception(trap_num))]
     pub(in crate::arch) const fn is_cpu_exception(trap_num: usize) -> bool {
         trap_num <= 31
     }
-}*/
+}
 
 /// Selector error code.
 ///
 /// Reference: <https://wiki.osdev.org/Exceptions#Selector_Error_Code>.
-#[verus_verify]
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[verus_verify]
 pub struct SelectorErrorCode(usize);
 
-/*impl UserContext {
+verus! {
+
+impl UserContext {
+    pub closed spec fn general_regs_spec(&self) -> GeneralRegs {
+        self.user_context.general
+    }
+
+    pub closed spec fn rflags_spec(&self) -> usize {
+        self.user_context.rflags
+    }
+
+    pub closed spec fn exception_spec(&self) -> Option<CpuException> {
+        self.exception
+    }
+
+    pub open spec fn same_state_except_general_regs(&self, other: &Self) -> bool {
+        &&& self.rflags_spec() == other.rflags_spec()
+        &&& self.trap_number_spec() == other.trap_number_spec()
+        &&& self.trap_error_code_spec() == other.trap_error_code_spec()
+        &&& self.exception_spec() == other.exception_spec()
+    }
+}
+
+} // verus!
+impl UserContext {
     // Methods shared across all architectures (i.e., general registers and exceptions).
 
     /// Returns a reference to the general registers.
+    #[verus_spec(r => ensures *r == self.general_regs_spec())]
     pub fn general_regs(&self) -> &GeneralRegs {
         &self.user_context.general
     }
 
     /// Returns a mutable reference to the general registers.
+    #[verus_spec(regs => ensures
+        *regs == old(self).general_regs_spec(),
+        *final(regs) == final(self).general_regs_spec(),
+        final(self).same_state_except_general_regs(old(self)),
+    )]
     pub fn general_regs_mut(&mut self) -> &mut GeneralRegs {
         &mut self.user_context.general
     }
 
     /// Takes the CPU exception out.
+    #[verus_spec(ensures
+        final(self).exception_spec() == None::<CpuException>,
+        final(self).general_regs_spec() == old(self).general_regs_spec(),
+        final(self).rflags_spec() == old(self).rflags_spec(),
+        final(self).trap_number_spec() == old(self).trap_number_spec(),
+        final(self).trap_error_code_spec() == old(self).trap_error_code_spec(),
+        returns old(self).exception_spec(),
+    )]
     pub fn take_exception(&mut self) -> Option<CpuException> {
         self.exception.take()
     }
@@ -399,6 +397,7 @@ pub struct SelectorErrorCode(usize);
     // Architecture-specific methods.
 
     /// Gets the value of the RFLAGS register.
+    #[verus_spec(returns self.rflags_spec())]
     pub fn rflags(&self) -> usize {
         self.user_context.rflags
     }
@@ -411,10 +410,39 @@ pub struct SelectorErrorCode(usize);
         self.user_context.rflags = (self.user_context.rflags & !USER_MODIFIABLE_RFLAGS)
             | (rflags & USER_MODIFIABLE_RFLAGS);
     }
-}*/
+}
 
-#[verus_verify]
+verus! {
+
 impl UserContextApiInternal for UserContext {
+    open spec fn as_trap_frame_spec(&self) -> TrapFrame {
+        let general = self.general_regs_spec();
+        TrapFrame {
+            rax: general.rax,
+            rbx: general.rbx,
+            rcx: general.rcx,
+            rdx: general.rdx,
+            rsi: general.rsi,
+            rdi: general.rdi,
+            rbp: general.rbp,
+            r8: general.r8,
+            r9: general.r9,
+            r10: general.r10,
+            r11: general.r11,
+            r12: general.r12,
+            r13: general.r13,
+            r14: general.r14,
+            r15: general.r15,
+            trap_num: self.trap_number(),
+            error_code: self.trap_error_code(),
+            rip: general.rip,
+            cs: 0,
+            rflags: self.rflags_spec(),
+            rsp: general.rsp,
+            ss: 0,
+        }
+    }
+
     /*fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
         const SYSCALL_TRAPNUM: usize = 0x100;
 
@@ -468,9 +496,6 @@ impl UserContextApiInternal for UserContext {
             }
         }
     }*/
-
-    #[verus_spec(returns as_trap_frame_spec(self))]
-    #[verifier::when_used_as_spec(as_trap_frame_spec)]
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             rax: self.user_context.general.rax,
@@ -499,7 +524,8 @@ impl UserContextApiInternal for UserContext {
     }
 }
 
-/*/// Types of CPU exceptions.
+} // verus!
+/// Types of CPU exceptions.
 ///
 /// As defined by Intel, there are three types of x86-64 CPU exceptions:
 ///  - **Faults** can be corrected and the program may continue as if nothing happened.
@@ -509,6 +535,7 @@ impl UserContextApiInternal for UserContext {
 /// However, there are some special vectors. Vector 1 can be either a fault or a trap, and vector 2
 /// is an interrupt. Here, we also define `FaultOrTrap` and `Interrupt`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[verus_verify]
 enum CpuExceptionType {
     /// Faults. They can be corrected and the program may continue as if nothing happened.
     Fault,
@@ -526,6 +553,8 @@ enum CpuExceptionType {
 
 impl CpuExceptionType {
     /// Returns whether this exception type is a fault or a trap.
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.is_fault_or_trap())]
     fn is_fault_or_trap(self) -> bool {
         match self {
             CpuExceptionType::Trap | CpuExceptionType::Fault | CpuExceptionType::FaultOrTrap => {
@@ -536,11 +565,11 @@ impl CpuExceptionType {
             }
         }
     }
-}*/
+}
 
 /// Architecture-specific data reported with a page-fault exception.
-#[verus_verify]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[verus_verify]
 pub struct RawPageFaultInfo {
     /// The error code pushed by the CPU for this page fault.
     pub error_code: PageFaultErrorCode,
@@ -576,11 +605,51 @@ bitflags! {
     }
 }
 
-/*impl UserContextApi for UserContext {
+verus! {
+
+impl UserContextApi for UserContext {
+    closed spec fn trap_number_spec(&self) -> usize {
+        self.user_context.trap_num
+    }
+
+    closed spec fn trap_error_code_spec(&self) -> usize {
+        self.user_context.error_code
+    }
+
+    open spec fn instruction_pointer_spec(&self) -> usize {
+        self.general_regs_spec().rip
+    }
+
+    open spec fn stack_pointer_spec(&self) -> usize {
+        self.general_regs_spec().rsp
+    }
+
+    fn trap_number(&self) -> usize {
+        self.user_context.trap_num
+    }
+
+    fn trap_error_code(&self) -> usize {
+        self.user_context.error_code
+    }
+
+    #[verus_spec(ensures
+        final(self).general_regs_spec() == (GeneralRegs {
+            rip: ip,
+            ..old(self).general_regs_spec()
+        }),
+        final(self).same_state_except_general_regs(old(self)),
+    )]
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.set_rip(ip);
     }
 
+    #[verus_spec(ensures
+        final(self).general_regs_spec() == (GeneralRegs {
+            rsp: sp,
+            ..old(self).general_regs_spec()
+        }),
+        final(self).same_state_except_general_regs(old(self)),
+    )]
     fn set_stack_pointer(&mut self, sp: usize) {
         self.set_rsp(sp)
     }
@@ -594,18 +663,27 @@ bitflags! {
     }
 }
 
+} // verus!
 macro_rules! cpu_context_impl_getter_setter {
     ( $( [ $field: ident, $setter_name: ident] ),*) => {
+        #[verus_verify]
         impl UserContext {
             $(
                 #[doc = concat!("Gets the value of ", stringify!($field))]
                 #[inline(always)]
+                #[verus_spec(returns self.general_regs_spec().$field)]
                 pub fn $field(&self) -> usize {
                     self.user_context.general.$field
                 }
 
                 #[doc = concat!("Sets the value of ", stringify!(field))]
                 #[inline(always)]
+                #[verus_spec(ensures
+                    final(self).general_regs_spec() == (GeneralRegs {
+                        $field: $field, ..old(self).general_regs_spec()
+                    }),
+                    final(self).same_state_except_general_regs(old(self)),
+                )]
                 pub fn $setter_name(&mut self, $field: usize) {
                     self.user_context.general.$field = $field;
                 }
@@ -634,7 +712,7 @@ cpu_context_impl_getter_setter!(
     [rip, set_rip]
 );
 
-/// The FPU context of a user task.
+/*/// The FPU context of a user task.
 ///
 /// This could be used for saving both legacy and modern state format.
 #[derive(Debug)]
