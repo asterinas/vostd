@@ -8,7 +8,7 @@ RUST_TARGETS := \
 	riscv64imac-unknown-none-elf \
 	loongarch64-unknown-none-softfloat \
 
-.PHONY: all verify $(VERIFICATION_TARGETS) verify-x86 verify-riscv verify-loongarch \
+.PHONY: all verify $(VERIFICATION_TARGETS) verify-bzimage verify-x86 verify-riscv verify-loongarch \
 	fmt build doc clean verus verus-upgrade
 
 $(VERIFICATION_TARGETS):
@@ -26,6 +26,10 @@ verify-%:
 verify-x86: verify-x86_64-unknown-none
 verify-riscv: verify-riscv64imac-unknown-none-elf
 verify-loongarch: verify-loongarch64-unknown-none-softfloat
+
+verify-bzimage:
+	cargo dv verify --package linux-bzimage-builder --target x86_64-unknown-linux-gnu
+	PAYLOAD_FILE=/dev/null cargo dv verify --package linux-bzimage-setup --target x86_64-unknown-none
 
 fmt:
 	cargo fmt --manifest-path dv/Cargo.toml --all
