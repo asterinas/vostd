@@ -1115,7 +1115,7 @@ impl<T  /*: ?Sized*/ , G: SpinGuardian> RwLockUpgradeableGuard<'_, T, G> {
             lemma_consts_properties();
         }
         proof_decl!{
-            let tracked guard_token = self.tracked_token.get();
+            let tracked mut guard_token = self.tracked_token.get();
         }
         //self.inner.lock.fetch_sub(UPGRADEABLE_READER, Release);
         atomic_with_ghost!(
