@@ -1010,16 +1010,8 @@ mod test {
     use super::*;
     /* use crate::prelude::ktest; */
 
-    verus! {
-
-spec fn aligns_to_empty_usable(region: MemoryRegion) -> bool {
-    region.typ() == MemoryRegionType::Usable && region.base() <= usize::MAX - (PAGE_SIZE - 1)
-        && region.aligned_region().len() == 0
-}
-
-} // verus!
     /* #[ktest] */
-#[verus_verify]
+    #[verus_verify]
     fn sort_full_non_overlapping() {
         let mut regions = MemoryRegionArray::<64>::new();
         // Regions that can be combined.
@@ -1104,11 +1096,7 @@ spec fn aligns_to_empty_usable(region: MemoryRegion) -> bool {
                 0 <= addr < end && #[trigger] selected_type(source, addr, typ) implies typ
                 == expected_type(addr) by {
                 reveal(selected_type);
-                if 7 * PAGE_SIZE <= addr < 9 * PAGE_SIZE {
-                    assert forall|index: int| 0 <= index < source.len() implies !(
-                    #[trigger] source[index].base() <= addr < source[index].base()
-                        + source[index].len()) by {};
-                } else {
+                if !(7 * PAGE_SIZE <= addr < 9 * PAGE_SIZE) {
                     let covering = if addr < PAGE_SIZE {
                         0int
                     } else if addr < 2 * PAGE_SIZE {
@@ -1121,14 +1109,6 @@ spec fn aligns_to_empty_usable(region: MemoryRegion) -> bool {
                     let covers = |region: MemoryRegion|
                         region.base() <= addr < region.base() + region.len();
                     assert(covers(source[covering]));
-                    if typ != expected_type(addr) {
-                        let matches_type = |region: MemoryRegion|
-                            region.base() <= addr < region.base() + region.len() && region.typ()
-                                == typ;
-                        assert forall|index: int| 0 <= index < source.len() implies !matches_type(
-                            #[trigger] source[index],
-                        ) by {};
-                    }
                 }
             };
             lemma_expected_run(output, source, expected_type, 0, 0, 3 * PAGE_SIZE);
@@ -1136,10 +1116,6 @@ spec fn aligns_to_empty_usable(region: MemoryRegion) -> bool {
             lemma_expected_run(output, source, expected_type, 2, 4 * PAGE_SIZE, 7 * PAGE_SIZE);
             lemma_expected_run(output, source, expected_type, 3, 7 * PAGE_SIZE, 9 * PAGE_SIZE);
             lemma_expected_run(output, source, expected_type, 4, 9 * PAGE_SIZE, end);
-            if output.len() > 5 {
-                lemma_partition_end_bound(output, 5);
-                assert(output[5].aligned(PAGE_SIZE as int));
-            }
         }
 
         assert_eq!(regions.count, 5);
@@ -1175,15 +1151,12 @@ spec fn aligns_to_empty_usable(region: MemoryRegion) -> bool {
         ];
         let subpage_lens = [0, PAGE_SIZE / 2, PAGE_SIZE - 1];
         proof_decl! {
-            let ghost base_values = seq![
-                (100 * PAGE_SIZE) as usize, (100 * PAGE_SIZE + 123) as usize,
-            ];
-            let ghost len_values = seq![0usize, (PAGE_SIZE / 2) as usize, (PAGE_SIZE - 1) as usize];
+            let ghost base_values = bases@;
+            let ghost len_values = subpage_lens@;
         }
         #[verus_spec(base_iter =>
             invariant
                 base_iter.seq() == base_values,
-                base_iter.iter.obeys_prophetic_iter_laws(),
                 regions@.len() == base_iter.index() * 3,
                 regions@.all(|region: MemoryRegion| aligns_to_empty_usable(region)),
         )]
@@ -1191,8 +1164,6 @@ spec fn aligns_to_empty_usable(region: MemoryRegion) -> bool {
             #[verus_spec(len_iter =>
                 invariant
                     len_iter.seq() == len_values,
-                    len_iter.iter.obeys_prophetic_iter_laws(),
-                    0 <= base_iter.index() < 2,
                     base == 100 * PAGE_SIZE || base == 100 * PAGE_SIZE + 123,
                     regions@.len() == base_iter.index() * 3 + len_iter.index(),
                     regions@.all(|region: MemoryRegion| aligns_to_empty_usable(region)),
@@ -1216,6 +1187,11 @@ spec fn aligns_to_empty_usable(region: MemoryRegion) -> bool {
 
     verus! {
 
+spec fn aligns_to_empty_usable(region: MemoryRegion) -> bool {
+    region.typ() == MemoryRegionType::Usable && region.base() <= usize::MAX - (PAGE_SIZE - 1)
+        && region.aligned_region().len() == 0
+}
+
 proof fn lemma_expected_run(
     output: Seq<MemoryRegion>,
     input: Seq<MemoryRegion>,
@@ -1232,8 +1208,11 @@ proof fn lemma_expected_run(
         output[index].base() == start,
         0 <= start < end <= output.last().end(),
         forall|addr: int, typ: MemoryRegionType|
-            0 <= addr < output.last().end() && #[trigger] selected_type(input, addr, typ) ==> typ
-                == expected_type(addr),
+            start <= addr <= end && addr < output.last().end() && #[trigger] selected_type(
+                input,
+                addr,
+                typ,
+            ) ==> typ == expected_type(addr),
         forall|addr: int|
             start <= addr < end ==> #[trigger] expected_type(addr) == expected_type(start),
         end < output.last().end() ==> expected_type(end) != expected_type(start),
@@ -1242,6 +1221,7 @@ proof fn lemma_expected_run(
         output[index].end() == end,
         output[index].len() == end - start,
         end < output.last().end() ==> index + 1 < output.len() && output[index + 1].base() == end,
+        end == output.last().end() ==> index + 1 == output.len(),
 {
     reveal(coalesced);
     let region = output[index];
@@ -1257,6 +1237,9 @@ proof fn lemma_expected_run(
         assert(selected_type(input, actual_end, next.typ()));
     }
     if end < output.last().end() {
+        assert(output[index + 1].aligned(PAGE_SIZE as int));
+    } else if index + 1 < output.len() {
+        lemma_partition_end_bound(output, index + 1);
         assert(output[index + 1].aligned(PAGE_SIZE as int));
     }
 }
