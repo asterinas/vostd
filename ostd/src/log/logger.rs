@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Logger backend trait and global state.
+use vstd::prelude::*;
+
 use core::{
     fmt,
     sync::atomic::{AtomicU8, Ordering},
@@ -29,7 +31,10 @@ pub(super) fn __logger() -> Option<&'static dyn Log> {
 /// if no logger has been registered yet.
 ///
 /// Called by the `log!` macro. Not intended for direct use.
+// The registered backend and early console are outside the verified logging interface.
 #[doc(hidden)]
+#[verifier::external_body]
+#[verus_spec]
 pub fn __write_log_record(record: &Record) {
     if let Some(logger) = __logger() {
         logger.log(record);
@@ -82,6 +87,7 @@ pub trait Log: Sync + Send {
 /// and passed to the [`Log`] backend.
 /// They are transient —
 /// the backend must consume all data during the `log()` call.
+#[verus_verify]
 pub struct Record<'a> {
     level: Level,
     prefix: &'static str,
@@ -95,6 +101,7 @@ impl<'a> Record<'a> {
     /// Creates a new record. Called by the logging macros.
     #[doc(hidden)]
     #[inline]
+    #[verus_spec]
     pub fn new(
         level: Level,
         prefix: &'static str,
@@ -153,9 +160,11 @@ impl<'a> Record<'a> {
 // The same feature should activate the corresponding `log` crate feature
 // (e.g., `log/max_level_info`)
 // so that both OSTD macros and third-party `log::info!()` calls are filtered uniformly.
+#[verus_verify]
 pub const STATIC_MAX_LEVEL: LevelFilter = LevelFilter::Debug;
 
 /// Run-time maximum log level.
+#[verus_verify]
 static DYNAMIC_MAX_LEVEL: AtomicU8 = {
     // By default, the run-runtime max log level is off,
     // which can be overridden
@@ -186,6 +195,7 @@ pub fn set_max_level(mut filter: LevelFilter) {
 
 /// Returns the current runtime maximum log level.
 #[inline]
+#[verus_spec]
 pub fn max_level() -> LevelFilter {
     LevelFilter::from_u8(DYNAMIC_MAX_LEVEL.load(Ordering::Relaxed))
 }

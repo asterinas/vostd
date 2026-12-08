@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Log level and level filter types.
+use vstd::prelude::*;
+
 use core::fmt;
 
 /// Kernel log level, matching the severity levels described in `syslog(2)`.
@@ -41,6 +43,7 @@ use core::fmt;
 /// | Trace        | Debug (7)          | Bridge only; no `trace!` macro in OSTD |
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[verus_verify]
 pub enum Level {
     /// System is unusable.
     Emerg = 0,
@@ -131,6 +134,8 @@ pub enum LevelFilter {
 impl LevelFilter {
     /// Returns `true` if `level` passes this filter.
     #[inline]
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns self.is_enabled(level))]
     pub const fn is_enabled(self, level: Level) -> bool {
         (self as u8) > (level as u8)
     }
@@ -152,6 +157,7 @@ impl LevelFilter {
     /// Creates a `LevelFilter` from a numeric value (0--8).
     ///
     /// Values > 8 are clamped to `Debug`.
+    #[verus_spec]
     pub const fn from_u8(val: u8) -> Self {
         match val {
             0 => Self::Off,
