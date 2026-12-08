@@ -90,7 +90,6 @@ impl PartialEqSpecImpl for MemoryRegionType {
     }
 }
 
-#[verifier::assume_external_impl]
 impl PartialOrdSpecImpl for MemoryRegionType {
     open spec fn obeys_partial_cmp_spec() -> bool {
         true
@@ -101,7 +100,6 @@ impl PartialOrdSpecImpl for MemoryRegionType {
     }
 }
 
-#[verifier::assume_external_impl]
 impl OrdSpecImpl for MemoryRegionType {
     open spec fn obeys_cmp_spec() -> bool {
         true
