@@ -65,9 +65,11 @@ pub mod prelude;
 pub mod sync;
 pub mod task;
 pub mod timer;
-// pub mod user;
+pub mod user;
+
 #[path = "../specs/mod.rs"]
 pub mod specs;
+
 pub mod util;
 
 #[cfg(feature = "coverage")]
