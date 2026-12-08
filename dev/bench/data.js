@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796655237730,
+  "lastUpdate": 1796706433554,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -17850,6 +17850,96 @@ window.BENCHMARK_DATA = {
             "value": 1292893,
             "unit": "rlimit",
             "extra": "smt-run=459ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "liudugang@szu.edu.cn",
+            "name": "DID-Lab-SZU",
+            "username": "DID-Lab-SZU"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "23e991cfc03d092dd68aae07340c53aa60450930",
+          "message": "prove: x86 context data exceptions (#1039)\n\n* prove x86 context data exceptions\n\n* adress comments\n\n* Use user context getters in specifications\n\n* Use mapped context getters at all specification call sites\n\n* Express user context contracts with verus_spec attributes\n\n* Restore ordinary spec methods for user context models\n\n* Write UserContextApi method contracts with verus_spec\n\n* Restore inline contracts for UserContextApi methods\n\n* Preserve x86 context source layout\n\n* Simplify x86 register update specifications\n\n* Expose the x86 CPU exception vector specification\n\n* ci: update IRC11 Verus commit\n\n---------\n\nCo-authored-by: uuu <3100141307@qq.com>",
+          "timestamp": "2026-12-08T12:40:33+08:00",
+          "tree_id": "f97d80fddfc400c48e7891f2bdafcd898fbd6468",
+          "url": "https://github.com/asterinas/vostd/commit/23e991cfc03d092dd68aae07340c53aa60450930"
+        },
+        "date": 1796706432793,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1147812358,
+            "unit": "rlimit",
+            "extra": "verified=5340 errors=0 smt-run=258,887ms wall=221,913ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 306284606,
+            "unit": "rlimit",
+            "extra": "smt-run=88,541ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 182179249,
+            "unit": "rlimit",
+            "extra": "smt-run=18,433ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 138089433,
+            "unit": "rlimit",
+            "extra": "smt-run=29,875ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=2,901ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,557ms"
+          },
+          {
+            "name": "rlimit: utf8",
+            "value": 4462254,
+            "unit": "rlimit",
+            "extra": "smt-run=1,131ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=757ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=552ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=572ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1458623,
+            "unit": "rlimit",
+            "extra": "smt-run=343ms"
           }
         ]
       }
