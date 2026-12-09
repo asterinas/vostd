@@ -20,13 +20,13 @@ use x86_64::registers::{
 use crate::{
     arch::{
         /* irq::HwIrqLine, */
-        trap::{RawUserContext /*, TrapFrame */},
+        trap::{RawUserContext, TrapFrame},
     },
     /* cpu::PrivilegeLevel,
     debug,
     irq::{DisabledLocalIrqGuard, call_irq_callback_functions}, */
     mm::Vaddr,
-    user::{/* ReturnReason, */ UserContextApi, /* UserContextApiInternal, UserModeHooks, */},
+    user::{/* ReturnReason, */ UserContextApi, UserContextApiInternal, /* UserModeHooks, */},
 };
 
 /*cfg_select! {
@@ -412,8 +412,38 @@ impl UserContext {
     }
 }
 
-/*impl UserContextApiInternal for UserContext {
-    fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
+verus! {
+
+impl UserContextApiInternal for UserContext {
+    open spec fn as_trap_frame_spec(&self) -> TrapFrame {
+        let general = self.general_regs_spec();
+        TrapFrame {
+            rax: general.rax,
+            rbx: general.rbx,
+            rcx: general.rcx,
+            rdx: general.rdx,
+            rsi: general.rsi,
+            rdi: general.rdi,
+            rbp: general.rbp,
+            r8: general.r8,
+            r9: general.r9,
+            r10: general.r10,
+            r11: general.r11,
+            r12: general.r12,
+            r13: general.r13,
+            r14: general.r14,
+            r15: general.r15,
+            trap_num: self.trap_number(),
+            error_code: self.trap_error_code(),
+            rip: general.rip,
+            cs: 0,
+            rflags: self.rflags_spec(),
+            rsp: general.rsp,
+            ss: 0,
+        }
+    }
+
+    /*fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
         const SYSCALL_TRAPNUM: usize = 0x100;
 
         // Return when it is syscall or cpu exception type is Fault or Trap.
@@ -465,8 +495,7 @@ impl UserContext {
                 break ReturnReason::KernelEvent;
             }
         }
-    }
-
+    }*/
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             rax: self.user_context.general.rax,
@@ -493,8 +522,9 @@ impl UserContext {
             ss: 0,
         }
     }
-}*/
+}
 
+} // verus!
 /// Types of CPU exceptions.
 ///
 /// As defined by Intel, there are three types of x86-64 CPU exceptions:
