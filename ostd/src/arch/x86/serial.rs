@@ -120,9 +120,13 @@ impl SerialAccess {
     }
 }
 
-#[verus_verify]
-#[verifier::allow(undeclared_external_trait)]
+verus! {
+
 impl Ns16550aAccess for SerialAccess {
+    open spec fn write_post(&self, _reg: Ns16550aRegister, _val: u8, next: &Self) -> bool {
+        next@ == self@
+    }
+
     fn read(&self, reg: Ns16550aRegister) -> u8 {
         match reg {
             Ns16550aRegister::DataOrDivisorLo => self.data.read(),
@@ -135,49 +139,44 @@ impl Ns16550aAccess for SerialAccess {
         }
     }
 
-    #[verus_spec(ensures final(self)@ == old(self)@)]
     fn write(&mut self, reg: Ns16550aRegister, val: u8) {
-        proof! { use_type_invariant(&*self); }
+        proof {
+            use_type_invariant(&*self);
+        }
         match reg {
-            Ns16550aRegister::DataOrDivisorLo =>
-            {
+            Ns16550aRegister::DataOrDivisorLo => {
                 #[verus_spec(with Tracked(None))]
                 self.data.write(val)
-            }
-            Ns16550aRegister::IntEnOrDivisorHi =>
-            {
+            },
+            Ns16550aRegister::IntEnOrDivisorHi => {
                 #[verus_spec(with Tracked(None))]
                 self.int_en.write(val)
-            }
-            Ns16550aRegister::FifoCtrl =>
-            {
+            },
+            Ns16550aRegister::FifoCtrl => {
                 #[verus_spec(with Tracked(None))]
                 self.fifo_ctrl.write(val)
-            }
-            Ns16550aRegister::LineCtrl =>
-            {
+            },
+            Ns16550aRegister::LineCtrl => {
                 #[verus_spec(with Tracked(None))]
                 self.line_ctrl.write(val)
-            }
-            Ns16550aRegister::ModemCtrl =>
-            {
+            },
+            Ns16550aRegister::ModemCtrl => {
                 #[verus_spec(with Tracked(None))]
                 self.modem_ctrl.write(val)
-            }
-            Ns16550aRegister::LineStat =>
-            {
+            },
+            Ns16550aRegister::LineStat => {
                 #[verus_spec(with Tracked(None))]
                 self.line_stat.write(val)
-            }
-            Ns16550aRegister::ModemStat =>
-            {
+            },
+            Ns16550aRegister::ModemStat => {
                 #[verus_spec(with Tracked(None))]
                 self.modem_stat.write(val)
-            }
+            },
         }
     }
 }
 
+} // verus!
 /// Initializes the serial port.
 ///
 /// # Safety
