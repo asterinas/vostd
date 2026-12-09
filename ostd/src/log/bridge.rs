@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bridge that forwards `log` crate messages to the OSTD logger.
+use vstd::prelude::*;
+
 use super::{Level, LevelFilter, Record, logger::__logger};
 
 /// Syncs the `log` crate's max level with the given OSTD level filter.
+#[verus_spec]
 pub(super) fn sync_log_crate_max_level(filter: LevelFilter) {
     ::log::set_max_level(map_level_filter(filter));
 }
 
+#[verus_verify]
 pub(super) struct LogCrateBridge;
 
+#[verus_verify]
 impl ::log::Log for LogCrateBridge {
+    #[verus_spec(returns true)]
     fn enabled(&self, _metadata: &::log::Metadata) -> bool {
         // The `log` crate's macros already check static and runtime filters
         // before calling this method,
@@ -35,6 +41,8 @@ impl ::log::Log for LogCrateBridge {
     fn flush(&self) {}
 }
 
+#[verus_verify(dual_spec)]
+#[verus_spec(returns map_log_level(level))]
 fn map_log_level(level: ::log::Level) -> Level {
     match level {
         ::log::Level::Error => Level::Error,
@@ -45,6 +53,8 @@ fn map_log_level(level: ::log::Level) -> Level {
     }
 }
 
+#[verus_verify(dual_spec)]
+#[verus_spec(returns map_level_filter(filter))]
 fn map_level_filter(filter: LevelFilter) -> ::log::LevelFilter {
     match filter {
         LevelFilter::Off => ::log::LevelFilter::Off,
