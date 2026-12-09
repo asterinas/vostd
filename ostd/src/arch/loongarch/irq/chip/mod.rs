@@ -13,6 +13,10 @@ use crate::arch::irq;
 pub(in crate::arch) fn init() {
     proof! {
         broadcast use axiom_line_based_interrupt_bitor_req;
+        assert(
+            ((1usize << 2) | (1usize << 3) | (1usize << 4) | (1usize << 5) | (1usize << 6)
+                | (1usize << 7) | (1usize << 8) | (1usize << 9)) < (1usize << 13)
+        ) by (bit_vector);
     }
     // FIXME: Support SMP in LoongArch
     Eiointc::init(1);

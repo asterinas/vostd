@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-use vstd::{prelude::*, std_specs::bits::axiom_u64_leading_zeros};
+use vstd::prelude::*;
 
 use loongArch64::iocsr::{iocsr_read_d, iocsr_write_b, iocsr_write_d, iocsr_write_h};
 
@@ -150,9 +150,6 @@ impl Eiointc {
     ///
     /// * `Option<u8>` - The active interrupt number if there is an active interrupt, otherwise `None`.
     pub(super) fn claim() -> Option<u8> {
-        proof! {
-            broadcast use axiom_u64_leading_zeros;
-        }
         for i in 0..Self::MAX_INTERRUPT_NUM / Self::U64_BITS {
             let status = iocsr_read_d(Self::PER_CORE_EXT_IOI_SR_BASE + i * Self::U64_BYTES);
             if status != 0 {

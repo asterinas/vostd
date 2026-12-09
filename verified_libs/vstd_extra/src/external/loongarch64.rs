@@ -40,28 +40,47 @@ pub assume_specification[ iocsr_write_d ](reg: usize, value: u64)
 #[verifier::external_body]
 pub struct ExLineBasedInterrupt(LineBasedInterrupt);
 
-pub assume_specification[ LineBasedInterrupt::HWI0 ] -> LineBasedInterrupt
+/// Raw bitmask underlying a [`LineBasedInterrupt`] value.
+pub uninterp spec fn line_based_interrupt_bits(lie: LineBasedInterrupt) -> usize;
+
+pub assume_specification[ LineBasedInterrupt::HWI0 ] -> (ret: LineBasedInterrupt)
+    ensures
+        line_based_interrupt_bits(ret) == (1usize << 2),
 ;
 
-pub assume_specification[ LineBasedInterrupt::HWI1 ] -> LineBasedInterrupt
+pub assume_specification[ LineBasedInterrupt::HWI1 ] -> (ret: LineBasedInterrupt)
+    ensures
+        line_based_interrupt_bits(ret) == (1usize << 3),
 ;
 
-pub assume_specification[ LineBasedInterrupt::HWI2 ] -> LineBasedInterrupt
+pub assume_specification[ LineBasedInterrupt::HWI2 ] -> (ret: LineBasedInterrupt)
+    ensures
+        line_based_interrupt_bits(ret) == (1usize << 4),
 ;
 
-pub assume_specification[ LineBasedInterrupt::HWI3 ] -> LineBasedInterrupt
+pub assume_specification[ LineBasedInterrupt::HWI3 ] -> (ret: LineBasedInterrupt)
+    ensures
+        line_based_interrupt_bits(ret) == (1usize << 5),
 ;
 
-pub assume_specification[ LineBasedInterrupt::HWI4 ] -> LineBasedInterrupt
+pub assume_specification[ LineBasedInterrupt::HWI4 ] -> (ret: LineBasedInterrupt)
+    ensures
+        line_based_interrupt_bits(ret) == (1usize << 6),
 ;
 
-pub assume_specification[ LineBasedInterrupt::HWI5 ] -> LineBasedInterrupt
+pub assume_specification[ LineBasedInterrupt::HWI5 ] -> (ret: LineBasedInterrupt)
+    ensures
+        line_based_interrupt_bits(ret) == (1usize << 7),
 ;
 
-pub assume_specification[ LineBasedInterrupt::HWI6 ] -> LineBasedInterrupt
+pub assume_specification[ LineBasedInterrupt::HWI6 ] -> (ret: LineBasedInterrupt)
+    ensures
+        line_based_interrupt_bits(ret) == (1usize << 8),
 ;
 
-pub assume_specification[ LineBasedInterrupt::HWI7 ] -> LineBasedInterrupt
+pub assume_specification[ LineBasedInterrupt::HWI7 ] -> (ret: LineBasedInterrupt)
+    ensures
+        line_based_interrupt_bits(ret) == (1usize << 9),
 ;
 
 /// Bitwise OR on [`LineBasedInterrupt`] flags is total and cannot panic.
@@ -79,12 +98,18 @@ pub broadcast axiom fn axiom_line_based_interrupt_bitor_req(
 pub assume_specification[ <LineBasedInterrupt as BitOr>::bitor ](
     lhs: LineBasedInterrupt,
     rhs: LineBasedInterrupt,
-) -> LineBasedInterrupt
+) -> (ret: LineBasedInterrupt)
+    ensures
+        line_based_interrupt_bits(ret) == (line_based_interrupt_bits(lhs)
+            | line_based_interrupt_bits(rhs)),
 ;
 
 /// [`set_lie`](https://docs.rs/loongArch64/0.2.6/loongArch64/register/ecfg/fn.set_lie.html).
 pub assume_specification[ set_lie ](lie: LineBasedInterrupt)
+    requires
+        line_based_interrupt_bits(lie) < (1usize << 13),
     opens_invariants none
+    no_unwind when line_based_interrupt_bits(lie) < (1usize << 13)
 ;
 
 } // verus!
