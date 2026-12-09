@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796813274344,
+  "lastUpdate": 1796813867211,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -18660,6 +18660,96 @@ window.BENCHMARK_DATA = {
             "value": 1458623,
             "unit": "rlimit",
             "extra": "smt-run=291ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "citron@stelluna.me",
+            "name": "StellunaCitron",
+            "username": "StellunaCitron"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "74a9f1404ea67fb01d9edf5f67c342daa05af592",
+          "message": "prove: verify id-alloc bitmap exhaustion (#1027)\n\nCo-authored-by: lifetruthuu <lifetruthuuu@gmail.com>",
+          "timestamp": "2026-12-09T18:40:27+08:00",
+          "tree_id": "ebd2d7b374767f488e68b0de9db36052d9132c47",
+          "url": "https://github.com/asterinas/vostd/commit/74a9f1404ea67fb01d9edf5f67c342daa05af592"
+        },
+        "date": 1796813866468,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1153136501,
+            "unit": "rlimit",
+            "extra": "verified=5414 errors=0 smt-run=393,336ms wall=331,589ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 306284606,
+            "unit": "rlimit",
+            "extra": "smt-run=127,201ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 182179249,
+            "unit": "rlimit",
+            "extra": "smt-run=29,612ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 138089433,
+            "unit": "rlimit",
+            "extra": "smt-run=48,014ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=4,545ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 8787959,
+            "unit": "rlimit",
+            "extra": "smt-run=1,786ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=2,603ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=1,114ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=838ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=950ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1458623,
+            "unit": "rlimit",
+            "extra": "smt-run=649ms"
           }
         ]
       }
