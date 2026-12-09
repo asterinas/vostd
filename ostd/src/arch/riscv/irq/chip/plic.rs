@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Platform-Level Interrupt Controller (PLIC) for RISC-V.
-use alloc::{boxed::Box, collections::btree_map::BTreeMap, vec::Vec};
+use vstd::{prelude::*, std_specs::btree::btree_map_wf};
+use vstd_extra::layout::lemma_primitive_layout;
 
-use bit_field::BitField;
-use fdt::Fdt;
+use alloc::{boxed::Box, collections::btree_map::BTreeMap /*, vec::Vec*/};
+
+/*use bit_field::BitField;
+use fdt::Fdt;*/
 
 use crate::{
-    Error, Result,
-    io::{IoMem, IoMemAllocatorBuilder, Sensitive},
-    irq::IrqLine,
+    /*Error, Result,*/
+    io::{IoMem, /*IoMemAllocatorBuilder,*/ Sensitive},
+    /*irq::IrqLine,*/
 };
 
 /// The Platform-Level Interrupt Controller (PLIC) for RISC-V.
+#[verus_verify]
 pub(super) struct Plic {
     phandle: u32,
     io_mem: IoMem<Sensitive>,
@@ -20,17 +24,81 @@ pub(super) struct Plic {
     interrupt_number_mappings: Box<[Option<u8>]>,
 }
 
+verus! {
+
+pub(super) ghost struct PlicView {
+    pub phandle: u32,
+    pub io_mem: IoMem<Sensitive>,
+    pub hart_to_target_mapping: Map<u32, u32>,
+    pub interrupt_number_mappings: Seq<Option<u8>>,
+}
+
+impl View for Plic {
+    type V = PlicView;
+
+    closed spec fn view(&self) -> PlicView {
+        PlicView {
+            phandle: self.phandle,
+            io_mem: self.io_mem,
+            hart_to_target_mapping: self.hart_to_target_mapping@,
+            interrupt_number_mappings: self.interrupt_number_mappings@,
+        }
+    }
+}
+
 impl Plic {
+    #[verifier::type_invariant]
+    closed spec fn type_inv(self) -> bool {
+        let num_sources = self.interrupt_number_mappings@.len();
+        &&& num_sources <= u32::MAX
+        &&& self.io_mem.mapped_start_spec() % 4 == 0
+        &&& self.io_mem.mapped_start_spec() + self.io_mem.length() <= usize::MAX
+        &&& Self::PRIORITY_OFFSET + 4 * num_sources <= self.io_mem.length()
+        &&& num_sources > 0 ==> Self::PENDING_OFFSET + 4 * ((num_sources - 1) / 32) + 4
+            <= self.io_mem.length()
+        &&& btree_map_wf(&self.hart_to_target_mapping)
+        &&& forall|hart: u32| #[trigger]
+            self.hart_to_target_mapping@.contains_key(hart) ==> {
+                let target = self.hart_to_target_mapping@[hart];
+                &&& Self::THRESHOLD_OFFSET + Self::THRESHOLD_STRIDE * target + 4
+                    <= self.io_mem.length()
+                &&& Self::CLAIM_COMPLETE_OFFSET + Self::CLAIM_COMPLETE_STRIDE * target + 4
+                    <= self.io_mem.length()
+            }
+    }
+}
+
+} // verus!
+#[verus_verify]
+impl Plic {
+    #[verus_spec(returns self@.phandle)]
     pub(super) fn phandle(&self) -> u32 {
         self.phandle
     }
 
+    #[verus_spec(
+        ensures
+            self@.interrupt_number_mappings.len() <= u32::MAX,
+        returns
+            self@.interrupt_number_mappings.len() as u32,
+    )]
     fn num_interrupt_sources(&self) -> u32 {
+        proof! { use_type_invariant(self); }
         self.interrupt_number_mappings.len() as u32
     }
 
     /// Sets the priority of an interrupt source.
+    #[verus_spec(
+        requires
+            0 < interrupt_source < old(self)@.interrupt_number_mappings.len(),
+        ensures
+            final(self)@ == old(self)@,
+    )]
     pub(super) fn set_priority(&mut self, interrupt_source: u32, priority: u32) {
+        proof! {
+            use_type_invariant(&*self);
+            lemma_primitive_layout();
+        }
         assert!(interrupt_source > 0 && interrupt_source < self.num_interrupt_sources());
 
         let offset = Self::PRIORITY_OFFSET + 4 * interrupt_source as usize;
@@ -41,7 +109,15 @@ impl Plic {
     }
 
     /// Checks if an interrupt source is pending.
+    #[verus_spec(
+        requires
+            0 < interrupt_source < self@.interrupt_number_mappings.len(),
+    )]
     pub(super) fn is_pending(&self, interrupt_source: u32) -> bool {
+        proof! {
+            use_type_invariant(self);
+            lemma_primitive_layout();
+        }
         assert!(interrupt_source > 0 && interrupt_source < self.num_interrupt_sources());
 
         let word_index = interrupt_source as usize / 32;
@@ -54,7 +130,7 @@ impl Plic {
         (value >> bit_index) & 1 != 0
     }
 
-    /// Sets whether an interrupt source is enabled for a specific target (hart).
+    /*/// Sets whether an interrupt source is enabled for a specific target (hart).
     pub(super) fn set_interrupt_enabled(&self, hart: u32, interrupt_source: u32, enabled: bool) {
         assert!(interrupt_source > 0 && interrupt_source < self.num_interrupt_sources());
 
@@ -69,10 +145,18 @@ impl Plic {
         let mut value = unsafe { self.io_mem.read_once::<u32>(offset) };
         value.set_bit_to(bit_index, enabled);
         unsafe { self.io_mem.write_once(offset, &value) };
-    }
+    }*/
 
     /// Sets the threshold for a specific target (hart).
+    #[verus_spec(
+        requires
+            self@.hart_to_target_mapping.contains_key(hart),
+    )]
     pub(super) fn set_threshold(&self, hart: u32, threshold: u32) {
+        proof! {
+            use_type_invariant(self);
+            lemma_primitive_layout();
+        }
         let target = *self.hart_to_target_mapping.get(&hart).unwrap();
         let offset = Self::THRESHOLD_OFFSET + Self::THRESHOLD_STRIDE * target as usize;
 
@@ -83,7 +167,15 @@ impl Plic {
     }
 
     /// Claims the highest priority pending interrupt for a specific target (hart).
+    #[verus_spec(
+        requires
+            self@.hart_to_target_mapping.contains_key(hart),
+    )]
     pub(super) fn claim_interrupt(&self, hart: u32) -> u32 {
+        proof! {
+            use_type_invariant(self);
+            lemma_primitive_layout();
+        }
         let target = *self.hart_to_target_mapping.get(&hart).unwrap();
         let offset = Self::CLAIM_COMPLETE_OFFSET + Self::CLAIM_COMPLETE_STRIDE * target as usize;
 
@@ -94,7 +186,16 @@ impl Plic {
     }
 
     /// Completes the interrupt for a specific target (hart) and interrupt source.
+    #[verus_spec(
+        requires
+            self@.hart_to_target_mapping.contains_key(hart),
+            0 < interrupt_source < self@.interrupt_number_mappings.len(),
+    )]
     pub(super) fn complete_interrupt(&self, hart: u32, interrupt_source: u32) {
+        proof! {
+            use_type_invariant(self);
+            lemma_primitive_layout();
+        }
         assert!(interrupt_source > 0 && interrupt_source < self.num_interrupt_sources());
 
         let target = *self.hart_to_target_mapping.get(&hart).unwrap();
@@ -106,7 +207,7 @@ impl Plic {
         unsafe { self.io_mem.write_once(offset, &interrupt_source) };
     }
 
-    /// Gets an iterator of harts managed by this PLIC.
+    /*/// Gets an iterator of harts managed by this PLIC.
     pub(super) fn managed_harts(&self) -> impl Iterator<Item = u32> + use<'_> {
         self.hart_to_target_mapping.keys().copied()
     }
@@ -134,9 +235,10 @@ impl Plic {
                 self.complete_interrupt(hart, irq_num);
             }
         }
-    }
+    }*/
 }
 
+#[verus_verify]
 impl Plic {
     // Here we define the constants for PLIC MMIO access.
     //
@@ -233,8 +335,9 @@ impl Plic {
     ];
 }
 
+#[verus_verify]
 impl Plic {
-    pub(super) fn from_fdt(fdt: &Fdt<'_>, io_mem_builder: &IoMemAllocatorBuilder) -> Vec<Self> {
+    /*pub(super) fn from_fdt(fdt: &Fdt<'_>, io_mem_builder: &IoMemAllocatorBuilder) -> Vec<Self> {
         // The parsing logic here assumes a Linux-compatible device tree.
         // Reference: <https://www.kernel.org/doc/Documentation/devicetree/bindings/interrupt-controller/sifive%2Cplic-1.0.0.yaml>.
         fdt.all_nodes()
@@ -328,13 +431,19 @@ impl Plic {
                 }
             })
             .collect()
-    }
+    }*/
 
+    #[verus_spec(
+        requires
+            interrupt_source < self@.interrupt_number_mappings.len(),
+        returns
+            self@.interrupt_number_mappings[interrupt_source as int],
+    )]
     pub(super) fn interrupt_number_mapping(&self, interrupt_source: u32) -> Option<u8> {
         self.interrupt_number_mappings[interrupt_source as usize]
     }
 
-    pub(super) fn map_interrupt_source_to(
+    /*pub(super) fn map_interrupt_source_to(
         &mut self,
         interrupt_source: u32,
         irq_line: &IrqLine,
@@ -350,9 +459,22 @@ impl Plic {
             }
             Some(_) => Err(Error::AccessDenied),
         }
-    }
+    }*/
 
+    #[verus_spec(
+        requires
+            0 < interrupt_source < old(self)@.interrupt_number_mappings.len(),
+        ensures
+            final(self)@ == (PlicView {
+                interrupt_number_mappings: old(self)@.interrupt_number_mappings.update(
+                    interrupt_source as int,
+                    None,
+                ),
+                ..old(self)@
+            }),
+    )]
     pub(super) fn unmap_interrupt_source(&mut self, interrupt_source: u32) {
+        proof! { use_type_invariant(&*self); }
         // An interrupt source number of 0 is reserved to mean “no interrupt”.
         // Reference: <https://github.com/riscv/riscv-plic-spec>.
         assert_ne!(interrupt_source, 0);

@@ -497,7 +497,6 @@ impl Clone for IoMem<Sensitive> {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 verus! {
 
 #[cfg_attr(target_arch = "loongarch64", expect(unused))]

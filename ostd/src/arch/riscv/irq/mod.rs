@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Interrupts.
-/*pub(super) mod chip;
-pub(super) mod ipi;*/
+pub(super) mod chip;
+/*pub(super) mod ipi;*/
 mod ops;
 mod remapping;
 
