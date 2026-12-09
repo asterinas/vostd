@@ -18,7 +18,6 @@ verus! {
 pub(crate) trait UserContextApiInternal {
     /*/// Starts executing in the user mode.
     fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason;*/
-
     /// The trap frame built from this user context.
     spec fn as_trap_frame_spec(&self) -> TrapFrame;
 
