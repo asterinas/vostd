@@ -851,6 +851,7 @@ version = "0.1.0"
 dependencies = [
  "acpi",
  "bitvec",
+ "log",
  "loongArch64",
  "smallvec",
  "spin",
