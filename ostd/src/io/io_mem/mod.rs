@@ -89,11 +89,6 @@ impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
         self.offset
     }
 
-    /// Cache policy passed to the page-table mapping for this region.
-    pub closed spec fn cache_policy(&self) -> CachePolicy {
-        self.cache_policy
-    }
-
     /// The allocator-issued permit for the original MMIO range, if present.
     pub closed spec fn allocation_perm(&self) -> Option<FreePermit> {
         self.tracked_perm@
@@ -199,6 +194,13 @@ impl IoMem<Insensitive> {
 
 #[verus_verify]
 impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
+    /// Returns the cache policy of the I/O memory.
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.cache_policy())]
+    pub fn cache_policy(&self) -> CachePolicy {
+        self.cache_policy
+    }
+
     /// Returns the physical address of the I/O memory.
     #[verus_verify(dual_spec)]
     #[verus_spec(returns self.paddr())]

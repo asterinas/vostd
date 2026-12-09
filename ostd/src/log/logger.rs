@@ -31,7 +31,6 @@ pub(super) fn __logger() -> Option<&'static dyn Log> {
 /// if no logger has been registered yet.
 ///
 /// Called by the `log!` macro. Not intended for direct use.
-// The registered backend and early console are outside the verified logging interface.
 #[doc(hidden)]
 #[verifier::external_body]
 #[verus_spec]
