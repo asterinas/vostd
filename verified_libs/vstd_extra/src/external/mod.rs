@@ -13,12 +13,14 @@ pub mod int_specs;
 #[cfg(target_arch = "x86_64")]
 pub mod io_port;
 pub mod iter;
+pub mod log;
 pub mod nonnull;
 pub mod ptr;
 pub mod range;
 pub mod slice;
 pub mod smallvec;
 pub mod smart_ptr;
+pub mod spin;
 pub mod str;
 #[cfg(target_arch = "x86_64")]
 pub mod tdx_guest;
