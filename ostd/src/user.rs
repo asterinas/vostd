@@ -2,22 +2,31 @@
 //! User mode.
 use vstd::prelude::*;
 
-/*use crate::{cpu::context::UserContext, trap::TrapFrame};
+/* TODO: Ungate once other architectures verify this projection. */
+#[cfg(target_arch = "x86_64")]
+use crate::{/* cpu::context::UserContext, */ arch::trap::TrapFrame};
+
+verus! {
 
 /// Specific architectures need to implement this trait. This should only used in [`UserMode`]
 ///
 /// Only visible in `ostd`.
+#[cfg(target_arch = "x86_64")]  /* TODO: same */
 pub(crate) trait UserContextApiInternal {
-    /// Starts executing in the user mode.
+    /*/// Starts executing in the user mode.
     fn execute<F>(&mut self, has_kernel_event: F) -> ReturnReason
     where
-        F: FnMut() -> bool;
+        F: FnMut() -> bool;*/
+    /// The trap frame built from this user context.
+    spec fn as_trap_frame_spec(&self) -> TrapFrame;
 
     /// Uses the information inside CpuContext to build a trapframe
-    fn as_trap_frame(&self) -> TrapFrame;
-}*/
-
-verus! {
+    #[verifier::when_used_as_spec(as_trap_frame_spec)]
+    fn as_trap_frame(&self) -> TrapFrame
+        returns
+            self.as_trap_frame(),
+    ;
+}
 
 /// The common interface that every CPU architecture-specific [`UserContext`] implements.
 pub trait UserContextApi {
