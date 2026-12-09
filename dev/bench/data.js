@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796790076496,
+  "lastUpdate": 1796799513520,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -18210,6 +18210,96 @@ window.BENCHMARK_DATA = {
             "value": 1458623,
             "unit": "rlimit",
             "extra": "smt-run=397ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "liudugang@szu.edu.cn",
+            "name": "DID-Lab-SZU",
+            "username": "DID-Lab-SZU"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "30ce9245d25164a6e94abe8552b68a60e002e498",
+          "message": "sync: Align IoMem cache police handling with upstream Asterinas (#1040)\n\n* Align MMIO acquisition with upstream cache policy handling\n\n* Expose the IoMem cache policy to Rust callers\n\n* Match upstream IoMem cache policy documentation\n\n---------\n\nCo-authored-by: uuu <3100141307@qq.com>",
+          "timestamp": "2026-12-09T14:42:43+08:00",
+          "tree_id": "f4a5fcf08f5a51ec27d66a46e6d3e829f0e57631",
+          "url": "https://github.com/asterinas/vostd/commit/30ce9245d25164a6e94abe8552b68a60e002e498"
+        },
+        "date": 1796799513004,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1149398717,
+            "unit": "rlimit",
+            "extra": "verified=5400 errors=0 smt-run=351,108ms wall=289,261ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 306284606,
+            "unit": "rlimit",
+            "extra": "smt-run=113,863ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 182179249,
+            "unit": "rlimit",
+            "extra": "smt-run=27,352ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 138089433,
+            "unit": "rlimit",
+            "extra": "smt-run=40,583ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=3,964ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 8787959,
+            "unit": "rlimit",
+            "extra": "smt-run=1,808ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=2,445ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=1,007ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=786ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=868ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1458623,
+            "unit": "rlimit",
+            "extra": "smt-run=532ms"
           }
         ]
       }
