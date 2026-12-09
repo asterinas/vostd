@@ -3,7 +3,11 @@
 use vstd::prelude::*;
 
 /* TODO: Ungate once other architectures verify this projection. */
-#[cfg(any(target_arch = "x86_64", target_arch = "loongarch64"))]
+#[cfg(any(
+    target_arch = "x86_64",
+    target_arch = "riscv64",
+    target_arch = "loongarch64"
+))]
 use crate::{
     arch::{/* cpu::context::UserContext, */ trap::TrapFrame},
     /* irq::DisabledLocalIrqGuard, */
@@ -14,7 +18,7 @@ verus! {
 /// The internal interface that every CPU architecture-specific [`UserContext`] implements.
 ///
 /// This should only used in [`UserMode`]. It is only visible in `ostd`.
-#[cfg(any(target_arch = "x86_64", target_arch = "loongarch64"))]  /* TODO: same */
+#[cfg(any(target_arch = "x86_64", target_arch = "riscv64", target_arch = "loongarch64"))]  /* TODO: same */
 pub(crate) trait UserContextApiInternal {
     /*/// Starts executing in the user mode.
     fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason;*/
