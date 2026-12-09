@@ -2,21 +2,16 @@
 //! User mode.
 use vstd::prelude::*;
 
-/* Import TrapFrame from arch::trap, which is enabled only on x86-64.
- * Origin Rust: use crate::{cpu::context::UserContext, trap::TrapFrame};
- */
+/* TODO: Ungate once other architectures verify this projection. */
 #[cfg(target_arch = "x86_64")]
-use crate::arch::trap::TrapFrame;
+use crate::{/* cpu::context::UserContext, */ arch::trap::TrapFrame};
 
 verus! {
 
-/* Gate UserContextApiInternal to x86-64 while other arch::trap modules remain disabled.
- * Origin Rust: pub(crate) trait UserContextApiInternal {
- */
 /// Specific architectures need to implement this trait. This should only used in [`UserMode`]
 ///
 /// Only visible in `ostd`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(target_arch = "x86_64")]  /* TODO: same */
 pub(crate) trait UserContextApiInternal {
     /*/// Starts executing in the user mode.
     fn execute<F>(&mut self, has_kernel_event: F) -> ReturnReason
