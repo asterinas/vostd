@@ -36,4 +36,11 @@ pub assume_specification<T, R: RelaxStrategy, F: FnOnce() -> T>[ Once::<T, R>::c
         init.requires(()),
 ;
 
+// spin 0.9.8 returns the stored reference only after its Acquire load sees
+// Complete. A shared call_once can change this observation from None to Some.
+// Relating successive calls needs a completion witness shared with the initializer.
+pub assume_specification<T, R>[ Once::<T, R>::get ](once: &Once<T, R>) -> Option<&T>
+    no_unwind
+;
+
 } // verus!
