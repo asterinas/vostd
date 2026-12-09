@@ -377,21 +377,45 @@ impl Debug for IdAlloc {
     }
 }
 
-#[cfg(test)]
+/* #[cfg(test)] */
 mod test {
+    use vstd::prelude::*;
+    use vstd_extra::{
+        ownership::Inv,
+        seq_extra::{
+            first_zero_index, lemma_first_zero_index_is_first_zero, lemma_is_first_zero_unique,
+        },
+    };
+
+    use core::ops::Range;
+
     use super::IdAlloc;
 
-    #[test]
+    /* #[test] */
+    #[verus_verify]
     fn bitmap_alloc_out_of_bounds() {
         let capacity = 16;
         let mut bitmap = IdAlloc::with_capacity(capacity);
 
+        #[verus_spec(iter => invariant
+            bitmap.inv(),
+            bitmap@.len() == capacity,
+            forall|id: int| 0 <= id < capacity ==> #[trigger] bitmap@[id] == (id < iter.index()),
+        )]
         for _ in 0..capacity {
+            proof! {
+                lemma_first_zero_index_is_first_zero(bitmap@);
+                lemma_is_first_zero_unique(bitmap@, first_zero_index(bitmap@), iter.index());
+            }
             assert!(bitmap.alloc().is_some());
         }
 
         // Allocating one more ID should fail since the
         // bitmap's `first_available_id` + `count` is out of bounds.
+        proof! {
+            assert forall|range: Range<usize>| range.start < #[trigger] range.end <= capacity
+                implies bitmap@[range.start as int] by {};
+        }
         assert!(bitmap.alloc_consecutive(1).is_none());
     }
 }
