@@ -1,26 +1,28 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU execution context control.
-use alloc::boxed::Box;
-use core::{arch::asm, fmt::Debug};
+use vstd::prelude::*;
 
-use loongArch64::register::estat::{Exception, Interrupt, Trap};
-use ostd_pod::IntoBytes;
+/*use alloc::boxed::Box;*/
+use core::{/*arch::asm,*/ fmt::Debug};
+use loongArch64::register::estat::{/*Exception, Interrupt,*/ Trap};
+/*use ostd_pod::IntoBytes;*/
 
 use crate::{
     arch::{
-        irq::HwIrqLine,
-        mm::tlb_flush_addr,
+        /*irq::HwIrqLine,
+        mm::tlb_flush_addr,*/
         trap::{RawUserContext, TrapFrame},
     },
-    cpu::PrivilegeLevel,
-    irq::call_irq_callback_functions,
-    user::{ReturnReason, UserContextApi, UserContextApiInternal, UserModeHooks},
+    /*cpu::PrivilegeLevel,
+    irq::call_irq_callback_functions,*/
+    user::{/*ReturnReason,*/ UserContextApi, UserContextApiInternal /*UserModeHooks*/},
 };
 
 /// General registers.
 #[expect(missing_docs)]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
+#[verus_verify]
 pub struct GeneralRegs {
     pub zero: usize,
     pub ra: usize,
@@ -63,6 +65,7 @@ pub struct GeneralRegs {
 /// Variants that naturally carry a faulting virtual address
 /// (in the `badv` register) expose it through their associated data fields.
 #[derive(Clone, Copy, Debug)]
+#[verus_verify]
 pub enum CpuException {
     /// Load page fault exception.
     LoadPageFault(FaultAddress),
@@ -103,12 +106,12 @@ pub enum CpuException {
     },
 }
 
-const ECODE_FPE: usize = 0x12;
+/*const ECODE_FPE: usize = 0x12;*/
 
 /// Faulting virtual address of address-related exceptions.
 pub type FaultAddress = usize;
 
-impl CpuException {
+/*impl CpuException {
     pub(in crate::arch) fn new(raw_exception: Exception, badv: usize) -> Self {
         match raw_exception {
             Exception::LoadPageFault => Self::LoadPageFault(badv),
@@ -132,16 +135,18 @@ impl CpuException {
     }
 }
 
+*/
 /// Userspace CPU context, including general-purpose registers and exception information.
 #[repr(C)]
 #[derive(Clone, Debug)]
+#[verus_verify]
 pub struct UserContext {
     user_context: RawUserContext,
     trap: Trap,
     exception: Option<CpuException>,
 }
 
-impl Default for UserContext {
+/*impl Default for UserContext {
     fn default() -> Self {
         UserContext {
             user_context: RawUserContext::default(),
@@ -151,20 +156,74 @@ impl Default for UserContext {
     }
 }
 
+*/
+verus! {
+
+impl UserContext {
+    pub closed spec fn general_regs_spec(&self) -> GeneralRegs {
+        self.user_context.general
+    }
+
+    pub closed spec fn era_spec(&self) -> usize {
+        self.user_context.era
+    }
+
+    pub closed spec fn prmd_spec(&self) -> usize {
+        self.user_context.prmd
+    }
+
+    pub closed spec fn euen_spec(&self) -> usize {
+        self.user_context.euen
+    }
+
+    pub closed spec fn trap_spec(&self) -> Trap {
+        self.trap
+    }
+
+    pub closed spec fn exception_spec(&self) -> Option<CpuException> {
+        self.exception
+    }
+
+    pub open spec fn same_state_except_general_regs(&self, other: &Self) -> bool {
+        &&& self.instruction_pointer() == other.instruction_pointer()
+        &&& self.prmd_spec() == other.prmd_spec()
+        &&& self.euen_spec() == other.euen_spec()
+        &&& self.trap_spec() == other.trap_spec()
+        &&& self.exception_spec() == other.exception_spec()
+    }
+}
+
+} // verus!
+#[verus_verify]
 impl UserContext {
     // Methods shared across all architectures (i.e., general registers and exceptions).
 
     /// Returns a reference to the general registers.
+    #[verus_spec(r => ensures *r == self.general_regs_spec())]
     pub fn general_regs(&self) -> &GeneralRegs {
         &self.user_context.general
     }
 
     /// Returns a mutable reference to the general registers.
+    #[verus_spec(regs => ensures
+        *regs == old(self).general_regs_spec(),
+        *final(regs) == final(self).general_regs_spec(),
+        final(self).same_state_except_general_regs(old(self)),
+    )]
     pub fn general_regs_mut(&mut self) -> &mut GeneralRegs {
         &mut self.user_context.general
     }
 
     /// Takes the CPU exception out.
+    #[verus_spec(ensures
+        final(self).exception_spec() == None::<CpuException>,
+        final(self).general_regs_spec() == old(self).general_regs_spec(),
+        final(self).instruction_pointer() == old(self).instruction_pointer(),
+        final(self).prmd_spec() == old(self).prmd_spec(),
+        final(self).euen_spec() == old(self).euen_spec(),
+        final(self).trap_spec() == old(self).trap_spec(),
+        returns old(self).exception_spec(),
+    )]
     pub fn take_exception(&mut self) -> Option<CpuException> {
         self.exception.take()
     }
@@ -172,18 +231,34 @@ impl UserContext {
     // Architecture-specific methods.
 
     /// Gets the value of the thread-local storage pointer.
+    #[verus_spec(returns self.general_regs_spec().tp)]
     pub fn tls_pointer(&self) -> usize {
         self.tp()
     }
 
     /// Sets the value of the thread-local storage pointer.
+    #[verus_spec(ensures
+        final(self).general_regs_spec() == (GeneralRegs { tp: tls, ..old(self).general_regs_spec() }),
+        final(self).same_state_except_general_regs(old(self)),
+    )]
     pub fn set_tls_pointer(&mut self, tls: usize) {
         self.set_tp(tls)
     }
 }
 
+verus! {
+
 impl UserContextApiInternal for UserContext {
-    fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
+    open spec fn as_trap_frame_spec(&self) -> TrapFrame {
+        TrapFrame {
+            general: self.general_regs_spec(),
+            prmd: self.prmd_spec(),
+            era: self.instruction_pointer(),
+            euen: self.euen_spec(),
+        }
+    }
+
+    /*fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
         loop {
             crate::task::scheduler::might_preempt();
 
@@ -298,6 +373,7 @@ impl UserContextApiInternal for UserContext {
         }
     }
 
+    */
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             general: self.user_context.general,
@@ -309,10 +385,25 @@ impl UserContextApiInternal for UserContext {
 }
 
 impl UserContextApi for UserContext {
+    open spec fn instruction_pointer_spec(&self) -> usize {
+        self.era_spec()
+    }
+
+    open spec fn stack_pointer_spec(&self) -> usize {
+        self.general_regs_spec().sp
+    }
+
     fn instruction_pointer(&self) -> usize {
         self.user_context.era
     }
 
+    #[verus_spec(ensures
+        final(self).general_regs_spec() == old(self).general_regs_spec(),
+        final(self).prmd_spec() == old(self).prmd_spec(),
+        final(self).euen_spec() == old(self).euen_spec(),
+        final(self).trap_spec() == old(self).trap_spec(),
+        final(self).exception_spec() == old(self).exception_spec(),
+    )]
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.user_context.era = ip;
     }
@@ -321,23 +412,36 @@ impl UserContextApi for UserContext {
         self.sp()
     }
 
+    #[verus_spec(ensures
+        final(self).general_regs_spec() == (GeneralRegs { sp: sp, ..old(self).general_regs_spec() }),
+        final(self).same_state_except_general_regs(old(self)),
+    )]
     fn set_stack_pointer(&mut self, sp: usize) {
         self.set_sp(sp);
     }
 }
 
+} // verus!
 macro_rules! cpu_context_impl_getter_setter {
     ( $( [ $field: ident, $setter_name: ident] ),*) => {
+        #[verus_verify]
         impl UserContext {
             $(
                 #[doc = concat!("Gets the value of ", stringify!($field))]
                 #[inline(always)]
+                #[verus_spec(returns self.general_regs_spec().$field)]
                 pub fn $field(&self) -> usize {
                     self.user_context.general.$field
                 }
 
                 #[doc = concat!("Sets the value of ", stringify!($field))]
                 #[inline(always)]
+                #[verus_spec(ensures
+                    final(self).general_regs_spec() == (GeneralRegs {
+                        $field: $field, ..old(self).general_regs_spec()
+                    }),
+                    final(self).same_state_except_general_regs(old(self)),
+                )]
                 pub fn $setter_name(&mut self, $field: usize) {
                     self.user_context.general.$field = $field;
                 }
@@ -380,7 +484,7 @@ cpu_context_impl_getter_setter!(
     [s8, set_s8]
 );
 
-/// The FPU context of a user task.
+/*/// The FPU context of a user task.
 #[derive(Clone, Debug)]
 pub struct FpuContext {
     registers: Option<Box<FpSimdRegisters>>,
@@ -517,3 +621,4 @@ unsafe extern "C" {
     /// 3. `units` must contain `EUEN_FPE`.
     unsafe fn load_fpu_context(registers: &FpSimdRegisters, units: usize);
 }
+*/
