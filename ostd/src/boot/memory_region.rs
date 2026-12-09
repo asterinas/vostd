@@ -1229,7 +1229,6 @@ proof fn lemma_expected_run(
     let actual_end = region.base() + region.len();
     assert(selected_type(input, start, region.typ()));
     if actual_end > end {
-        lemma_partition_end_bound(output, index);
         assert(selected_type(input, end, region.typ()));
     } else if actual_end < end {
         let next = output[index + 1];
