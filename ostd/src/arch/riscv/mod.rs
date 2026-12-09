@@ -2,9 +2,9 @@
 //! Platform-specific code for the RISC-V platform.
 #![expect(dead_code)]
 
-/*pub mod boot;
+/*pub mod boot;*/
 pub mod cpu;
-pub mod device;
+/*pub mod device;
 pub(crate) mod io;
 pub(crate) mod iommu;*/
 pub mod irq;
