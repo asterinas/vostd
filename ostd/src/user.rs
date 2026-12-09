@@ -2,21 +2,16 @@
 //! User mode.
 use vstd::prelude::*;
 
-/* Use the architecture-specific TrapFrame (801ab865b) for the only active internal impl, on RISC-V.
- * Origin Rust: use crate::{cpu::context::UserContext, trap::TrapFrame};
- */
-#[cfg(target_arch = "riscv64")]
-use crate::arch::trap::TrapFrame;
+/* TODO: Ungate once other architectures verify this projection. */
+#[cfg(any(target_arch = "x86_64", target_arch = "riscv64"))]
+use crate::{/* cpu::context::UserContext, */ arch::trap::TrapFrame};
 
 verus! {
 
-/* Enable only on RISC-V while LoongArch trap is disabled and x86's impl is commented out.
- * Origin Rust: pub(crate) trait UserContextApiInternal {
- */
 /// Specific architectures need to implement this trait. This should only used in [`UserMode`]
 ///
 /// Only visible in `ostd`.
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "riscv64"))]  /* TODO: same */
 pub(crate) trait UserContextApiInternal {
     /*/// Starts executing in the user mode.
     fn execute<F>(&mut self, has_kernel_event: F) -> ReturnReason
