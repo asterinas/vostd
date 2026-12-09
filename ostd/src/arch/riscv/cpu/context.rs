@@ -37,7 +37,7 @@ pub struct UserContext {
 #[verus_verify]
 #[expect(missing_docs)]
 #[repr(C)]
-#[derive(Clone, Copy, Debug /*, Default*/)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct GeneralRegs {
     pub zero: usize,
     pub ra: usize,
@@ -166,43 +166,6 @@ impl UserContextView {
     }
 }
 
-pub open spec fn general_regs_default_spec() -> GeneralRegs {
-    GeneralRegs {
-        zero: 0,
-        ra: 0,
-        sp: 0,
-        gp: 0,
-        tp: 0,
-        t0: 0,
-        t1: 0,
-        t2: 0,
-        s0: 0,
-        s1: 0,
-        a0: 0,
-        a1: 0,
-        a2: 0,
-        a3: 0,
-        a4: 0,
-        a5: 0,
-        a6: 0,
-        a7: 0,
-        s2: 0,
-        s3: 0,
-        s4: 0,
-        s5: 0,
-        s6: 0,
-        s7: 0,
-        s8: 0,
-        s9: 0,
-        s10: 0,
-        s11: 0,
-        t3: 0,
-        t4: 0,
-        t5: 0,
-        t6: 0,
-    }
-}
-
 impl View for UserContext {
     type V = UserContextView;
 
@@ -219,51 +182,6 @@ impl View for UserContext {
 }
 
 } // verus!
-/* Implement the derived zero default explicitly to give it a Verus specification.
- * Origin Rust: #[derive(Default)]
- */
-#[verus_verify]
-impl Default for GeneralRegs {
-    #[verifier::when_used_as_spec(general_regs_default_spec)]
-    #[verus_spec(returns general_regs_default_spec())]
-    fn default() -> Self {
-        Self {
-            zero: usize::default(),
-            ra: usize::default(),
-            sp: usize::default(),
-            gp: usize::default(),
-            tp: usize::default(),
-            t0: usize::default(),
-            t1: usize::default(),
-            t2: usize::default(),
-            s0: usize::default(),
-            s1: usize::default(),
-            a0: usize::default(),
-            a1: usize::default(),
-            a2: usize::default(),
-            a3: usize::default(),
-            a4: usize::default(),
-            a5: usize::default(),
-            a6: usize::default(),
-            a7: usize::default(),
-            s2: usize::default(),
-            s3: usize::default(),
-            s4: usize::default(),
-            s5: usize::default(),
-            s6: usize::default(),
-            s7: usize::default(),
-            s8: usize::default(),
-            s9: usize::default(),
-            s10: usize::default(),
-            s11: usize::default(),
-            t3: usize::default(),
-            t4: usize::default(),
-            t5: usize::default(),
-            t6: usize::default(),
-        }
-    }
-}
-
 #[verus_verify]
 impl UserContext {
     // Methods shared across all architectures (i.e., general registers and exceptions).
