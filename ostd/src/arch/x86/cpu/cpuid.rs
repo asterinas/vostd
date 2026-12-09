@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU information from the CPUID instruction.
-use vstd::prelude::*;
-
+use vstd::{bytes::spec_u32_to_le_bytes, prelude::*};
 use vstd_extra::{
     once::{OnceImpl, OnceInitializer},
     resource_invariant::{TrivialResourceInvariant, ValueInvariant},
@@ -168,8 +167,11 @@ pub(in crate::arch) fn query_tsc_freq() -> Option<u64> {
     Some((crystal_freq as u64) * (numerator as u64) / (denominator as u64))
 }
 
-/*
 /// Queries the supported XSTATE features, i.e., the supported bits of `XCR0` and `IA32_XSS`.
+#[verus_spec(ret =>
+    ensures
+        (ret is Some) == (0x0d <= cpu_feature_model().max_basic_leaf),
+)]
 pub(in crate::arch) fn query_xstate_max_features() -> Option<u64> {
     let res0 = cpuid(Leaf::Xstate as u32, 0)?;
     let res1 = cpuid(Leaf::Xstate as u32, 1)?;
@@ -183,6 +185,10 @@ pub(in crate::arch) fn query_xstate_max_features() -> Option<u64> {
 }
 
 /// Queries the size in bytes of the XSAVE area containing states enabled by `XCRO` and `IA32_XSS`.
+#[verus_spec(ret =>
+    ensures
+        (ret is Some) == (0x0d <= cpu_feature_model().max_basic_leaf),
+)]
 pub(in crate::arch) fn query_xsave_area_size() -> Option<u32> {
     cpuid(Leaf::Xstate as u32, 1).map(|res| res.ebx)
 }
@@ -190,6 +196,7 @@ pub(in crate::arch) fn query_xsave_area_size() -> Option<u32> {
 /// Queries whether the system is running in QEMU.
 ///
 /// This function uses the CPUID instruction to detect the QEMU hypervisor signature.
+#[verus_verify]
 pub(in crate::arch) fn query_if_running_in_qemu() -> bool {
     let Some(signature) = query_hypervisor_signature() else {
         return false;
@@ -201,19 +208,34 @@ pub(in crate::arch) fn query_if_running_in_qemu() -> bool {
     // TODO: The "KVMKVMKVM\0\0\0" signature is commonly shared by KVM-based VMMs
     // (not unique to QEMU). Detecting QEMU via its ACPI tables
     // (e.g., OEM IDs or the QEMU0002 device) would generally be more accurate.
-    matches!(&signature, b"TCGTCGTCGTCG" | b"KVMKVMKVM\0\0\0")
+    /* Verus does not support byte-string array patterns in `matches!`.
+     * Origin Rust: matches!(&signature, b"TCGTCGTCGTCG" | b"KVMKVMKVM\0\0\0")
+     */
+    &signature == b"TCGTCGTCGTCG" || &signature == b"KVMKVMKVM\0\0\0"
 }
 
 /// Queries whether the system is running under KVM.
+#[verus_verify]
 pub(in crate::arch) fn query_if_running_under_kvm() -> bool {
     let Some(signature) = query_hypervisor_signature() else {
         return false;
     };
 
-    matches!(&signature, b"KVMKVMKVM\0\0\0")
+    /* Verus does not support byte-string array patterns in `matches!`.
+     * Origin Rust: matches!(&signature, b"KVMKVMKVM\0\0\0")
+     */
+    &signature == b"KVMKVMKVM\0\0\0"
 }
 
 /// Queries the 12-byte hypervisor signature.
+#[verus_spec(ret =>
+    ensures
+        ret matches Some(signature) ==> exists|res: CpuidResult|
+            #[trigger] cpuid_consistent(cpu_feature_model(), 0x4000_0000, 0, res)
+                && signature@ == spec_u32_to_le_bytes(res.ebx)
+                    + spec_u32_to_le_bytes(res.ecx)
+                    + spec_u32_to_le_bytes(res.edx),
+)]
 fn query_hypervisor_signature() -> Option<[u8; 12]> {
     let result = cpuid(Leaf::HypervisorBase as u32, 0)?;
 
@@ -226,7 +248,10 @@ fn query_hypervisor_signature() -> Option<[u8; 12]> {
 }
 
 /// Queries if the KVM feature indicated by `bit` is available.
+#[verus_spec(
+    requires
+        bit < 32,
+)]
 pub(in crate::arch) fn query_kvm_feature(bit: u32) -> bool {
     cpuid(Leaf::KvmFeatures as u32, 0).is_some_and(|result| result.eax & (1 << bit) != 0)
 }
-*/

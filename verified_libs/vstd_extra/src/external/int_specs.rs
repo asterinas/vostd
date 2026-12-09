@@ -55,6 +55,21 @@ pub assume_specification[ u32::to_le ](value: u32) -> u32
     no_unwind
 ;
 
+/// On a little-endian target, native-endian `u32` bytes equal little-endian bytes.
+///
+/// Audited against Rust 1.100.0 `library/core/src/num/uint_macros.rs` (`to_ne_bytes`,
+/// which transmutes `self` to `[u8; 4]`).
+/// See <https://doc.rust-lang.org/core/primitive.u32.html#method.to_ne_bytes>.
+///
+/// TODO: Upstream this model; remove it when equivalent vstd support is available.
+#[cfg(target_endian = "little")]
+pub assume_specification[ u32::to_ne_bytes ](value: u32) -> (bytes: [u8; 4])
+    ensures
+        bytes@ == spec_u32_to_le_bytes(value),
+    opens_invariants none
+    no_unwind
+;
+
 pub assume_specification[ u64::is_power_of_two ](self_: u64) -> (r: bool)
     returns
         is_pow2(self_ as int),

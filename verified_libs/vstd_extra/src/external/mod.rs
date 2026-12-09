@@ -15,6 +15,7 @@ pub mod io_port;
 pub mod iter;
 pub mod log;
 pub mod nonnull;
+pub mod option;
 pub mod ptr;
 pub mod range;
 pub mod slice;
