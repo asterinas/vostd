@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::prelude::*;
+
 use loongArch64::iocsr::{iocsr_read_d, iocsr_write_b, iocsr_write_d, iocsr_write_h};
 
 /// Reference: <https://loongson.github.io/LoongArch-Documentation/Loongson-3A5000-usermanual-EN.html#other-function-configuration-register>
+#[verus_verify]
 const OTHER_FUNCTION_SETTING_REG: usize = 0x420;
 
 /// Extended I/O Interrupt Controller
@@ -13,8 +16,10 @@ const OTHER_FUNCTION_SETTING_REG: usize = 0x420;
 /// so as to improve the flexibility of I/O interrupt use.
 ///
 /// Reference: <https://loongson.github.io/LoongArch-Documentation/Loongson-3A5000-usermanual-EN.html#extended-io-interrupts>
+#[verus_verify]
 pub(super) struct Eiointc;
 
+#[verus_verify]
 impl Eiointc {
     const U64_BITS: usize = u64::BITS as _;
     const U64_BYTES: usize = u64::BITS as usize / 8;
@@ -60,6 +65,7 @@ impl Eiointc {
     /// # Note
     ///
     /// * Now only support single cpu, and the core num of cpu must less than or equal to 4
+    #[verus_spec(requires core_num <= 4)]
     pub(super) fn init(core_num: usize) {
         assert!(core_num <= Self::MAX_CORE_NUM);
 
@@ -87,7 +93,18 @@ impl Eiointc {
         }
 
         // Set the interrupt to bounce on the cores on node 0
+        #[verus_spec(
+            invariant
+                core_num <= Self::MAX_CORE_NUM,
+        )]
         for i in 0..Self::MAX_INTERRUPT_NUM {
+            proof! {
+                let shift = core_num as u8;
+                assert((1u8 << shift) >= 1u8) by (bit_vector)
+                    requires
+                        shift <= 4u8,
+                ;
+            }
             iocsr_write_b(Self::EXT_IOI_MAP_CORE_BASE + i, (1 << core_num) - 1);
         }
 

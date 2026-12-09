@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Interrupts.
-/*pub(super) mod chip;
-mod ipi;*/
+use vstd::prelude::*;
+
+pub(super) mod chip;
+/*mod ipi;*/
 mod ops;
 mod remapping;
 
@@ -11,7 +13,9 @@ pub(crate) use ops::{
 };
 pub(crate) use remapping::IrqRemapping;
 
+#[verus_verify]
 pub(crate) const IRQ_NUM_MIN: u8 = 0;
+#[verus_verify]
 pub(crate) const IRQ_NUM_MAX: u8 = 255;
 
 /*/// An IRQ line with additional information that helps acknowledge the interrupt
