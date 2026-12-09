@@ -1207,7 +1207,7 @@ proof fn lemma_expected_run(
         coalesced(output),
         0 <= index < output.len(),
         output[index].base() == start,
-        0 <= start < end <= output.last().end(),
+        start < end <= output.last().end(),
         forall|addr: int, typ: MemoryRegionType|
             start <= addr <= end && addr < output.last().end() && #[trigger] selected_type(
                 input,
