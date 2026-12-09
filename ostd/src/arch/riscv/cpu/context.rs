@@ -166,42 +166,40 @@ impl UserContextView {
     }
 }
 
-impl GeneralRegs {
-    pub open spec fn default_spec() -> Self {
-        Self {
-            zero: 0,
-            ra: 0,
-            sp: 0,
-            gp: 0,
-            tp: 0,
-            t0: 0,
-            t1: 0,
-            t2: 0,
-            s0: 0,
-            s1: 0,
-            a0: 0,
-            a1: 0,
-            a2: 0,
-            a3: 0,
-            a4: 0,
-            a5: 0,
-            a6: 0,
-            a7: 0,
-            s2: 0,
-            s3: 0,
-            s4: 0,
-            s5: 0,
-            s6: 0,
-            s7: 0,
-            s8: 0,
-            s9: 0,
-            s10: 0,
-            s11: 0,
-            t3: 0,
-            t4: 0,
-            t5: 0,
-            t6: 0,
-        }
+pub open spec fn general_regs_default_spec() -> GeneralRegs {
+    GeneralRegs {
+        zero: 0,
+        ra: 0,
+        sp: 0,
+        gp: 0,
+        tp: 0,
+        t0: 0,
+        t1: 0,
+        t2: 0,
+        s0: 0,
+        s1: 0,
+        a0: 0,
+        a1: 0,
+        a2: 0,
+        a3: 0,
+        a4: 0,
+        a5: 0,
+        a6: 0,
+        a7: 0,
+        s2: 0,
+        s3: 0,
+        s4: 0,
+        s5: 0,
+        s6: 0,
+        s7: 0,
+        s8: 0,
+        s9: 0,
+        s10: 0,
+        s11: 0,
+        t3: 0,
+        t4: 0,
+        t5: 0,
+        t6: 0,
     }
 }
 
@@ -226,7 +224,8 @@ impl View for UserContext {
  */
 #[verus_verify]
 impl Default for GeneralRegs {
-    #[verus_spec(returns Self::default_spec())]
+    #[verifier::when_used_as_spec(general_regs_default_spec)]
+    #[verus_spec(returns general_regs_default_spec())]
     fn default() -> Self {
         Self {
             zero: usize::default(),
