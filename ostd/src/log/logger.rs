@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Logger backend trait and global state.
+use vstd::{prelude::*, std_specs::cmp::PartialOrdSpec};
+
 use core::{
     fmt,
     sync::atomic::{AtomicU8, Ordering},
@@ -9,6 +11,7 @@ use spin::Once;
 
 use super::{Level, LevelFilter, bridge::sync_log_crate_max_level};
 
+#[verus_spec]
 static LOGGER: Once<&'static dyn Log> = Once::new();
 
 /// Registers the global logger backend.
@@ -20,6 +23,7 @@ pub fn inject_logger(logger: &'static dyn Log) {
 
 /// Returns the registered logger, if any.
 #[inline]
+#[verus_spec]
 pub(super) fn __logger() -> Option<&'static dyn Log> {
     LOGGER.get().copied()
 }
@@ -30,6 +34,8 @@ pub(super) fn __logger() -> Option<&'static dyn Log> {
 ///
 /// Called by the `log!` macro. Not intended for direct use.
 #[doc(hidden)]
+#[verifier::external_body]
+#[verus_spec]
 pub fn __write_log_record(record: &Record) {
     if let Some(logger) = __logger() {
         logger.log(record);
@@ -67,6 +73,7 @@ pub fn __write_log_record(record: &Record) {
 ///
 /// - **The implementation should be short.** Long-running work can stall the
 ///   calling CPU. Implementations should bound the work per `log()` call.
+#[verus_verify]
 pub trait Log: Sync + Send {
     /// Logs a record.
     ///
@@ -82,6 +89,7 @@ pub trait Log: Sync + Send {
 /// and passed to the [`Log`] backend.
 /// They are transient —
 /// the backend must consume all data during the `log()` call.
+#[verus_verify]
 pub struct Record<'a> {
     level: Level,
     prefix: &'static str,
@@ -91,10 +99,28 @@ pub struct Record<'a> {
     line: u32,
 }
 
+verus! {
+
+impl<'a> Record<'a> {
+    pub closed spec fn spec_args(&self) -> fmt::Arguments<'a> {
+        self.args
+    }
+}
+
+} // verus!
+#[verus_verify]
 impl<'a> Record<'a> {
     /// Creates a new record. Called by the logging macros.
     #[doc(hidden)]
     #[inline]
+    #[verus_spec(ret => ensures
+        ret.level() == level,
+        ret.prefix() == prefix,
+        ret.spec_args() == args,
+        ret.module_path() == module_path,
+        ret.file() == file,
+        ret.line() == line,
+    )]
     pub fn new(
         level: Level,
         prefix: &'static str,
@@ -114,31 +140,42 @@ impl<'a> Record<'a> {
     }
 
     /// Returns the log level.
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.level())]
     pub fn level(&self) -> Level {
         self.level
     }
 
     /// Returns the per-module log prefix (may be empty).
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.prefix())]
     pub fn prefix(&self) -> &'static str {
         self.prefix
     }
 
     /// Returns the formatted message arguments.
+    #[verus_spec(ret => ensures *ret == self.spec_args())]
     pub fn args(&self) -> &fmt::Arguments<'a> {
         &self.args
     }
 
     /// Returns the full module path where the log call originated.
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.module_path())]
     pub fn module_path(&self) -> &'static str {
         self.module_path
     }
 
     /// Returns the source file path.
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.file())]
     pub fn file(&self) -> &'static str {
         self.file
     }
 
     /// Returns the source line number.
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.line())]
     pub fn line(&self) -> u32 {
         self.line
     }
@@ -153,9 +190,11 @@ impl<'a> Record<'a> {
 // The same feature should activate the corresponding `log` crate feature
 // (e.g., `log/max_level_info`)
 // so that both OSTD macros and third-party `log::info!()` calls are filtered uniformly.
+#[verus_verify]
 pub const STATIC_MAX_LEVEL: LevelFilter = LevelFilter::Debug;
 
 /// Run-time maximum log level.
+#[verus_spec]
 static DYNAMIC_MAX_LEVEL: AtomicU8 = {
     // By default, the run-runtime max log level is off,
     // which can be overridden
@@ -175,17 +214,27 @@ static DYNAMIC_MAX_LEVEL: AtomicU8 = {
 /// This function is intended to be called sequentially:
 /// concurrent calls to this function may cause the maximum levels
 /// kept by OSTD and `log` to diverge.
+#[verus_spec]
 pub fn set_max_level(mut filter: LevelFilter) {
+    proof_decl! { let ghost requested = filter; }
     if filter > STATIC_MAX_LEVEL {
         filter = STATIC_MAX_LEVEL;
     }
 
+    proof! {
+        assert(filter == if requested.partial_cmp_spec(&STATIC_MAX_LEVEL) == Some(core::cmp::Ordering::Greater) {
+            STATIC_MAX_LEVEL
+        } else {
+            requested
+        });
+    }
     DYNAMIC_MAX_LEVEL.store(filter as u8, Ordering::Relaxed);
     sync_log_crate_max_level(filter);
 }
 
 /// Returns the current runtime maximum log level.
 #[inline]
+#[verus_spec(ret => ensures ret as u8 <= STATIC_MAX_LEVEL as u8)]
 pub fn max_level() -> LevelFilter {
     LevelFilter::from_u8(DYNAMIC_MAX_LEVEL.load(Ordering::Relaxed))
 }
