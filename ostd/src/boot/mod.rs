@@ -140,12 +140,6 @@ pub(crate) fn get_early_info() -> Option<&'static EarlyBootInfo> {
     EARLY_INFO.get()
 }
 
-verus! {
-
-#[verifier::external_type_specification]
-pub struct ExLevelFilter(LevelFilter);
-
-} // verus!
 /// Arguments consumed before the heap and console are initialized.
 #[verus_verify]
 pub struct EarlyCmdline {

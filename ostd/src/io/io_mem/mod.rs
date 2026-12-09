@@ -6,6 +6,9 @@
 //! `Clone` and `IoMem::slice` are disabled for insensitive mappings; sensitive mappings allow only unsafe I/O.
 use vstd::{arithmetic::power2::is_pow2, prelude::*};
 
+use vstd_extra::arithmetic::{nat_align_down, nat_align_up};
+
+use crate::mm::kspace::kvirt_area::kvirt_alloc_oom_condition;
 use crate::specs::{
     arch::PAGE_SIZE,
     mm::{io::VmIoOwner, virt_mem::VirtPtr},
@@ -68,6 +71,7 @@ pub struct IoMem<SecuritySensitivity = Insensitive> {
     offset: usize,
     limit: usize,
     pa: Paddr,
+    cache_policy: CachePolicy,
     phantom: PhantomData<SecuritySensitivity>,
     #[cfg(verus_keep_ghost_body)]
     tracked_perm: Tracked<Option<FreePermit>>,
@@ -93,6 +97,33 @@ impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
     }
 }
 
+impl IoMem<Insensitive> {
+    /// Cache policies accepted by this target's MMIO page-table encoder.
+    pub open spec fn supports_cache_policy(policy: CachePolicy) -> bool {
+        match policy {
+            CachePolicy::Uncacheable | CachePolicy::Writeback => true,
+            CachePolicy::Writethrough => cfg!(target_arch = "x86_64"),
+            CachePolicy::WriteCombining => cfg!(target_arch = "loongarch64"),
+            _ => false,
+        }
+    }
+
+    /// The rounded mapping fits the address space and the virtual area allocator has capacity.
+    pub open spec fn mapping_available(range: Range<Paddr>) -> bool {
+        let start = nat_align_down(range.start as nat, PAGE_SIZE as nat);
+        let end = nat_align_up(range.end as nat, PAGE_SIZE as nat);
+        &&& range.end <= usize::MAX - (PAGE_SIZE - 1)
+        &&& !kvirt_alloc_oom_condition((end - start) as usize)
+    }
+
+    /// The global allocator is ready, including mapping capacity for a candidate MMIO range.
+    pub open spec fn acquisition_ready(range: Range<Paddr>) -> bool {
+        &&& io_mem_allocator_initialized()
+        &&& allocator::io_mem_range_registered(range) && range.start < range.end
+            ==> Self::mapping_available(range)
+    }
+}
+
 } // verus!
 #[verus_verify]
 impl<SecuritySensitivity> HasPaddr for IoMem<SecuritySensitivity> {
@@ -111,33 +142,66 @@ impl<SecuritySensitivity> HasSize for IoMem<SecuritySensitivity> {
 }
 
 #[verus_verify]
-impl IoMem {
+impl IoMem<Insensitive> {
     /// Acquires an `IoMem` instance for the given range.
-    #[verifier::external_body]
+    ///
+    /// The I/O memory cache policy is set to uncacheable by default.
     #[verus_spec(result =>
         requires
-            range.start < range.end <= usize::MAX - (PAGE_SIZE - 1),
-            allocator::io_mem_range_registered(range),
-            io_mem_allocator_initialized(),
+            Self::acquisition_ready(range),
         ensures
+            result matches Err(err) ==> err == Error::AccessDenied,
             result matches Ok(io_mem) ==> {
+                &&& io_mem.cache_policy() == CachePolicy::Uncacheable
+                &&& range.start < range.end && allocator::io_mem_range_registered(range)
                 &&& io_mem.paddr() == range.start
                 &&& io_mem.length() == range.end - range.start
                 &&& io_mem.allocation_perm() matches Some(permit)
                 &&& permit.range() == range
             },
     )]
-    pub fn acquire(range: Range<Paddr>) -> Result<IoMem> {
+    pub fn acquire(range: Range<Paddr>) -> Result<IoMem<Insensitive>> {
+        Self::acquire_with_cache_policy(range, CachePolicy::Uncacheable)
+    }
+
+    /// Acquires an `IoMem` instance for the given range with the specified cache policy.
+    #[verifier::external_body]
+    #[verus_spec(result =>
+        requires
+            Self::acquisition_ready(range),
+            Self::supports_cache_policy(cache_policy),
+        ensures
+            result matches Err(err) ==> err == Error::AccessDenied,
+            result matches Ok(io_mem) ==> {
+                &&& io_mem.cache_policy() == cache_policy
+                &&& range.start < range.end && allocator::io_mem_range_registered(range)
+                &&& io_mem.paddr() == range.start
+                &&& io_mem.length() == range.end - range.start
+                &&& io_mem.allocation_perm() matches Some(permit)
+                &&& permit.range() == range
+            },
+    )]
+    pub fn acquire_with_cache_policy(
+        range: Range<Paddr>,
+        cache_policy: CachePolicy,
+    ) -> Result<IoMem<Insensitive>> {
         allocator::IO_MEM_ALLOCATOR
             .get()
             .unwrap()
-            .acquire(range)
+            .acquire(range, cache_policy)
             .ok_or(Error::AccessDenied)
     }
 }
 
 #[verus_verify]
 impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
+    /// Returns the cache policy of this `IoMem`.
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.cache_policy())]
+    pub fn cache_policy(&self) -> CachePolicy {
+        self.cache_policy
+    }
+
     /// Returns the physical address of the I/O memory.
     #[verus_verify(dual_spec)]
     #[verus_spec(returns self.paddr())]
@@ -168,6 +232,7 @@ impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
             offset: self.offset + range.start,
             limit: range.len(),
             pa: self.pa + range.start,
+            cache_policy: self.cache_policy,
         }
     }
     */
@@ -183,13 +248,16 @@ impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
     #[verus_spec(result =>
         requires
             is_pow2(PAGE_SIZE as int),
-            range.start <= range.end <= usize::MAX - (PAGE_SIZE - 1),
+            range.start <= range.end,
+            IoMem::mapping_available(range),
+            IoMem::supports_cache_policy(cache),
         ensures
             result.paddr() == range.start,
             result.length()
                 == range.end - range.start,
             result.offset_spec() < PAGE_SIZE,
             result.allocation_perm() is None,
+            result.cache_policy() == cache,
     )]
     pub(crate) unsafe fn new(range: Range<Paddr>, flags: PageFlags, cache: CachePolicy) -> Self {
         let first_page_start = range.start.align_down(PAGE_SIZE);
@@ -242,6 +310,7 @@ impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
             offset: range.start - first_page_start,
             limit: range.len(),
             pa: range.start,
+            cache_policy: cache,
             phantom: PhantomData,
         }
     }
@@ -415,6 +484,7 @@ impl Clone for IoMem<Sensitive> {
         ret.length() == self.length(),
         ret.mapped_start_spec() == self.mapped_start_spec(),
         ret.allocation_perm() is None,
+        ret.cache_policy() == self.cache_policy(),
     )]
     fn clone(&self) -> Self {
         proof_with! { tracked_perm: Tracked(None) }
@@ -423,6 +493,7 @@ impl Clone for IoMem<Sensitive> {
             offset: self.offset,
             limit: self.limit,
             pa: self.pa,
+            cache_policy: self.cache_policy,
             phantom: PhantomData,
         }
     }
