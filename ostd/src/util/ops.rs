@@ -90,10 +90,30 @@ pub(crate) fn range_difference<T: Ord + Copy + FiniteRange>(
 
 /// Calculates the intersection of two [`Range`]s.
 #[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
+#[verus_spec(
+    requires
+        obeys_cmp::<T>(),
+    returns {
+        let start = spec_ord_max(a.start, b.start);
+        let end = spec_ord_min(a.end, b.end);
+        if start.is_lt(&end) {
+            Some(Range { start, end })
+        } else {
+            None
+        }
+    },
+)]
 pub(crate) fn range_intersection<T: Ord + Copy>(a: &Range<T>, b: &Range<T>) -> Option<Range<T>> {
+    proof! {
+        reveal(obeys_cmp_partial_ord);
+        reveal(obeys_cmp_ord);
+    }
     let start = a.start.max(b.start);
     let end = a.end.min(b.end);
-    (start < end).then_some(start..end)
+    /* vstd does not specify `bool::then_some`.
+     * Origin Rust: (start < end).then_some(start..end)
+     */
+    if start < end { Some(start..end) } else { None }
 }
 
 verus! {
@@ -221,26 +241,51 @@ mod test {
     fn range_difference_right_intersected() {
         assert_range_difference(5..10, 6..12, [5..6]);
     }
+}
 
-    #[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
-    #[ktest]
+#[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
+/* #[cfg(ktest)] */
+mod range_intersection_tests {
+    use vstd::{laws_eq::obeys_concrete_eq, prelude::*};
+    use vstd_extra::external::range::axiom_range_obeys_concrete_eq;
+
+    use super::range_intersection;
+
+    /* #[ktest] */
+    #[verus_verify]
     fn range_intersection_overlapping() {
+        proof! {
+            axiom_range_obeys_concrete_eq::<i32>();
+            reveal(obeys_concrete_eq);
+        }
         assert_eq!(range_intersection(&(0..10), &(5..15)), Some(5..10));
     }
-    #[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
-    #[ktest]
+    /* #[ktest] */
+    #[verus_verify]
     fn range_intersection_contained() {
+        proof! {
+            axiom_range_obeys_concrete_eq::<i32>();
+            reveal(obeys_concrete_eq);
+        }
         assert_eq!(range_intersection(&(0..10), &(3..7)), Some(3..7));
     }
-    #[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
-    #[ktest]
+    /* #[ktest] */
+    #[verus_verify]
     fn range_intersection_disjoint() {
+        proof! {
+            axiom_range_obeys_concrete_eq::<i32>();
+            reveal(obeys_concrete_eq);
+        }
         assert_eq!(range_intersection(&(0..5), &(5..10)), None);
         assert_eq!(range_intersection(&(6..10), &(0..5)), None);
     }
-    #[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
-    #[ktest]
+    /* #[ktest] */
+    #[verus_verify]
     fn range_intersection_empty() {
+        proof! {
+            axiom_range_obeys_concrete_eq::<i32>();
+            reveal(obeys_concrete_eq);
+        }
         assert_eq!(range_intersection(&(3..3), &(0..10)), None);
         assert_eq!(range_intersection(&(0..10), &(3..3)), None);
     }
