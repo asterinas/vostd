@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796815617927,
+  "lastUpdate": 1796819617948,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -18840,6 +18840,96 @@ window.BENCHMARK_DATA = {
             "value": 1458623,
             "unit": "rlimit",
             "extra": "smt-run=529ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "citron@stelluna.me",
+            "name": "StellunaCitron",
+            "username": "StellunaCitron"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9e783d590698190bc6a60fc858768477948457ec",
+          "message": "prove: verify RISC-V user context data operations (#944)\n\n* Verify RISC-V user context data operations\n\n* Verify RISC-V user context defaults directly\n\n* Address PR #944 review feedback\n\n* Migrate RISC-V user context and vstd_extra specs to riscv 0.15.0\n\n* Address code review findings for RISC-V user context\n\n* Address preflight spec order and external doc links for RISC-V user context\n\n* fix: address preflight and review findings for RISC-V user context\n\n* fix: map GeneralRegs::default to module-level spec via when_used_as_spec\n\n* fix: restore GeneralRegs Default derive on RISC-V",
+          "timestamp": "2026-12-09T20:24:16+08:00",
+          "tree_id": "47dae038f2423b2d55faf174694371a8e60f93f3",
+          "url": "https://github.com/asterinas/vostd/commit/9e783d590698190bc6a60fc858768477948457ec"
+        },
+        "date": 1796819617378,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1153136501,
+            "unit": "rlimit",
+            "extra": "verified=5414 errors=0 smt-run=355,636ms wall=290,946ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 306284606,
+            "unit": "rlimit",
+            "extra": "smt-run=113,734ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 182179249,
+            "unit": "rlimit",
+            "extra": "smt-run=27,322ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 138089433,
+            "unit": "rlimit",
+            "extra": "smt-run=40,638ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=4,163ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=2,535ms"
+          },
+          {
+            "name": "rlimit: utf8",
+            "value": 4462254,
+            "unit": "rlimit",
+            "extra": "smt-run=1,701ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=989ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=748ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=950ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1458623,
+            "unit": "rlimit",
+            "extra": "smt-run=504ms"
           }
         ]
       }
