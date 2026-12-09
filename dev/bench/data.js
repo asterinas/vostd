@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796786055652,
+  "lastUpdate": 1796790076496,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -18120,6 +18120,96 @@ window.BENCHMARK_DATA = {
             "value": 1458623,
             "unit": "rlimit",
             "extra": "smt-run=344ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "citron@stelluna.me",
+            "name": "StellunaCitron",
+            "username": "StellunaCitron"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9fd26542f1f02a61cffd0e3de55b244127c1dad2",
+          "message": "prove: verify x86 user context trap frame projection (#989)\n\n* prove: verify x86 user context trap frame projection\n\n* prove: refine x86 trap frame projection contract\n\n* fix: restore x86 context lint and clarify trap import\n\n* fix: address preflight and review findings for x86 trap frame projection\n\n* chore: simplify comments on x86 trap frame projection gates\n\n---------\n\nCo-authored-by: Marsman1996 <lqliuyuwei@outlook.com>",
+          "timestamp": "2026-12-09T12:14:07+08:00",
+          "tree_id": "18b860aa2dca5420452d2da7a44df74ec974e84d",
+          "url": "https://github.com/asterinas/vostd/commit/9fd26542f1f02a61cffd0e3de55b244127c1dad2"
+        },
+        "date": 1796790075769,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1149101551,
+            "unit": "rlimit",
+            "extra": "verified=5395 errors=0 smt-run=292,842ms wall=249,185ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 306284606,
+            "unit": "rlimit",
+            "extra": "smt-run=101,690ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 182179249,
+            "unit": "rlimit",
+            "extra": "smt-run=22,095ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 138089433,
+            "unit": "rlimit",
+            "extra": "smt-run=33,789ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=3,174ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,705ms"
+          },
+          {
+            "name": "rlimit: utf8",
+            "value": 4462254,
+            "unit": "rlimit",
+            "extra": "smt-run=1,206ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=751ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=639ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=646ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1458623,
+            "unit": "rlimit",
+            "extra": "smt-run=397ms"
           }
         ]
       }
