@@ -31,6 +31,10 @@ runs:
           --snapshot ../stats-artifact/stats-snapshot.json \
           --history stats/history.json
         git add stats
+        if git diff --cached --quiet; then
+          echo "stats already recorded for ${GITHUB_SHA}"
+          exit 0
+        fi
         git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
           commit -m "chore: record verification stats for ${GITHUB_SHA}"
         if ! git push origin HEAD:gh-pages; then
@@ -52,7 +56,6 @@ runs:
       run: |
         set -e
         mkdir -p site
-        # Fresh snapshot/history just committed to the gh-pages worktree.
         mkdir -p site/stats
         cp gh-pages/stats/history.json site/stats/history.json
         cp stats-artifact/stats-snapshot.json site/stats/snapshot.json
