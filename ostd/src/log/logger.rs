@@ -34,6 +34,8 @@ pub(super) fn __logger() -> Option<&'static dyn Log> {
 ///
 /// Called by the `log!` macro. Not intended for direct use.
 #[doc(hidden)]
+#[verifier::external_body]
+#[verus_spec]
 pub fn __write_log_record(record: &Record) {
     if let Some(logger) = __logger() {
         logger.log(record);
