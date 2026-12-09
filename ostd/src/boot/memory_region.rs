@@ -1161,17 +1161,17 @@ spec const EMPTY_USABLE: spec_fn(MemoryRegion) -> bool = |region: MemoryRegion|
                 base_iter.seq().len() == 2,
                 base_iter.seq().all(|base: usize| base == 100 * PAGE_SIZE || base == 100 * PAGE_SIZE + 123),
                 subpage_lens@.all(|len: usize| len < PAGE_SIZE),
-                regions@.len() == base_iter.index() * 3,
+                regions@.len() == base_iter.index() * subpage_lens@.len(),
                 regions@.all(EMPTY_USABLE),
         )]
         for base in bases {
             #[verus_spec(len_iter =>
                 invariant
-                    len_iter.seq().len() == 3,
+                    len_iter.seq().len() == subpage_lens@.len(),
                     len_iter.seq().all(|len: usize| len < PAGE_SIZE),
                     0 <= base_iter.index() < 2,
                     base == 100 * PAGE_SIZE || base == 100 * PAGE_SIZE + 123,
-                    regions@.len() == base_iter.index() * 3 + len_iter.index(),
+                    regions@.len() == base_iter.index() * subpage_lens@.len() + len_iter.index(),
                     regions@.all(EMPTY_USABLE),
             )]
             for len in subpage_lens {
