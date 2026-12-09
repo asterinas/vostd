@@ -852,6 +852,7 @@ dependencies = [
  "acpi",
  "bitvec",
  "fdt",
+ "log",
  "smallvec",
  "spin",
  "tdx-guest",
