@@ -163,7 +163,6 @@ impl IoMem<Insensitive> {
     }
 
     /// Acquires an `IoMem` instance for the given range with the specified cache policy.
-    /// The caller must select a policy supported by the target architecture.
     #[verifier::external_body]
     #[verus_spec(result =>
         requires
@@ -194,7 +193,7 @@ impl IoMem<Insensitive> {
 
 #[verus_verify]
 impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
-    /// Returns the cache policy of the I/O memory.
+    /// Returns the cache policy of this `IoMem`.
     #[verus_verify(dual_spec)]
     #[verus_spec(returns self.cache_policy())]
     pub fn cache_policy(&self) -> CachePolicy {
