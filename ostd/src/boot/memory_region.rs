@@ -1142,7 +1142,6 @@ mod test {
 
     /* #[ktest] */
     #[verus_verify]
-    #[verifier::loop_isolation(false)]
     fn into_non_overlapping_drops_usable_subpage_regions() {
         let mut regions = MemoryRegionArray::<64>::new();
         let bases = [
@@ -1150,27 +1149,30 @@ mod test {
             100 * PAGE_SIZE + 123, // unaligned
         ];
         let subpage_lens = [0, PAGE_SIZE / 2, PAGE_SIZE - 1];
-        proof_decl! {
-            let ghost empty_usable = |region: MemoryRegion|
-                region.typ() == MemoryRegionType::Usable
-                    && region.base() <= usize::MAX - (PAGE_SIZE - 1)
-                    && region.aligned_region().len() == 0;
-            let ghost base_values = bases@;
-            let ghost len_values = subpage_lens@;
-        }
+        verus! {
+
+spec const EMPTY_USABLE: spec_fn(MemoryRegion) -> bool = |region: MemoryRegion|
+    region.typ() == MemoryRegionType::Usable && region.base() <= usize::MAX - (PAGE_SIZE - 1)
+        && region.aligned_region().len() == 0;
+
+} // verus!
         #[verus_spec(base_iter =>
             invariant
-                base_iter.seq() == base_values,
+                base_iter.seq().len() == 2,
+                base_iter.seq().all(|base: usize| base == 100 * PAGE_SIZE || base == 100 * PAGE_SIZE + 123),
+                subpage_lens@.all(|len: usize| len < PAGE_SIZE),
                 regions@.len() == base_iter.index() * 3,
-                regions@.all(empty_usable),
+                regions@.all(EMPTY_USABLE),
         )]
         for base in bases {
             #[verus_spec(len_iter =>
                 invariant
-                    len_iter.seq() == len_values,
+                    len_iter.seq().len() == 3,
+                    len_iter.seq().all(|len: usize| len < PAGE_SIZE),
+                    0 <= base_iter.index() < 2,
                     base == 100 * PAGE_SIZE || base == 100 * PAGE_SIZE + 123,
                     regions@.len() == base_iter.index() * 3 + len_iter.index(),
-                    regions@.all(empty_usable),
+                    regions@.all(EMPTY_USABLE),
             )]
             for len in subpage_lens {
                 regions
