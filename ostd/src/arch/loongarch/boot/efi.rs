@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-use crate::mm::{Paddr, paddr_to_vaddr};
+use vstd::prelude::*;
+
+/*use crate::mm::{Paddr, paddr_to_vaddr};
 
 macro_rules! efi_guid {
     ($a:expr, $b:expr, $c:expr, $d:expr) => {{
@@ -100,16 +102,30 @@ impl EfiSystemTable {
         let table = self.table(&DEVICE_TREE_GUID)?;
         Some(table.table as _)
     }
-}
+}*/
 
 /// Reference: <https://github.com/torvalds/linux/blob/master/include/linux/efi.h#L1327>
+#[verus_verify]
 #[repr(C)]
 pub(super) struct EfiInitrd {
     base: u64,
     size: u64,
 }
 
+#[verus_verify]
 impl EfiInitrd {
+    /// Requires the end address to fit in `u64`.
+    #[verus_spec(
+        requires
+            self.base_spec() + self.size_spec() <= u64::MAX,
+        returns
+            if self.size_spec() == 0 {
+                None
+            } else {
+                Some((self.base_spec() as usize,
+                    (self.base_spec() + self.size_spec()) as usize))
+            },
+    )]
     pub(super) fn range(&self) -> Option<(usize, usize)> {
         if self.size == 0 {
             None
@@ -118,3 +134,16 @@ impl EfiInitrd {
         }
     }
 }
+verus! {
+
+impl EfiInitrd {
+    pub(super) closed spec fn base_spec(&self) -> u64 {
+        self.base
+    }
+
+    pub(super) closed spec fn size_spec(&self) -> u64 {
+        self.size
+    }
+}
+
+} // verus!
