@@ -1151,6 +1151,10 @@ mod test {
         ];
         let subpage_lens = [0, PAGE_SIZE / 2, PAGE_SIZE - 1];
         proof_decl! {
+            let ghost empty_usable = |region: MemoryRegion|
+                region.typ() == MemoryRegionType::Usable
+                    && region.base() <= usize::MAX - (PAGE_SIZE - 1)
+                    && region.aligned_region().len() == 0;
             let ghost base_values = bases@;
             let ghost len_values = subpage_lens@;
         }
@@ -1158,7 +1162,7 @@ mod test {
             invariant
                 base_iter.seq() == base_values,
                 regions@.len() == base_iter.index() * 3,
-                regions@.all(|region: MemoryRegion| aligns_to_empty_usable(region)),
+                regions@.all(empty_usable),
         )]
         for base in bases {
             #[verus_spec(len_iter =>
@@ -1166,7 +1170,7 @@ mod test {
                     len_iter.seq() == len_values,
                     base == 100 * PAGE_SIZE || base == 100 * PAGE_SIZE + 123,
                     regions@.len() == base_iter.index() * 3 + len_iter.index(),
-                    regions@.all(|region: MemoryRegion| aligns_to_empty_usable(region)),
+                    regions@.all(empty_usable),
             )]
             for len in subpage_lens {
                 regions
@@ -1186,11 +1190,6 @@ mod test {
     }
 
     verus! {
-
-spec fn aligns_to_empty_usable(region: MemoryRegion) -> bool {
-    region.typ() == MemoryRegionType::Usable && region.base() <= usize::MAX - (PAGE_SIZE - 1)
-        && region.aligned_region().len() == 0
-}
 
 proof fn lemma_expected_run(
     output: Seq<MemoryRegion>,
