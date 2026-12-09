@@ -110,10 +110,7 @@ pub(crate) fn range_intersection<T: Ord + Copy>(a: &Range<T>, b: &Range<T>) -> O
     }
     let start = a.start.max(b.start);
     let end = a.end.min(b.end);
-    /* vstd does not specify `bool::then_some`.
-     * Origin Rust: (start < end).then_some(start..end)
-     */
-    if start < end { Some(start..end) } else { None }
+    (start < end).then_some(start..end)
 }
 
 verus! {
