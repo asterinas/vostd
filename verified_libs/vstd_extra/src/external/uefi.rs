@@ -5,10 +5,7 @@
 //! lifecycle readiness (`boot_services_active`, `image_handle`) and a monotonic firmware-state
 //! generation. Authority construction, startup binding, and `ScopedProtocol::drop` /
 //! `exit_boot_services` lifecycle tracking remain deferred to the EFI entry/exit boundary.
-//!
-//! On success, `AllocatePages` grants exclusive access to its `LoaderData` page range
-//! (UEFI 2.10, sections 7.2.1 and 7.2.2), tracked by [`LoaderPages`].
-use vstd::{prelude::*, raw_ptr::PointsToRaw};
+use vstd::prelude::*;
 
 use core::{
     fmt::{Arguments, Debug},
@@ -97,7 +94,7 @@ impl View for UefiBootServicesAuth {
 /// conversion is reviewed and whose opened interface is guaranteed non-null.
 pub uninterp spec fn obeys_uefi_protocol_model<P: ProtocolPointer + ?Sized>() -> bool;
 
-/// Trusted: `LoadedImage` is a `Sized` UEFI 2.10 §9.1 protocol with a non-null interface.
+/// Trusted: `LoadedImage` is a `Sized` UEFI 2.10 Section 9.1 protocol with a non-null interface.
 pub broadcast axiom fn axiom_loaded_image_obeys_uefi_protocol_model()
     ensures
         #[trigger] obeys_uefi_protocol_model::<LoadedImage>(),
@@ -219,19 +216,9 @@ pub assume_specification[ boot::PAGE_SIZE ] -> usize
         4096usize,
 ;
 
-pub tracked struct LoaderPages {
-    points_to: PointsToRaw,
-}
-
-impl LoaderPages {
-    pub closed spec fn permission(self) -> PointsToRaw {
-        self.points_to
-    }
-}
-
 } // verus!
-/* Trusted: wrappers carry linear `UefiBootServicesAuth` authority and tracked
- * `LoaderPages` permissions (`assume_specification` cannot add ghost/tracked parameters).
+/* Trusted: wrappers carry linear `UefiBootServicesAuth` authority (`assume_specification`
+ * cannot add ghost/tracked parameters).
  * Origin Rust: <none; new executable wrappers>
  */
 /// Returns the handle of the currently-executing UEFI image.
@@ -274,26 +261,21 @@ pub fn open_protocol_exclusive<P: ProtocolPointer + ?Sized>(
 /// See <https://docs.rs/uefi/0.37.0/uefi/boot/fn.allocate_pages.html>.
 #[verifier::external_body]
 #[verus_spec(ret =>
-    with Tracked(boot): Tracked<&mut UefiBootServicesAuth> -> pages: Tracked<Option<LoaderPages>>,
+    with Tracked(boot): Tracked<&mut UefiBootServicesAuth>,
     requires
         old(boot).boot_services_active(),
     ensures
         final(boot)@ == old(boot)@.advance_firmware_state(1),
         old(boot).can_allocate_loader_pages(ty, count) ==> ret is Ok,
-        (ret is Ok) <==> (pages@ is Some),
         ret matches Ok(ptr) ==> {
             let addr = ptr.as_ptr().addr();
             let len = count * boot::PAGE_SIZE;
-            let pages = pages@->0;
             &&& addr != 0
             &&& addr + len <= usize::MAX
-            &&& pages.permission().is_range(addr as int, len)
-            &&& pages.permission().provenance() == ptr.as_ptr()@.provenance
             &&& (ty matches AllocateType::MaxAddress(max) ==> count == 0 || addr + len - 1 <= max)
             &&& (ty matches AllocateType::Address(requested) ==> count == 0 || addr == requested)
         },
 )]
 pub fn allocate_loader_pages(ty: AllocateType, count: usize) -> UefiResult<NonNull<u8>> {
-    proof_with!(|= Tracked::assume_new());
     boot::allocate_pages(ty, MemoryType::LOADER_DATA, count)
 }

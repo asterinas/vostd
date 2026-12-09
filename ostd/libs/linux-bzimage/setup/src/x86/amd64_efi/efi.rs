@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-use vstd::{
-    prelude::*,
-    std_specs::iter::{IteratorSpec, skip_postcondition},
-};
+use vstd::{prelude::*, std_specs::iter::IteratorSpec};
 #[cfg(verus_keep_ghost)]
-use vstd_extra::external::uefi_raw::MemoryType;
 use vstd_extra::external::{
     c_str::bytes_with_nul,
     iter::axiom_step_by_byte_pairs,
@@ -12,6 +8,7 @@ use vstd_extra::external::{
         UefiBootServicesAuth, axiom_loaded_image_obeys_uefi_protocol_model,
         axiom_loaded_image_protocol_options, handle_loaded_image_options, loader_pages_available,
     },
+    uefi_raw::MemoryType,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -183,7 +180,6 @@ closed spec fn has_nonzero_high_byte(options: Seq<u8>) -> bool {
 fn load_cmdline() -> Option<&'static CStr> {
     proof! {
         broadcast use
-            skip_postcondition,
             axiom_step_by_byte_pairs,
             axiom_loaded_image_obeys_uefi_protocol_model,
             axiom_loaded_image_protocol_options,
@@ -254,6 +250,7 @@ fn load_cmdline() -> Option<&'static CStr> {
      * );
      */
     proof_with! { Tracked(&mut *boot) }
+    #[expect(unused_qualifications)]
     let cmdline_bytes = super::alloc::alloc_pages(
         AllocateType::MaxAddress(u32::MAX as u64),
         load_options.len() / 2 + 1,

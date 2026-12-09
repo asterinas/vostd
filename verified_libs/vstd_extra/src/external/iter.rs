@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Specifications for iterator operations not yet modeled by `vstd`.
-use core::{
-    cmp::Ordering,
-    iter::{Skip, StepBy},
-    slice::Iter,
-};
 use vstd::{
     laws_cmp::obeys_cmp,
     prelude::*,
     std_specs::{cmp::OrdSpec, iter::IteratorSpec},
+};
+
+use core::{
+    cmp::Ordering,
+    iter::{Skip, StepBy},
+    slice::Iter,
 };
 
 verus! {

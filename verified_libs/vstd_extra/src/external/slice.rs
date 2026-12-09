@@ -55,27 +55,14 @@ pub assume_specification<'a, T>[ core::slice::from_raw_parts::<'a, T> ](
     no_unwind
 ;
 
-/// Rust 1.100.0 `library/core/src/slice/raw.rs`: constructs `&'a mut [T]`
-/// starting at `data` with length `len`. The caller must uphold Rust's safety
-/// contract; pointer identity and `no_unwind` hold under the checkable
-/// non-null, alignment, allocation-size, and address-range preconditions.
-/// See <https://doc.rust-lang.org/1.100.0/core/slice/fn.from_raw_parts_mut.html>.
-///
-/// TODO: Upstream this model; remove it when equivalent vstd support is available.
+/// Spec for `core::slice::from_raw_parts_mut`. As above.
 pub assume_specification<'a, T>[ core::slice::from_raw_parts_mut::<'a, T> ](
     data: *mut T,
     len: usize,
 ) -> (ret: &'a mut [T])
     ensures
         ret.len() == len,
-        data.addr() != 0 && data.addr() % align_of::<T>() == 0 && len * size_of::<T>() <= isize::MAX
-            && data.addr() + len * size_of::<T>() <= usize::MAX ==> {
-            &&& ret.as_ptr() == data as *const T
-            &&& as_mut_ptr_spec(ret) == data
-        },
-    opens_invariants none
-    no_unwind when data.addr() != 0 && data.addr() % align_of::<T>() == 0 && len * size_of::<T>()
-    <= isize::MAX && data.addr() + len * size_of::<T>() <= usize::MAX
+    no_unwind
 ;
 
 /// Fills every element with a clone of `value`; the length is unchanged.

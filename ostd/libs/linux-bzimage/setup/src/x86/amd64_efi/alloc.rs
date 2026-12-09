@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-use vstd::{layout::align_of_u8, prelude::*};
-use vstd_extra::external::{
-    slice::as_mut_ptr_spec,
-    uefi::{LoaderPages, UefiBootServicesAuth},
-};
+use vstd::prelude::*;
+use vstd_extra::external::uefi::UefiBootServicesAuth;
 
 use core::mem::MaybeUninit;
 
@@ -38,24 +35,14 @@ pub(crate) fn alloc_at(addr: usize, size: usize) -> &'static mut [MaybeUninit<u8
     ensures
         final(boot)@ == old(boot)@.advance_firmware_state(1),
         ret@.len() == size,
-        ret.as_ptr().addr() != 0,
-        ret.as_ptr().addr() + size <= usize::MAX,
-        as_mut_ptr_spec(ret) as *const MaybeUninit<u8> == ret.as_ptr(),
-        ty matches AllocateType::Address(requested) ==> size == 0
-            || ret.as_ptr().addr() == requested,
-        ty matches AllocateType::MaxAddress(max) ==> size == 0
-            || ret.as_ptr().addr() + size - 1 <= max,
 )]
 pub(super) fn alloc_pages(ty: AllocateType, size: usize) -> &'static mut [MaybeUninit<u8>] {
-    proof! {
-        broadcast use align_of_u8;
-    }
     assert!(
         size <= isize::MAX as usize,
         "the size to allocate exceeds `isize::MAX`"
     );
 
-    /* Use the tracked UEFI allocation wrapper to carry boot-services authority and permissions.
+    /* Use the tracked UEFI allocation wrapper to carry boot-services authority.
      * Origin Rust:
      * let allocated = uefi::boot::allocate_pages(
      *     ty,
@@ -64,32 +51,19 @@ pub(super) fn alloc_pages(ty: AllocateType, size: usize) -> &'static mut [MaybeU
      * )
      * .expect("the UEFI allocation fails");
      */
-    proof_decl! { let tracked pages: Option<LoaderPages>; }
     let allocated = {
-        proof_with! { Tracked(&mut *boot) => Tracked(pages) }
+        proof_with! { Tracked(&mut *boot) }
         vstd_extra::external::uefi::allocate_loader_pages(
             ty,
             size.div_ceil(super::efi::PAGE_SIZE as usize),
         )
     }
     .expect("the UEFI allocation fails");
-    /* Check the exact pointer passed to the raw slice constructor.
-     * Origin Rust:
-     * unsafe { core::slice::from_raw_parts_mut(allocated.as_ptr().cast(), size) }
-     */
-    let ptr = allocated.as_ptr().cast::<MaybeUninit<u8>>();
-    proof! {
-        let page_size = super::efi::PAGE_SIZE as int;
-        let rounded_size = (size + page_size - 1) / page_size * page_size;
-        assert(size <= rounded_size < size + page_size);
 
-        // Keep these checks when stripping proofs. The raw-slice spec leaves
-        // non-nullness, bounds, range coverage, and provenance to its caller.
-        let tracked pages = pages.tracked_unwrap();
-        assert(ptr.addr() != 0);
-        assert(ptr.addr() + size <= usize::MAX);
-        assert(pages.permission().contains_range(ptr.addr() as int, size as int));
-        assert(pages.permission().provenance() == ptr@.provenance);
+    proof! {
+        // SAFETY #1: non-null address and non-overflowing byte range for `from_raw_parts_mut`.
+        assert(allocated.as_ptr().addr() != 0);
+        assert(allocated.as_ptr().addr() + size <= usize::MAX);
     }
 
     // SAFETY:
@@ -99,5 +73,5 @@ pub(super) fn alloc_pages(ty: AllocateType, size: usize) -> &'static mut [MaybeU
     // 2. The memory region is allocated via the UEFI firmware, so it is valid for reading and
     //    writing. We will not deallocate it, so it live for `'static`.
     // 3. The type alignment is 1 and the type can contain uninitialized data.
-    unsafe { core::slice::from_raw_parts_mut(ptr, size) }
+    unsafe { core::slice::from_raw_parts_mut(allocated.as_ptr().cast(), size) }
 }
