@@ -54,7 +54,22 @@ fn map_log_level(level: ::log::Level) -> Level {
 }
 
 #[verus_verify(dual_spec)]
-#[verus_spec(returns map_level_filter(filter))]
+#[verus_spec(ret =>
+    ensures
+        forall |level: ::log::Level| {
+            let ostd_enabled = filter.is_enabled(#[trigger] map_log_level(level));
+            let log_enabled = level as usize <= ret as usize;
+            let extra = match filter {
+                LevelFilter::Emerg | LevelFilter::Alert | LevelFilter::Crit => level
+                    == ::log::Level::Error,
+                LevelFilter::Notice => level == ::log::Level::Info,
+                _ => false,
+            };
+            &&& ostd_enabled ==> log_enabled
+            &&& (log_enabled && !ostd_enabled) == extra
+        },
+    returns map_level_filter(filter),
+)]
 fn map_level_filter(filter: LevelFilter) -> ::log::LevelFilter {
     match filter {
         LevelFilter::Off => ::log::LevelFilter::Off,
@@ -67,12 +82,13 @@ fn map_level_filter(filter: LevelFilter) -> ::log::LevelFilter {
     }
 }
 
-#[cfg(ktest)]
+// #[cfg(ktest)]
 mod test {
     use super::*;
-    use crate::prelude::*;
+    // use crate::prelude::*;
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn bridge_map_log_level() {
         assert_eq!(map_log_level(::log::Level::Error), Level::Error);
         assert_eq!(map_log_level(::log::Level::Warn), Level::Warning);
@@ -81,7 +97,8 @@ mod test {
         assert_eq!(map_log_level(::log::Level::Trace), Level::Debug);
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn bridge_map_level_filter() {
         assert_eq!(map_level_filter(LevelFilter::Off), ::log::LevelFilter::Off);
         assert_eq!(
