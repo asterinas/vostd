@@ -17,6 +17,7 @@ static LOGGER: Once<&'static dyn Log> = Once::new();
 /// Registers the global logger backend.
 ///
 /// The function may be called only once; subsequent calls take no effect.
+#[verus_spec]
 pub fn inject_logger(logger: &'static dyn Log) {
     LOGGER.call_once(|| logger);
 }
