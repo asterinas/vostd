@@ -1003,12 +1003,15 @@ fn next_region_boundary(regions: &[MemoryRegion], cur_right: usize) -> Option<us
     right
 }
 
-#[cfg(ktest)]
+/* #[cfg(ktest)] */
 mod test {
-    use super::*;
-    use crate::prelude::ktest;
+    use vstd::set_lib::lemma_len_union;
 
-    #[ktest]
+    use super::*;
+    /* use crate::prelude::ktest; */
+
+    /* #[ktest] */
+    #[verus_verify]
     fn sort_full_non_overlapping() {
         let mut regions = MemoryRegionArray::<64>::new();
         // Regions that can be combined.
@@ -1050,7 +1053,70 @@ mod test {
             ))
             .unwrap();
 
+        proof_decl! { let ghost source = regions.aligned_regions(); }
+        proof! {
+            let aligned = seq![
+                MemoryRegion::new(0, PAGE_SIZE, MemoryRegionType::Usable),
+                MemoryRegion::new(PAGE_SIZE, PAGE_SIZE, MemoryRegionType::Usable),
+                MemoryRegion::new(
+                    (PAGE_SIZE * 2) as usize,
+                    (PAGE_SIZE * 5) as usize,
+                    MemoryRegionType::Usable,
+                ),
+                MemoryRegion::new((PAGE_SIZE * 3) as usize, PAGE_SIZE, MemoryRegionType::BadMemory),
+                MemoryRegion::new(
+                    (PAGE_SIZE * 9) as usize,
+                    (PAGE_SIZE * 2) as usize,
+                    MemoryRegionType::Usable,
+                ),
+            ];
+            assert(regions@.map_values(|region: MemoryRegion| region.aligned_region()) =~= aligned);
+            assert(aligned.filter(|region: MemoryRegion| region.len() > 0) == aligned) by {
+                reveal_with_fuel(Seq::filter, 6);
+            };
+            let starts = source.map_values(|region: MemoryRegion| region.base() as int);
+            let ends = source.map_values(|region: MemoryRegion| region.base() + region.len());
+            starts.lemma_cardinality_of_set();
+            ends.lemma_cardinality_of_set();
+            lemma_len_union(starts.to_set(), ends.to_set());
+        }
         let regions = regions.into_non_overlapping();
+        proof! {
+            let output = regions@;
+            let end = 11 * PAGE_SIZE;
+            let expected_type = |addr: int|
+                if 3 * PAGE_SIZE <= addr < 4 * PAGE_SIZE {
+                    MemoryRegionType::BadMemory
+                } else if 7 * PAGE_SIZE <= addr < 9 * PAGE_SIZE {
+                    MemoryRegionType::Unknown
+                } else {
+                    MemoryRegionType::Usable
+                };
+            assert forall|addr: int, typ: MemoryRegionType|
+                0 <= addr < end && #[trigger] selected_type(source, addr, typ) implies typ
+                == expected_type(addr) by {
+                reveal(selected_type);
+                if !(7 * PAGE_SIZE <= addr < 9 * PAGE_SIZE) {
+                    let covering = if addr < PAGE_SIZE {
+                        0int
+                    } else if addr < 2 * PAGE_SIZE {
+                        1int
+                    } else if addr < 7 * PAGE_SIZE {
+                        2int
+                    } else {
+                        4int
+                    };
+                    let covers = |region: MemoryRegion|
+                        region.base() <= addr < region.base() + region.len();
+                    assert(covers(source[covering]));
+                }
+            };
+            lemma_expected_run(output, source, expected_type, 0, 0, 3 * PAGE_SIZE);
+            lemma_expected_run(output, source, expected_type, 1, 3 * PAGE_SIZE, 4 * PAGE_SIZE);
+            lemma_expected_run(output, source, expected_type, 2, 4 * PAGE_SIZE, 7 * PAGE_SIZE);
+            lemma_expected_run(output, source, expected_type, 3, 7 * PAGE_SIZE, 9 * PAGE_SIZE);
+            lemma_expected_run(output, source, expected_type, 4, 9 * PAGE_SIZE, end);
+        }
 
         assert_eq!(regions.count, 5);
         assert_eq!(regions[0].base(), 0);
@@ -1074,7 +1140,8 @@ mod test {
         assert_eq!(regions[4].typ(), MemoryRegionType::Usable);
     }
 
-    #[ktest]
+    /* #[ktest] */
+    #[verus_verify]
     fn into_non_overlapping_drops_usable_subpage_regions() {
         let mut regions = MemoryRegionArray::<64>::new();
         let bases = [
@@ -1082,7 +1149,31 @@ mod test {
             100 * PAGE_SIZE + 123, // unaligned
         ];
         let subpage_lens = [0, PAGE_SIZE / 2, PAGE_SIZE - 1];
+        verus! {
+
+spec const EMPTY_USABLE: spec_fn(MemoryRegion) -> bool = |region: MemoryRegion|
+    region.typ() == MemoryRegionType::Usable && region.base() <= usize::MAX - (PAGE_SIZE - 1)
+        && region.aligned_region().len() == 0;
+
+} // verus!
+        #[verus_spec(base_iter =>
+            invariant
+                base_iter.seq().len() == 2,
+                base_iter.seq().all(|base: usize| base == 100 * PAGE_SIZE || base == 100 * PAGE_SIZE + 123),
+                subpage_lens@.all(|len: usize| len < PAGE_SIZE),
+                regions@.len() == base_iter.index() * subpage_lens@.len(),
+                regions@.all(EMPTY_USABLE),
+        )]
         for base in bases {
+            #[verus_spec(len_iter =>
+                invariant
+                    len_iter.seq().len() == subpage_lens@.len(),
+                    len_iter.seq().all(|len: usize| len < PAGE_SIZE),
+                    0 <= base_iter.index() < 2,
+                    base == 100 * PAGE_SIZE || base == 100 * PAGE_SIZE + 123,
+                    regions@.len() == base_iter.index() * subpage_lens@.len() + len_iter.index(),
+                    regions@.all(EMPTY_USABLE),
+            )]
             for len in subpage_lens {
                 regions
                     .push(MemoryRegion::new(base, len, MemoryRegionType::Usable))
@@ -1090,7 +1181,82 @@ mod test {
             }
         }
         // `into_non_overlapping` drops usable regions whose lengths are smaller than a page.
+        proof! {
+            let aligned = regions@.map_values(|region: MemoryRegion| region.aligned_region());
+            aligned.lemma_all_neg_filter_empty(|region: MemoryRegion| region.len() > 0);
+            let boundaries = region_boundaries(regions.aligned_regions());
+            assert(boundaries =~= Set::<int>::empty());
+        }
         let regions = regions.into_non_overlapping();
         assert!(regions.is_empty());
     }
+
+    verus! {
+
+proof fn lemma_expected_run(
+    output: Seq<MemoryRegion>,
+    input: Seq<MemoryRegion>,
+    expected_type: spec_fn(int) -> MemoryRegionType,
+    index: int,
+    start: int,
+    end: int,
+)
+    requires
+        is_partition(output),
+        preserves_types(output, input),
+        coalesced(output),
+        0 <= index < output.len(),
+        output[index].base() == start,
+        0 <= start < end <= output.last().end(),
+        forall|addr: int, typ: MemoryRegionType|
+            start <= addr <= end && addr < output.last().end() && #[trigger] selected_type(
+                input,
+                addr,
+                typ,
+            ) ==> typ == expected_type(addr),
+        forall|addr: int|
+            start <= addr < end ==> #[trigger] expected_type(addr) == expected_type(start),
+        end < output.last().end() ==> expected_type(end) != expected_type(start),
+    ensures
+        output[index].typ() == expected_type(start),
+        output[index].end() == end,
+        output[index].len() == end - start,
+        end < output.last().end() ==> index + 1 < output.len() && output[index + 1].base() == end,
+        end == output.last().end() ==> index + 1 == output.len(),
+{
+    reveal(coalesced);
+    let region = output[index];
+    assert(region.aligned(PAGE_SIZE as int));
+    let actual_end = region.base() + region.len();
+    assert(selected_type(input, start, region.typ()));
+    if actual_end > end {
+        assert(selected_type(input, end, region.typ()));
+    } else if actual_end < end {
+        let next = output[index + 1];
+        assert(next.aligned(PAGE_SIZE as int));
+        assert(selected_type(input, actual_end, next.typ()));
+    }
+    if end < output.last().end() {
+        assert(output[index + 1].aligned(PAGE_SIZE as int));
+    } else if index + 1 < output.len() {
+        lemma_partition_end_bound(output, index + 1);
+        assert(output[index + 1].aligned(PAGE_SIZE as int));
+    }
+}
+
+proof fn lemma_partition_end_bound(output: Seq<MemoryRegion>, index: int)
+    requires
+        is_partition(output),
+        0 <= index < output.len(),
+    ensures
+        output[index].end() <= output.last().end(),
+    decreases output.len() - index,
+{
+    if index + 1 < output.len() {
+        lemma_partition_end_bound(output, index + 1);
+        assert(output[index + 1].aligned(PAGE_SIZE as int));
+    }
+}
+
+} // verus!
 }
