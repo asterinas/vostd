@@ -35,7 +35,7 @@ runs:
       shell: bash
       run: |
         # Update the baseline and tools/mainline-rustdoc.patch together.
-        MAINLINE_SHA=08f0892e8728faede193f45ef47c026ae05bf831
+        MAINLINE_SHA=ea4deb9044befd087c70d618887764ec0f4eb4a8
         git fetch --depth=1 origin "$MAINLINE_SHA" ||
           git fetch --depth=1 https://github.com/asterinas/vostd.git "$MAINLINE_SHA"
         git worktree add --detach "$PWD/mainline" "$MAINLINE_SHA"
