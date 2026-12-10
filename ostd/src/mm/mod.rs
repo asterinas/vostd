@@ -23,7 +23,7 @@ pub type Paddr = usize;
 pub(crate) mod dma;
 pub mod fault;
 pub mod frame;
-//pub mod heap;
+pub mod heap;
 pub mod io;
 pub mod kspace;
 pub(crate) mod mem_obj;
