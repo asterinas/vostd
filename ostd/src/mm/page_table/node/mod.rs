@@ -32,7 +32,9 @@ mod child_specs;
 mod entry_specs;
 
 use vstd::{atomic::PAtomicU8, cell::pcell_maybe_uninit, prelude::*};
-use vstd_extra::{array_ptr, cast_ptr::*, ghost_tree::*, ownership::*};
+use vstd_extra::{
+    array_ptr, cast_ptr::*, external::zerocopy::decode_pod, ghost_tree::*, ownership::*,
+};
 
 use crate::specs::mm::{
     frame::{mapping::*, meta_owners::*},
@@ -645,7 +647,7 @@ impl<C: PageTableConfig> PageTablePageMeta<C> {
     /// `pod_bytes(v) == read_view.read_bytes(...)` (strengthened ensures)
     /// and the checked byte-decoding model.
     pub open spec fn walk_pte_at_view(view: crate::specs::mm::virt_mem::MemView, c: usize) -> C::E {
-        ostd_pod::decode_pod::<C::E>(view.read_bytes(c, size_of::<C::E>()))
+        decode_pod::<C::E>(view.read_bytes(c, size_of::<C::E>()))
     }
 
     /// Single-cursor projection of [`walk_coverage_from_view`]. Extracting

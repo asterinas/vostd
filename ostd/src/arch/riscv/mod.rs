@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Platform-specific code for the RISC-V platform.
+#![verifier::allow(unknown_automatic_derive)]
 #![expect(dead_code)]
 
 /*pub mod boot;*/

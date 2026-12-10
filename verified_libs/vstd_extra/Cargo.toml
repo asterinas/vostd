@@ -15,6 +15,7 @@ std = ["vstd/std"]
 
 [dependencies]
 vstd.workspace = true
+zerocopy.workspace = true
 bitvec.workspace = true
 smallvec.workspace = true
 spin.workspace = true

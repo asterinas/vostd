@@ -194,6 +194,7 @@ fn generate_single_target_doc(
         .arg("--cfg")
         .arg("feature=\"alloc\"")
         .arg("-Zcrate-attr=feature(stmt_expr_attributes)")
+        .arg("-Zcrate-attr=feature(custom_inner_attributes)")
         .arg("-Zcrate-attr=feature(register_tool)")
         .arg("-Zcrate-attr=register_tool(verus)")
         .arg("-Zcrate-attr=register_tool(verifier)")

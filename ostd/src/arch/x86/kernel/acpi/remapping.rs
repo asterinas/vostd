@@ -15,8 +15,9 @@ use vstd::{
     },
     utf8::{encode_utf8, valid_utf8},
 };
+use vstd_extra::external::zerocopy::decode_pod;
 
-use ostd_pod::{decode_pod, from_bytes_spec};
+use ostd_pod::from_bytes_spec;
 
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 use core::fmt::Debug;
@@ -317,10 +318,7 @@ macro_rules! impl_from_bytes {
                 ensures ret.parsed_from(bytes@),
             )]
             pub(super) fn from_bytes(bytes: &[u8]) -> Self {
-                /* The verified Pod 0.1 API reads the leading size_of::<Self>() bytes.
-                 * Origin Rust: let header = $header_struct::from_first_bytes(bytes);
-                 */
-                let header = $header_struct::from_bytes(bytes);
+                let header = $header_struct::from_first_bytes(bytes);
                 debug_assert_eq!(header.length as usize, bytes.len());
 
                 let mut index = size_of::<$header_struct>();
@@ -385,10 +383,7 @@ impl DeviceScope {
             ),
     )]
     fn from_bytes_prefix(bytes: &[u8]) -> Self {
-        /* The verified Pod 0.1 API reads the leading size_of::<Self>() bytes.
-         * Origin Rust: let header = DeviceScopeHeader::from_first_bytes(bytes);
-         */
-        let header = DeviceScopeHeader::from_bytes(bytes);
+        let header = DeviceScopeHeader::from_first_bytes(bytes);
         debug_assert!((header.length as usize) <= bytes.len());
 
         let mut index = size_of::<DeviceScopeHeader>();
@@ -448,10 +443,7 @@ impl Rhsa {
             decode_pod::<Self>(bytes@[..size_of::<Self>()]),
     )]
     pub(super) fn from_bytes(bytes: &[u8]) -> Self {
-        /* The verified Pod 0.1 API reads the leading size_of::<Self>() bytes.
-         * Origin Rust: let val = <Self as Pod>::from_first_bytes(bytes);
-         */
-        let val = <Self as Pod>::from_bytes(bytes);
+        let val = <Self as Pod>::from_first_bytes(bytes);
         debug_assert_eq!(val.length as usize, bytes.len());
 
         val
@@ -470,10 +462,7 @@ impl Andd {
         ensures ret.parsed_from(bytes@),
     )]
     pub(super) fn from_bytes(bytes: &[u8]) -> Self {
-        /* The verified Pod 0.1 API reads the leading size_of::<Self>() bytes.
-         * Origin Rust: let header = AnddHeader::from_first_bytes(bytes);
-         */
-        let header = AnddHeader::from_bytes(bytes);
+        let header = AnddHeader::from_first_bytes(bytes);
         debug_assert_eq!(header.length as usize, bytes.len());
 
         let header_len = size_of::<AnddHeader>();
@@ -527,3 +516,14 @@ proof fn lemma_path_pairs_step(bytes: Seq<u8>, start: int, end: int)
 }
 
 } // verus!
+// These padding-free headers use zerocopy's derived conversion methods.
+vstd_extra::trusted_zerocopy_pod!(
+    DrhdHeader,
+    RmrrHeader,
+    AtsrHeader,
+    Rhsa,
+    AnddHeader,
+    SatcHeader,
+    SidpHeader,
+    DeviceScopeHeader
+);

@@ -13,13 +13,16 @@ use vstd::{
     prelude::*,
 };
 use vstd_extra::{
-    arithmetic::nat_align_up,
-    external::xmas_elf::{
-        elf_parse_no_unwind, elf_parse_result, elf_program_headers, elf_program_headers_readable,
+    arithmetic::{lemma_nat_align_up_sound, nat_align_up},
+    external::{
+        xmas_elf::{
+            elf_parse_no_unwind, elf_parse_result, elf_program_headers,
+            elf_program_headers_readable,
+        },
+        zerocopy::IntoBytesSpec,
     },
 };
 
-use self::pe_bytes::object_bytes;
 use crate::mapping::SETUP32_LMA;
 
 use std::vec;
@@ -481,6 +484,12 @@ fn build_pe_sec_headers_from(elf: &xmas_elf::ElfFile) -> AllPeSectionHdrs {
             let addr = segment.virtual_addr() as usize;
             let size = segment.mem_size() as usize;
             let layout = pe_section_layout_spec(addr, size, base);
+            assert(
+                size <= layout.0 < size + SECTION_ALIGNMENT
+                    && layout.0 % (SECTION_ALIGNMENT as u32) == 0
+            ) by {
+                lemma_nat_align_up_sound(size as nat, SECTION_ALIGNMENT as nat);
+            }
             assert(layout.2 % (FILE_ALIGNMENT as u32) == 0) by {
                 let file_alignment = FILE_ALIGNMENT as int;
                 let setup_delta = LEGACY_SETUP_SEC_SIZE - SETUP32_LMA;
@@ -687,7 +696,7 @@ closed spec fn section_header_bytes(headers: Seq<PeSectionHdr>) -> Seq<u8>
     if headers.len() == 0 {
         Seq::empty()
     } else {
-        section_header_bytes(headers.drop_last()) + object_bytes(&headers.last())
+        section_header_bytes(headers.drop_last()) + headers.last().object_bytes()
     }
 }
 
@@ -700,8 +709,8 @@ pub(crate) open spec fn pe_coff_bytes_spec(elf: &xmas_elf::ElfFile<'_>) -> Seq<u
 /// Packed header representations are kept behind the module's field models.
 pub(crate) closed spec fn pe_headers_bytes_spec(elf: &xmas_elf::ElfFile<'_>) -> Seq<u8> {
     let headers = all_pe_section_headers_spec(elf_program_headers(elf));
-    object_bytes(&pe_header_spec()) + object_bytes(&pe_optional_header_spec(elf, headers))
-        + object_bytes(&pe_data_dirs_spec()) + section_header_bytes(
+    pe_header_spec().object_bytes() + pe_optional_header_spec(elf, headers).object_bytes()
+        + pe_data_dirs_spec().object_bytes() + section_header_bytes(
         seq![headers.text, headers.rodata, headers.data],
     )
 }

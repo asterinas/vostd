@@ -11,6 +11,7 @@ verify = true
 [dependencies]
 vstd.workspace = true
 paste = "1.0"
+zerocopy.workspace = true
 
 [lints]
 workspace = true

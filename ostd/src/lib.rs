@@ -31,8 +31,8 @@
 #![allow(non_snake_case)]
 
 extern crate alloc;
-/*#[macro_use]
-extern crate ostd_pod;*/
+#[macro_use(derive)]
+extern crate ostd_pod;
 
 // Set this crate's log prefix for `ostd::log`.
 macro_rules! __log_prefix {
