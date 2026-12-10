@@ -72,11 +72,6 @@ cargo dv focus --package ostd -- --verify-only-module sync::rwlock  # verify one
 cargo dv verify --package vstd_extra                                # the verified dependency crate
 ```
 
-The ARM target verifies the shared OSTD code and the enabled AArch64 modules,
-including page-table descriptors. The imported BSP/SMP boot path, user-mode
-exception handling and GIC initialization depend on shared code that VOSTD
-has not enabled yet.
-
 Partial verification selectors such as `--verify-only-module` require the
 `focus` command.
 
