@@ -3,14 +3,14 @@
 #[expect(clippy::module_inception)]
 mod trap;
 
-use riscv::{
+/*use riscv::{
     interrupt::supervisor::{Exception, Interrupt},
     register::scause::Trap,
-};
+};*/
 pub use trap::TrapFrame;
 pub(super) use trap::{RawUserContext, SSTATUS_FS_MASK, SSTATUS_SUM};
 
-use crate::{
+/*use crate::{
     arch::{
         cpu::context::CpuException,
         irq::{HwIrqLine, IRQ_CHIP, InterruptSource, disable_local, enable_local},
@@ -116,4 +116,4 @@ pub(super) fn handle_irq(trap_frame: &TrapFrame, interrupt: Interrupt, priv_leve
             );
         }
     }
-}
+}*/
