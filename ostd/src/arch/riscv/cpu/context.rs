@@ -1,32 +1,40 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU execution context control.
-use alloc::boxed::Box;
-use core::{arch::global_asm, fmt::Debug};
+use vstd::prelude::*;
 
-use ostd_pod::IntoBytes;
+/*use alloc::boxed::Box;*/
+use core::{/*arch::global_asm,*/ fmt::Debug};
+
+/*use ostd_pod::IntoBytes;
 use riscv::{
     interrupt::supervisor::{Exception, Interrupt},
     register::scause::Trap,
-};
+};*/
 
 use crate::{
     arch::{
-        cpu::extension::{IsaExtensions, has_extensions},
-        trap::{RawUserContext, SSTATUS_FS_MASK, TrapFrame, handle_irq},
+        /*cpu::extension::{IsaExtensions, has_extensions},*/
+        trap::{RawUserContext, /*SSTATUS_FS_MASK,*/ TrapFrame /*, handle_irq*/},
     },
-    cpu::PrivilegeLevel,
-    user::{ReturnReason, UserContextApi, UserContextApiInternal, UserModeHooks},
+    /*cpu::PrivilegeLevel,*/
+    user::{
+        /*ReturnReason,*/
+        UserContextApi, UserContextApiInternal,
+        /*UserModeHooks,*/
+    },
 };
 
 /// Userspace CPU context, including general-purpose registers and exception information.
+#[verus_verify]
 #[repr(C)]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug /*, Default*/)]
 pub struct UserContext {
     user_context: RawUserContext,
     exception: Option<CpuException>,
 }
 
 /// General registers.
+#[verus_verify]
 #[expect(missing_docs)]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -70,6 +78,7 @@ pub struct GeneralRegs {
 /// Every enum variant corresponds to one exception defined by the RISC-V
 /// architecture. Variants that naturally carry an error code (in stval
 /// register) expose it through their associated data fields.
+#[verus_verify]
 #[derive(Clone, Copy, Debug)]
 pub enum CpuException {
     /// Instruction address misalignment exception.
@@ -102,7 +111,7 @@ pub enum CpuException {
     Unknown,
 }
 
-impl CpuException {
+/*impl CpuException {
     pub(in crate::arch) fn new(raw_exception: Exception, stval: usize) -> Self {
         use Exception::*;
 
@@ -128,12 +137,13 @@ impl CpuException {
             StorePageFault => Self::StorePageFault(stval),
         }
     }
-}
+}*/
 
 /// Data address of data access exceptions.
 pub type FaultAddress = usize;
 
 /// Illegal instruction that caused exception.
+#[verus_verify]
 #[derive(Clone, Copy, Debug)]
 pub enum FaultInstruction {
     /// Normal 4-byte instruction.
@@ -143,20 +153,59 @@ pub enum FaultInstruction {
     Compressed(u16),
 }
 
+verus! {
+
+pub ghost struct UserContextView {
+    pub frame: TrapFrame,
+    pub exception: Option<CpuException>,
+}
+
+impl UserContextView {
+    pub open spec fn with_general(self, general: GeneralRegs) -> Self {
+        Self { frame: TrapFrame { general, ..self.frame }, ..self }
+    }
+}
+
+impl View for UserContext {
+    type V = UserContextView;
+
+    closed spec fn view(&self) -> UserContextView {
+        UserContextView {
+            frame: TrapFrame {
+                general: self.user_context.general,
+                sstatus: self.user_context.sstatus,
+                sepc: self.user_context.sepc,
+            },
+            exception: self.exception,
+        }
+    }
+}
+
+} // verus!
+#[verus_verify]
 impl UserContext {
     // Methods shared across all architectures (i.e., general registers and exceptions).
 
     /// Returns a reference to the general registers.
+    #[verus_spec(returns self@.frame.general)]
     pub fn general_regs(&self) -> &GeneralRegs {
         &self.user_context.general
     }
 
     /// Returns a mutable reference to the general registers.
+    #[verus_spec(r => ensures
+        *r == old(self)@.frame.general,
+        final(self)@ == old(self)@.with_general(*final(r)),
+    )]
     pub fn general_regs_mut(&mut self) -> &mut GeneralRegs {
         &mut self.user_context.general
     }
 
     /// Takes the CPU exception out.
+    #[verus_spec(ensures
+        final(self)@ == (UserContextView { exception: None, ..old(self)@ }),
+        returns old(self)@.exception,
+    )]
     pub fn take_exception(&mut self) -> Option<CpuException> {
         self.exception.take()
     }
@@ -164,18 +213,28 @@ impl UserContext {
     // Architecture-specific methods.
 
     /// Gets the value of the thread-local storage pointer.
+    #[verus_spec(returns self@.frame.general.tp)]
     pub fn tls_pointer(&self) -> usize {
         self.tp()
     }
 
     /// Sets the value of the thread-local storage pointer.
+    #[verus_spec(ensures final(self)@ == old(self)@.with_general(
+        GeneralRegs { tp: tls, ..old(self)@.frame.general }
+    ))]
     pub fn set_tls_pointer(&mut self, tls: usize) {
         self.set_tp(tls)
     }
 }
 
+verus! {
+
 impl UserContextApiInternal for UserContext {
-    fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
+    open spec fn as_trap_frame_spec(&self) -> TrapFrame {
+        self@.frame
+    }
+
+    /*fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
         loop {
             crate::task::scheduler::might_preempt();
 
@@ -223,8 +282,7 @@ impl UserContextApiInternal for UserContext {
                 break ReturnReason::KernelEvent;
             }
         }
-    }
-
+    }*/
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             general: self.user_context.general,
@@ -235,10 +293,24 @@ impl UserContextApiInternal for UserContext {
 }
 
 impl UserContextApi for UserContext {
+    open spec fn instruction_pointer_spec(&self) -> usize {
+        self@.frame.sepc
+    }
+
+    open spec fn stack_pointer_spec(&self) -> usize {
+        self@.frame.general.sp
+    }
+
     fn instruction_pointer(&self) -> usize {
         self.user_context.sepc
     }
 
+    #[verus_spec(ensures
+        final(self)@ == (UserContextView {
+            frame: TrapFrame { sepc: ip, ..old(self)@.frame },
+            ..old(self)@
+        }),
+    )]
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.user_context.sepc = ip;
     }
@@ -247,23 +319,32 @@ impl UserContextApi for UserContext {
         self.sp()
     }
 
+    #[verus_spec(ensures final(self)@ == old(self)@.with_general(
+        GeneralRegs { sp, ..old(self)@.frame.general }
+    ))]
     fn set_stack_pointer(&mut self, sp: usize) {
         self.set_sp(sp);
     }
 }
 
+} // verus!
 macro_rules! cpu_context_impl_getter_setter {
     ( $( [ $field: ident, $setter_name: ident] ),*) => {
+        #[verus_verify]
         impl UserContext {
             $(
                 #[doc = concat!("Gets the value of ", stringify!($field))]
                 #[inline(always)]
+                #[verus_spec(returns self@.frame.general.$field)]
                 pub fn $field(&self) -> usize {
                     self.user_context.general.$field
                 }
 
                 #[doc = concat!("Sets the value of ", stringify!($field))]
                 #[inline(always)]
+                #[verus_spec(ensures final(self)@ == old(self)@.with_general(
+                    GeneralRegs { $field, ..old(self)@.frame.general }
+                ))]
                 pub fn $setter_name(&mut self, $field: usize) {
                     self.user_context.general.$field = $field;
                 }
@@ -306,7 +387,7 @@ cpu_context_impl_getter_setter!(
     [t6, set_t6]
 );
 
-/// The FPU context of a user task.
+/*/// The FPU context of a user task.
 #[derive(Clone, Debug)]
 pub struct FpuContext {
     inner: FpuContextInner,
@@ -498,4 +579,4 @@ unsafe extern "C" {
     ///
     /// Local IRQs must be disabled and the CPU must support Q extension.
     unsafe fn load_fpu_context_q(ctx: &QFpuContext);
-}
+}*/

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-use core::arch::global_asm;
+use vstd::prelude::*;
 
-use crate::{arch::cpu::context::GeneralRegs, irq::DisabledLocalIrqGuard, mm::fault::TrapFrameApi};
+/*use core::arch::global_asm;*/
 
-global_asm!(include_str!("trap.S"));
+use crate::{
+    arch::cpu::context::GeneralRegs, /*irq::DisabledLocalIrqGuard, mm::fault::TrapFrameApi*/
+};
+/*global_asm!(include_str!("trap.S"));
 
 /// Initializes exception and interrupt handling for the current core.
 ///
@@ -19,6 +22,7 @@ pub(super) unsafe fn init_on_cpu() {
     loongArch64::register::eentry::set_eentry(trap_entry as *const () as usize);
 }
 
+*/
 /// Trap frame of kernel interrupt
 ///
 /// # Trap handler
@@ -34,6 +38,7 @@ pub(super) unsafe fn init_on_cpu() {
 /// ```
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
+#[verus_verify]
 pub struct TrapFrame {
     /// General registers
     pub general: GeneralRegs,
@@ -45,7 +50,7 @@ pub struct TrapFrame {
     pub euen: usize,
 }
 
-impl TrapFrameApi for TrapFrame {
+/*impl TrapFrameApi for TrapFrame {
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.era = ip;
     }
@@ -55,9 +60,11 @@ impl TrapFrameApi for TrapFrame {
     }
 }
 
+*/
 /// Saved registers on a trap.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[verus_verify]
 pub(in crate::arch) struct RawUserContext {
     /// General registers
     pub(in crate::arch) general: GeneralRegs,
@@ -69,7 +76,7 @@ pub(in crate::arch) struct RawUserContext {
     pub(in crate::arch) euen: usize,
 }
 
-impl Default for RawUserContext {
+/*impl Default for RawUserContext {
     fn default() -> Self {
         Self {
             general: GeneralRegs::default(),
@@ -105,3 +112,4 @@ unsafe extern "C" {
     unsafe fn trap_entry();
     unsafe fn run_user(regs: &mut RawUserContext);
 }
+*/

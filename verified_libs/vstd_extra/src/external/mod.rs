@@ -15,6 +15,8 @@ pub mod int_specs;
 pub mod io_port;
 pub mod iter;
 pub mod log;
+#[cfg(target_arch = "loongarch64")]
+pub mod loongarch;
 pub mod maybe_uninit;
 pub mod nonnull;
 pub mod ptr;
