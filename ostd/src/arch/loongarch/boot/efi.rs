@@ -114,7 +114,6 @@ pub(super) struct EfiInitrd {
 
 #[verus_verify]
 impl EfiInitrd {
-    /// Requires the end address to fit in `u64`.
     #[verus_spec(
         requires
             self.base_spec() + self.size_spec() <= u64::MAX,
