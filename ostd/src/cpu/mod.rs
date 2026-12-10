@@ -14,9 +14,8 @@ pub use crate::arch::cpu::context;
 
 /// The CPU privilege level: user mode or kernel mode.
 #[repr(u8)]
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(StructuralEq, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 #[verus_verify]
-#[derive(StructuralEq)]
 pub enum PrivilegeLevel {
     /// User mode.
     User = 0,

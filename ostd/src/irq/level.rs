@@ -16,8 +16,8 @@ use crate::{cpu::PrivilegeLevel /*cpu_local_cell*/};
 /// An `InterruptLevel` is specific to a single CPU
 /// and is meaningless when used by or sent to other CPUs,
 /// hence it is `!Send` and `!Sync`.
-#[verus_verify]
 #[derive(StructuralEq, Clone, Copy, Debug, Eq, PartialEq)]
+#[verus_verify]
 pub enum InterruptLevel {
     /// Level 0 (the task context).
     L0,
