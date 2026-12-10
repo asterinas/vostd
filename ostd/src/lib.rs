@@ -10,6 +10,7 @@
 #![feature(coroutines)]
 #![feature(fn_traits)]
 #![feature(iter_advance_by)]
+#![cfg_attr(target_arch = "aarch64", feature(iter_next_chunk))]
 #![feature(iter_from_coroutine)]
 #![feature(let_chains)]
 #![feature(linkage)]
@@ -43,6 +44,9 @@ pub mod arch;
 pub mod arch;
 #[cfg(target_arch = "loongarch64")]
 #[path = "arch/loongarch/mod.rs"]
+pub mod arch;
+#[cfg(target_arch = "aarch64")]
+#[path = "arch/arm/mod.rs"]
 pub mod arch;
 pub mod boot;
 pub mod console;
