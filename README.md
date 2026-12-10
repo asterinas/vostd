@@ -66,10 +66,16 @@ Verus is cloned and built under `tools/verus`. If the download fails, clone it m
 make                                                               # verify OSTD and its dependencies (or: cargo dv verify)
 make verify-riscv                                                   # verify the RISC-V arch code of OSTD (or: cargo dv verify --target riscv64imac-unknown-none-elf)
 make verify-loongarch                                               # verify the LoongArch arch code of OSTD (or: cargo dv verify --target loongarch64-unknown-none-softfloat)
+make verify-arm                                                     # verify OSTD for AArch64 (or: cargo dv verify --target aarch64-unknown-none-softfloat)
 cargo dv focus --package ostd                                       # ostd only, skip dependency proofs
 cargo dv focus --package ostd -- --verify-only-module sync::rwlock  # verify one ostd module
 cargo dv verify --package vstd_extra                                # the verified dependency crate
 ```
+
+The ARM target verifies the shared OSTD code and the enabled AArch64 modules,
+including page-table descriptors. The imported BSP/SMP boot path, user-mode
+exception handling and GIC initialization depend on shared code that VOSTD
+has not enabled yet.
 
 Partial verification selectors such as `--verify-only-module` require the
 `focus` command.
