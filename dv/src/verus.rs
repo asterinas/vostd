@@ -35,6 +35,7 @@ pub const SUPPORTED_RUST_TARGETS: &[&str] = &[
     "x86_64-unknown-none",
     "riscv64imac-unknown-none-elf",
     "loongarch64-unknown-none-softfloat",
+    "aarch64-unknown-none-softfloat",
     "x86_64-unknown-linux-gnu",
 ];
 
@@ -44,6 +45,7 @@ pub const VALIDATED_RUST_TARGETS: &[&str] = &[
     "x86_64-unknown-none",
     "riscv64imac-unknown-none-elf",
     "loongarch64-unknown-none-softfloat",
+    "aarch64-unknown-none-softfloat",
     "x86_64-unknown-linux-gnu",
 ];
 
