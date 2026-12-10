@@ -3,8 +3,8 @@
 use vstd::prelude::*;
 
 use crate::{
-    arch::{/* cpu::context::UserContext, */ trap::TrapFrame},
-    /* irq::DisabledLocalIrqGuard, */
+    arch::{cpu::context::UserContext, trap::TrapFrame},
+    irq::DisabledLocalIrqGuard,
 };
 
 verus! {
@@ -64,11 +64,11 @@ pub trait UserContextApi {
 }
 
 } // verus!
-/*/// Code execution in the user mode.
+/// Code execution in the user mode.
 ///
 /// This type enables executing the code in user space from a task in the kernel
 /// space safely.
-///
+/*///
 /// Here is a sample code on how to use `UserMode`.
 ///
 /// ```no_run
@@ -91,7 +91,8 @@ pub trait UserContextApi {
 ///     // Handle the event, e.g., a system call.
 ///     handle_return(return_reason);
 /// }
-/// ```
+/// ```*/
+#[verus_verify]
 pub struct UserMode {
     context: UserContext,
 }
@@ -101,13 +102,15 @@ impl !Send for UserMode {}
 // Note that implementing `!Sync` is unnecessary
 // because entering the user space via `UserMode` requires taking a mutable reference.
 
+#[verus_verify]
 impl UserMode {
     /// Creates a new `UserMode`.
+    #[verus_spec(ret => ensures ret.context_spec() == context)]
     pub fn new(context: UserContext) -> Self {
         Self { context }
     }
 
-    /// Starts executing in the user mode. Make sure current task is the task in `UserMode`.
+    /*/// Starts executing in the user mode. Make sure current task is the task in `UserMode`.
     ///
     /// The method returns for one of three possible reasons indicated by [`ReturnReason`].
     /// 1. A system call is issued by the user space;
@@ -122,19 +125,34 @@ impl UserMode {
     pub fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
         crate::task::atomic_mode::might_sleep();
         self.context.execute(hooks)
-    }
+    }*/
 
     /// Returns an immutable reference the user-mode CPU context.
+    #[verus_spec(returns self.context_spec())]
     pub fn context(&self) -> &UserContext {
         &self.context
     }
 
     /// Returns a mutable reference the user-mode CPU context.
+    #[verus_spec(ret =>
+        ensures
+            *ret == old(self).context_spec(),
+            *final(ret) == final(self).context_spec(),
+    )]
     pub fn context_mut(&mut self) -> &mut UserContext {
         &mut self.context
     }
 }
 
+verus! {
+
+impl UserMode {
+    pub closed spec fn context_spec(&self) -> UserContext {
+        self.context
+    }
+}
+
+} // verus!
 /// A reason as to why the control of the CPU is returned from
 /// the user space to the kernel.
 #[derive(Debug, Eq, PartialEq)]
@@ -148,12 +166,14 @@ pub enum ReturnReason {
 }
 
 /// Hooks that will be called during [`UserMode::execute`].
+#[verus_verify]
 pub trait UserModeHooks {
     /// Checks whether a kernel event is pending.
     ///
     /// This method will be called after user space is interrupted
     /// by external interrupts. If the result is `true`,
     /// [`UserMode::execute`] will return with [`ReturnReason::KernelEvent`].
+    #[verus_spec(pending => default_ensures !pending)]
     fn has_kernel_event(&self) -> bool {
         false
     }
@@ -166,6 +186,8 @@ pub trait UserModeHooks {
 }
 
 /// A struct that provides dummy (no-op) user mode hooks.
+#[verus_verify]
 pub struct DummyUserHooks;
 
-impl UserModeHooks for DummyUserHooks {}*/
+#[verus_verify]
+impl UserModeHooks for DummyUserHooks {}
