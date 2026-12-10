@@ -3,14 +3,14 @@
 #[expect(clippy::module_inception)]
 mod trap;
 
-use loongArch64::register::{
+/*use loongArch64::register::{
     estat::{self, Exception, Interrupt, Trap},
     prmd::Prmd,
-};
+};*/
 pub(super) use trap::RawUserContext;
 pub use trap::TrapFrame;
 
-use crate::{
+/*use crate::{
     arch::{
         cpu::context::CpuException,
         irq::{HwIrqLine, disable_local, enable_local},
@@ -130,3 +130,4 @@ unsafe extern "C" fn trap_handler(f: &mut TrapFrame) {
         Trap::Unknown => panic!("Unknown trap, badv: {badv:#x?}, badi: {badi:#x?}, era: {era:#x?}"),
     }
 }
+*/
