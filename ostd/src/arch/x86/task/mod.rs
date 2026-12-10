@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The architecture support of context switch.
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::raw_ptr::PointsTo;
 
 use crate::task::TaskContextApi;
 
@@ -86,7 +88,21 @@ impl TaskContextApi for TaskContext {
 }
 
 unsafe extern "C" {
-    pub(crate) unsafe fn context_switch(nxt: *const TaskContext, cur: *mut TaskContext);
+    /// Switches from `cur` to `nxt` and returns when `cur` resumes.
+    ///
+    /// # Safety
+    ///
+    /// Disable local IRQs and hold both records exclusively. The records and return
+    /// slots must be disjoint. Preserve the suspended stack and continuation until resumption.
+    /// `nxt` needs a valid continuation, a writable slot at its saved RSP, and ABI alignment
+    /// after `ret`. Any active shadow stack must permit the target RIP.
+    #[cfg_attr(verus_keep_ghost, allow(improper_ctypes))]
+    pub(crate) unsafe fn context_switch(
+        nxt: *const TaskContext,
+        cur: *mut TaskContext,
+        #[cfg(verus_keep_ghost)] next: Tracked<PointsTo<TaskContext>>,
+        #[cfg(verus_keep_ghost)] current: Tracked<&mut PointsTo<TaskContext>>,
+    );
     pub(crate) unsafe fn first_context_switch(nxt: *const TaskContext);
     pub(crate) unsafe fn kernel_task_entry_wrapper();
 }
@@ -108,5 +124,26 @@ impl TaskContext {
         self.rip
     }
 }
+
+} // verus!
+#[cfg(verus_keep_ghost)]
+verus! {
+
+pub(crate) assume_specification[ context_switch ](
+    nxt: *const TaskContext,
+    cur: *mut TaskContext,
+    Tracked(next): Tracked<PointsTo<TaskContext>>,
+    Tracked(current): Tracked<&mut PointsTo<TaskContext>>,
+)
+    requires
+        old(current).ptr() == cur,
+        next.ptr() == nxt,
+        cur.addr() != nxt.addr(),
+        next.is_init(),
+    ensures
+        final(current).ptr() == cur,
+        final(current).is_init(),
+        final(current).value().stack_pointer_spec() % 16 == 8,
+;
 
 } // verus!
