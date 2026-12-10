@@ -1,7 +1,7 @@
 //! Verus specifications for the third-party `bitvec` crate, trusted as TCB from
-//! inspection of the `bitvec-1.0.1` source (`store.rs`, `order.rs`,
-//! `vec/{api,ops}.rs`, `slice/{api,ops}.rs`) and centralized here rather than beside
-//! an OSTD caller. `id-alloc` is currently the only consumer (`BitVec<u8, Lsb0>`).
+//! inspection of the `bitvec-1.0.1` source (`store.rs`, `order.rs`, `view.rs`,
+//! `vec/{api,ops}.rs`, `slice.rs`, `slice/{api,iter,ops}.rs`) and centralized here
+//! rather than beside an OSTD caller.
 //!
 //! Contracts are admitted only for trusted primitive storage (`u8`, `u32`, `usize`,
 //! `u64` on 64-bit, with `Lsb0`). `BitStore` alone is insufficient: `Cell`, atomic,
@@ -12,17 +12,21 @@
 //! admitted).
 //!
 //! The model is a `Seq<bool>`; the views below equate every executed `bitvec`
-//! operation to a `Seq` operation, so all reasoning in `id-alloc` stays at the
-//! `Seq<bool>` level.
-use crate::seq_extra::is_first_zero;
+//! operation to a `Seq` operation, so callers can reason at the `Seq<bool>` level.
+use crate::{bits::u64_bit_is_set, seq_extra::is_first_zero};
 use bitvec::{
     order::{BitOrder, Lsb0},
-    slice::{BitSlice, BitSliceIndex},
+    slice::{BitSlice, BitSliceIndex, IterOnes},
     store::BitStore,
     vec::BitVec,
+    view::BitView,
 };
 use core::ops::{Deref, DerefMut, Index, Range};
-use vstd::{prelude::*, std_specs::core::IndexSpec};
+use vstd::{
+    layout::size_of,
+    prelude::*,
+    std_specs::{core::IndexSpec, iter::IteratorSpec},
+};
 
 macro_rules! bitvec_model_axiom {
     ($name:ident, $t:ty) => {
@@ -73,6 +77,29 @@ pub trait ExBitSliceIndex<'a, T: BitStore, O: BitOrder> {
     type Mut;
 }
 
+/// Verus declaration for bitvec's `BitView` trait.
+#[verifier::external_trait_specification]
+#[verifier::external_trait_extension(BitViewSpec via BitViewSpecImpl)]
+pub trait ExBitView {
+    type ExternalTraitSpecificationFor: BitView;
+
+    type Store: BitStore;
+
+    spec fn view_bits_req<O: BitOrder>(&self) -> bool;
+
+    fn view_bits<O: BitOrder>(&self) -> &BitSlice<Self::Store, O>
+        requires
+            self.view_bits_req::<O>(),
+    ;
+}
+
+#[verifier::assume_external_impl]
+impl<T: BitStore> BitViewSpecImpl for [T] {
+    open spec fn view_bits_req<O: BitOrder>(&self) -> bool {
+        obeys_bitvec_model::<T, O>() && self@.len() * (8 * size_of::<T>()) <= usize::MAX / 8
+    }
+}
+
 /// Opaque external wrapper for the owned bitmap type.
 #[verifier::external_type_specification]
 #[verifier::external_body]
@@ -87,11 +114,30 @@ pub struct ExBitVec<T: BitStore, O: BitOrder>(BitVec<T, O>);
 #[verifier::reject_recursive_types(O)]
 pub struct ExBitSlice<T: BitStore, O: BitOrder>(BitSlice<T, O>);
 
+/// Proxy for [`IterOnes`] returned by [`BitSlice::iter_ones`].
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(T)]
+#[verifier::reject_recursive_types(O)]
+pub struct ExIterOnes<'a, T: 'a + BitStore, O: BitOrder>(IterOnes<'a, T, O>);
+
 /// The full bitmap, modelled as a sequence of booleans.
 pub uninterp spec fn bitvec_view<T: BitStore, O: BitOrder>(b: &BitVec<T, O>) -> Seq<bool>;
 
 /// The content of a borrowed bit-slice, modelled as a sequence of booleans.
 pub uninterp spec fn bitslice_view<T: BitStore, O: BitOrder>(b: &BitSlice<T, O>) -> Seq<bool>;
+
+/// The value of semantic bit `bit` within a single `T` storage element under bit order `O`.
+pub uninterp spec fn bitstore_bit<T: BitStore, O: BitOrder>(elem: T, bit: int) -> bool;
+
+/// Under `Lsb0`, bit `b` of a `u64` element is `(elem & (1u64 << b)) != 0`.
+#[cfg(target_pointer_width = "64")]
+pub broadcast axiom fn axiom_u64_lsb0_bit(elem: u64, b: int)
+    requires
+        0 <= b < 64,
+    ensures
+        #[trigger] bitstore_bit::<u64, Lsb0>(elem, b) == u64_bit_is_set(elem, b),
+;
 
 /// Whether storage and order support the immutable sequence model. Only the
 /// concrete instances in `group_bitvec_models` are trusted below.
@@ -126,8 +172,11 @@ pub broadcast group group_bitvec_models {
     axiom_usize_bitvec_model,
     axiom_usize_bitslice_index_model,
     axiom_range_bitslice_get_model,
+    axiom_bitslice_index_range_req,
     #[cfg(target_pointer_width = "64")]
     axiom_u64_bitvec_model,
+    #[cfg(target_pointer_width = "64")]
+    axiom_u64_lsb0_bit,
 }
 
 /// Derefs to a `BitSlice` over exactly the `BitVec`'s own bits.
@@ -309,6 +358,79 @@ pub assume_specification<T: BitStore, O: BitOrder>[ BitSlice::<T, O>::first_zero
                 #![trigger bitslice_view(bv)[i]]
                 0 <= i < bitslice_view(bv).len() ==> bitslice_view(bv)[i],
         },
+;
+
+/// Views an element slice as a `BitSlice` over all bits of its elements in order `O`.
+/// Panics if the slice length reaches `BitSlice::<T, O>::MAX_ELTS` (excluded by
+/// `BitViewSpec::view_bits_req`, requiring `slice.len() * 8 * size_of::<T>() <= usize::MAX / 8`).
+pub assume_specification<'a, T: BitStore, O: BitOrder>[ <[T] as BitView>::view_bits::<O> ](
+    slice: &'a [T],
+) -> (ret: &'a BitSlice<T, O>)
+    ensures
+        bitslice_view(ret).len() == slice@.len() * (8 * size_of::<T>()),
+        forall|i: int|
+            #![trigger bitslice_view(ret)[i]]
+            0 <= i < bitslice_view(ret).len() ==> bitslice_view(ret)[i] == bitstore_bit::<T, O>(
+                slice@[i / (8 * size_of::<T>() as int)],
+                i % (8 * size_of::<T>() as int),
+            ),
+;
+
+/// `BitSlice`'s `Index<Range<usize>>` precondition (`index_req`): `start <= end <= len`,
+/// the condition under which range indexing does not panic.
+pub broadcast axiom fn axiom_bitslice_index_range_req<T: BitStore, O: BitOrder>(
+    bv: &BitSlice<T, O>,
+    range: Range<usize>,
+)
+    requires
+        obeys_bitvec_model::<T, O>(),
+    ensures
+        #![trigger <BitSlice<T, O> as IndexSpec<Range<usize>>>::index_req(bv, &range)]
+        <BitSlice<T, O> as IndexSpec<Range<usize>>>::index_req(bv, &range) == (range.start
+            <= range.end && range.end <= bitslice_view(bv).len()),
+;
+
+/// Borrows the sub-slice `bv[range.start..range.end]`. Panics if
+/// `!(range.start <= range.end <= bitslice_view(bv).len())`.
+pub assume_specification<'a, T: BitStore, O: BitOrder>[ <BitSlice<T, O> as Index<
+    Range<usize>,
+>>::index ](bv: &'a BitSlice<T, O>, range: Range<usize>) -> (ret: &'a <BitSlice<T, O> as Index<
+    Range<usize>,
+>>::Output)
+    ensures
+        obeys_bitvec_model::<T, O>() ==> bitslice_view(ret) == bitslice_view(
+            bv,
+        )[range.start..range.end],
+;
+
+/// Iterates over the indices of all `1` bits in `bv` in strictly ascending order.
+pub assume_specification<'a, T: BitStore, O: BitOrder>[ BitSlice::<T, O>::iter_ones ](
+    bv: &'a BitSlice<T, O>,
+) -> (iter: IterOnes<'a, T, O>)
+    requires
+        obeys_bitvec_model::<T, O>(),
+    ensures
+        IteratorSpec::obeys_prophetic_iter_laws(&iter),
+        IteratorSpec::produces(&iter) == Seq::new(
+            IteratorSpec::remaining(&iter).len(),
+            |i: int| true,
+        ),
+        IteratorSpec::decrease(&iter) == Some(IteratorSpec::remaining(&iter).len()),
+        IteratorSpec::remaining(&iter).len() <= bitslice_view(bv).len(),
+        forall|i: int, j: int|
+            0 <= i < j < IteratorSpec::remaining(&iter).len() ==> IteratorSpec::remaining(&iter)[i]
+                < IteratorSpec::remaining(&iter)[j],
+        forall|i: int|
+            0 <= i < IteratorSpec::remaining(&iter).len() ==> {
+                let idx = #[trigger] IteratorSpec::remaining(&iter)[i];
+                &&& idx < bitslice_view(bv).len()
+                &&& bitslice_view(bv)[idx as int]
+            },
+        forall|k: int|
+            0 <= k < bitslice_view(bv).len() && #[trigger] bitslice_view(bv)[k]
+                ==> IteratorSpec::remaining(&iter).contains(k as usize),
+    opens_invariants none
+    no_unwind
 ;
 
 } // verus!
