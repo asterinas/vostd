@@ -53,7 +53,7 @@ impl PagingConstsTrait for PagingConsts {
     open const HIGHEST_TRANSLATION_LEVEL: PagingLevel = 4;
 
     /* Verus rejects the size_of call in a trait associated constant initializer.
-     * Origin Rust: const PTE_SIZE: usize = core::mem::size_of::<PageTableEntry>();
+     * Origin Rust: const PTE_SIZE: usize = size_of::<PageTableEntry>();
      */
     open const PTE_SIZE: usize = PTE_SIZE;
 
@@ -107,6 +107,17 @@ bitflags::bitflags! {
         const ATTR_DEVICE     = 1 << 2;
         /// Bit 8-9: Inner shareability (effective only for Normal memory).
         const SH_INNER        = 3 << 8;
+    }
+}
+
+bitflags::bitflags! {
+    /// Flags that can be stored on intermediate page table entries.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(crate) struct PageTableFlags: u8 {
+        /// The first bit available for software use.
+        const AVAIL1 = 0b01000000;
+        /// The second bit available for software use.
+        const AVAIL2 = 0b10000000;
     }
 }
 
@@ -255,6 +266,7 @@ pub fn current_page_table_paddr() -> Paddr {
     ttbr - (SHARED_ASID << ASID_SHIFT)
 }
 
+/// ARM page-table descriptor exposed as `UserPtConfig`'s `PageTableConfig::E`.
 #[verus_verify]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod)]
@@ -274,6 +286,71 @@ global layout PageTableEntry is size == 8, align == 8;
 impl PageTableEntry {
     const PHYS_ADDR_MASK: usize = 0x0000_FFFF_FFFF_F000;
 
+    // AVAIL1 and AVAIL2 occupy bits 6–7 in PageTableFlags and 55–56 in a descriptor.
+    const PT_FLAGS_SHIFT: usize = 55 - 6;
+
+    pub(crate) closed spec fn pt_flags_spec(&self) -> PageTableFlags {
+        PageTableFlags::from_bits_truncate((self.0 >> Self::PT_FLAGS_SHIFT) as u8)
+    }
+
+    #[verifier::when_used_as_spec(pt_flags_spec)]
+    pub(crate) fn pt_flags(&self) -> (flags: PageTableFlags)
+        returns
+            self.pt_flags(),
+    {
+        PageTableFlags::from_bits_truncate((self.0 >> Self::PT_FLAGS_SHIFT) as u8)
+    }
+
+    pub(crate) fn new_pt_with_flags(pa: Paddr, flags: PageTableFlags) -> (entry: Self)
+        requires
+            pa < CurrentArch::ARCH_MAX_PADDR,
+        ensures
+            entry.pt_flags() == PageTableFlags::from_bits_truncate(flags.bits()),
+            (entry.as_usize() & PteFlags::HIGH_IGN1.bits() != 0) == (flags.bits()
+                & PageTableFlags::AVAIL1.bits() != 0),
+            (entry.as_usize() & PteFlags::HIGH_IGN2.bits() != 0) == (flags.bits()
+                & PageTableFlags::AVAIL2.bits() != 0),
+            entry.as_usize() & !(PteFlags::HIGH_IGN1.bits() | PteFlags::HIGH_IGN2.bits())
+                == Self::new_pt(pa).as_usize(),
+            flags.bits() == 0 ==> entry == Self::new_pt(pa),
+    {
+        /* VOSTD accepts page offsets, so it checks the upper bound and masks the address
+         * before combining it with the descriptor flags.
+         * Origin Rust: debug_assert_eq!(paddr & !Self::PHYS_ADDR_MASK, 0,
+         *     "page table physical address contains invalid bits");
+         * Self(paddr | flags)
+         */
+        debug_assert!(pa < CurrentArch::ARCH_MAX_PADDR);
+        let bits = flags.bits() & PageTableFlags::all().bits();
+        let raw = (pa & Self::PHYS_ADDR_MASK) | PteFlags::VALID.bits() | PteFlags::NON_HUGE.bits()
+            | ((bits as usize) << Self::PT_FLAGS_SHIFT);
+        proof {
+            assert(PteFlags::VALID.bits() == 1 && PteFlags::NON_HUGE.bits() == 2
+                && PteFlags::HIGH_IGN1.bits() == 0x0080_0000_0000_0000usize
+                && PteFlags::HIGH_IGN2.bits() == 0x0100_0000_0000_0000usize
+                && PageTableFlags::AVAIL1.bits() == 0x40u8 && PageTableFlags::AVAIL2.bits()
+                == 0x80u8 && PteFlags::HIGH_IGN1.bits() | PteFlags::HIGH_IGN2.bits()
+                == 0x0180_0000_0000_0000usize && PageTableFlags::all().bits() == 0xc0u8)
+                by (compute_only);
+            let input = flags.bits();
+            let base = Self::new_pt(pa).as_usize();
+            assert(((raw >> Self::PT_FLAGS_SHIFT) as u8 & 0xc0u8) == bits && raw
+                & !0x0180_0000_0000_0000usize == base && ((raw & 0x0080_0000_0000_0000usize != 0)
+                == (input & 0x40u8 != 0)) && ((raw & 0x0100_0000_0000_0000usize != 0) == (input
+                & 0x80u8 != 0)) && (input == 0 ==> raw == base)) by (bit_vector)
+                requires
+                    base == (pa & Self::PHYS_ADDR_MASK) | 1usize | 2usize,
+                    raw == base | ((bits as usize) << Self::PT_FLAGS_SHIFT),
+                    bits == input & 0xc0u8,
+            ;
+            PageTableFlags::lemma_eq_from_bits(
+                Self(raw).pt_flags(),
+                PageTableFlags::from_bits_truncate(input),
+            );
+        }
+        Self(raw)
+    }
+
     pub proof fn lemma_layout()
         ensures
             size_of::<Self>() == 8,
@@ -286,6 +363,8 @@ impl PageTableEntry {
 }
 
 } // verus!
+// These helpers share the bit conversions from Asterinas's new_page and prop
+// between the executable methods and their Verus specifications.
 // VOSTD carries AVAIL1 in PageFlags. Upstream carries the same software bit
 // in PrivilegedPageFlags. Both representations store it in HIGH_IGN1.
 #[verus_verify(dual_spec)]
@@ -352,6 +431,8 @@ impl PodOnce for PageTableEntry {
 
 }
 
+// Asterinas converts to and from PteScalar through PteTrait::{from_repr, to_repr}.
+// PageTableEntryTrait exposes construction, presence, leaf status and properties separately.
 impl PageTableEntryTrait for PageTableEntry {
     closed spec fn new_absent_spec() -> Self {
         Self(0)
@@ -382,7 +463,8 @@ impl PageTableEntryTrait for PageTableEntry {
         )
     }
 
-    // The ARM constructor always sets the accessed bit to prevent an access flag fault.
+    // ARM sets ACCESSED to prevent an access flag fault. Callers must include it
+    // so that new_page(..., prop).prop() returns the original prop.
     open spec fn new_page_req(_pa: Paddr, _level: PagingLevel, prop: PageProperty) -> bool {
         &&& prop.inv()
         &&& prop.flags.bits() & PageFlags::ACCESSED.bits() != 0
@@ -390,6 +472,13 @@ impl PageTableEntryTrait for PageTableEntry {
     }
 
     fn new_page(pa: Paddr, level: PagingLevel, prop: PageProperty) -> Self {
+        /* VOSTD accepts page offsets, so it checks the upper bound and masks the address
+         * before combining it with the descriptor flags.
+         * Origin Rust: debug_assert_eq!(paddr & !Self::PHYS_ADDR_MASK, 0,
+         *     "page physical address contains invalid bits");
+         * Self(paddr | flags)
+         */
+        debug_assert!(pa < CurrentArch::ARCH_MAX_PADDR);
         proof {
             lemma_page(pa, level, prop);
             lemma_address(pa);
@@ -412,7 +501,7 @@ impl PageTableEntryTrait for PageTableEntry {
             lemma_pt(pa);
             lemma_address(pa);
         }
-        Self((pa & Self::PHYS_ADDR_MASK) | PteFlags::VALID.bits() | PteFlags::NON_HUGE.bits())
+        Self::new_pt_with_flags(pa, PageTableFlags::empty())
     }
 
     closed spec fn paddr_spec(&self) -> Paddr {
@@ -453,6 +542,8 @@ impl PageTableEntryTrait for PageTableEntry {
         }
     }
 
+    // set_prop rebuilds a present leaf at the same address. SH_INNER is set on
+    // leaf mappings and clear on child-table descriptors. Absent entries are left alone.
     closed spec fn set_prop_req(self, prop: PageProperty) -> bool {
         Self::new_page_req(self.paddr(), 1, prop) && (!self.is_present() || self.0
             & PteFlags::SH_INNER.bits() != 0)
@@ -474,8 +565,8 @@ impl PageTableEntryTrait for PageTableEntry {
         }
     }
 
-    // Upstream tests presence before inspecting NON_HUGE in to_repr. The
-    // shared trait also queries absent entries, which cannot be huge mappings.
+    // Above level 1, Asterinas's is_last returns true for a zero entry, but to_repr
+    // checks presence first. VOSTD queries is_last directly and requires false for that entry.
     closed spec fn is_last_spec(&self, level: PagingLevel) -> bool {
         level == 1 || (self.is_present() && self.0 & PteFlags::NON_HUGE.bits() == 0)
     }
@@ -488,6 +579,8 @@ impl PageTableEntryTrait for PageTableEntry {
         self.0
     }
 
+    // Asterinas inherits the raw conversions from PteTrait. Here as_usize and
+    // from_usize unwrap and wrap the usize directly, preserving every descriptor bit.
     fn as_usize(self) -> usize {
         self.0
     }
