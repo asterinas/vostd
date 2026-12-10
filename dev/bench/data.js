@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796882779433,
+  "lastUpdate": 1796883478407,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -19110,6 +19110,96 @@ window.BENCHMARK_DATA = {
             "value": 1458623,
             "unit": "rlimit",
             "extra": "smt-run=404ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "liudugang@szu.edu.cn",
+            "name": "DID-Lab-SZU",
+            "username": "DID-Lab-SZU"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ffe997d1ddf944178ce00e6ece3628c1889e9ba5",
+          "message": "prove: Verify InterruptLevel query methods (#1046)\n\n* Verify InterruptLevel query methods\n\n* Group StructuralEq with existing derives\n\n---------\n\nCo-authored-by: lifetruthuu <lifetruthuuu@gmail.com>",
+          "timestamp": "2026-12-10T14:09:00+08:00",
+          "tree_id": "886b25f78c22cf76f8eb0c5e8d78f5fb8008d35a",
+          "url": "https://github.com/asterinas/vostd/commit/ffe997d1ddf944178ce00e6ece3628c1889e9ba5"
+        },
+        "date": 1796883477581,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1153160738,
+            "unit": "rlimit",
+            "extra": "verified=5421 errors=0 smt-run=267,764ms wall=229,887ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 306284606,
+            "unit": "rlimit",
+            "extra": "smt-run=90,583ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 182179249,
+            "unit": "rlimit",
+            "extra": "smt-run=19,931ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 138089433,
+            "unit": "rlimit",
+            "extra": "smt-run=30,335ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=2,789ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 8787959,
+            "unit": "rlimit",
+            "extra": "smt-run=1,184ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,731ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=748ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=614ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=630ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1458623,
+            "unit": "rlimit",
+            "extra": "smt-run=368ms"
           }
         ]
       }
