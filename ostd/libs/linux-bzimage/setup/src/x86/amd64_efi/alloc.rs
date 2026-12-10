@@ -62,6 +62,7 @@ pub(super) fn alloc_pages(ty: AllocateType, size: usize) -> &'static mut [MaybeU
 
     proof! {
         // SAFETY #1: non-null address and non-overflowing byte range for `from_raw_parts_mut`.
+        vstd::std_specs::ptr::axiom_nonnull_addr_nonzero(allocated);
         assert(allocated.as_ptr().addr() != 0);
         assert(allocated.as_ptr().addr() + size <= usize::MAX);
     }

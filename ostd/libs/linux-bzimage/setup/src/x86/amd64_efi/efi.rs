@@ -5,8 +5,8 @@ use vstd_extra::external::{
     c_str::bytes_with_nul,
     iter::axiom_step_by_byte_pairs,
     uefi::{
-        UefiBootServicesAuth, axiom_loaded_image_obeys_uefi_protocol_model,
-        axiom_loaded_image_protocol_options, handle_loaded_image_options, loader_pages_available,
+        UefiBootServicesAuth, axiom_loaded_image_protocol_options, handle_loaded_image_options,
+        loader_pages_available,
     },
     uefi_raw::MemoryType,
 };
@@ -179,11 +179,7 @@ closed spec fn has_nonzero_high_byte(options: Seq<u8>) -> bool {
 )]
 fn load_cmdline() -> Option<&'static CStr> {
     proof! {
-        broadcast use
-            axiom_step_by_byte_pairs,
-            axiom_loaded_image_obeys_uefi_protocol_model,
-            axiom_loaded_image_protocol_options,
-        ;
+        broadcast use axiom_step_by_byte_pairs, axiom_loaded_image_protocol_options;
     }
     uefi::println!("[EFI stub] Loading the cmdline");
 

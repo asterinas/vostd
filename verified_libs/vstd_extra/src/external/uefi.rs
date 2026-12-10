@@ -90,16 +90,6 @@ impl View for UefiBootServicesAuth {
     }
 }
 
-/// Model-validity predicate for UEFI protocols whose `ProtocolPointer::mut_ptr_from_ffi`
-/// conversion is reviewed and whose opened interface is guaranteed non-null.
-pub uninterp spec fn obeys_uefi_protocol_model<P: ProtocolPointer + ?Sized>() -> bool;
-
-/// Trusted: `LoadedImage` is a `Sized` UEFI 2.10 Section 9.1 protocol with a non-null interface.
-pub broadcast axiom fn axiom_loaded_image_obeys_uefi_protocol_model()
-    ensures
-        #[trigger] obeys_uefi_protocol_model::<LoadedImage>(),
-;
-
 /// Whether firmware can satisfy `boot::open_protocol_exclusive::<P>(handle)` in `firmware_state`.
 pub uninterp spec fn protocol_exclusively_available<P: ProtocolPointer + ?Sized>(
     firmware_state: nat,
@@ -178,9 +168,8 @@ pub broadcast axiom fn axiom_loaded_image_protocol_options(
 
 /// See <https://docs.rs/uefi/0.37.0/uefi/boot/struct.ScopedProtocol.html#impl-Deref-for-ScopedProtocol%3CP%3E>.
 ///
-/// Note: `Deref::deref` cannot carry an extra `requires` in Verus, so nullable
-/// protocols (such as `DevicePath`) are excluded by `obeys_uefi_protocol_model`
-/// on `open_protocol_exclusive` and `no_unwind` is omitted here.
+/// Note: `ScopedProtocol::deref` panics if the protocol's interface pointer is null,
+/// and `Deref::deref` cannot carry an extra `requires` in Verus, so `no_unwind` is omitted here.
 pub assume_specification<'a, P: Protocol + ?Sized>[ <ScopedProtocol<P> as Deref>::deref ](
     scope: &'a ScopedProtocol<P>,
 ) -> (ret: &'a <ScopedProtocol<P> as Deref>::Target)
@@ -245,7 +234,6 @@ pub fn image_handle() -> Handle {
     requires
         old(boot).boot_services_active(),
         old(boot).image_handle_initialized(),
-        obeys_uefi_protocol_model::<P>(),
     ensures
         final(boot)@ == old(boot)@.advance_firmware_state(1),
         old(boot).can_open_protocol_exclusive::<P>(handle) ==> ret is Ok,
@@ -270,7 +258,6 @@ pub fn open_protocol_exclusive<P: ProtocolPointer + ?Sized>(
         ret matches Ok(ptr) ==> {
             let addr = ptr.as_ptr().addr();
             let len = count * boot::PAGE_SIZE;
-            &&& addr != 0
             &&& addr + len <= usize::MAX
             &&& (ty matches AllocateType::MaxAddress(max) ==> count == 0 || addr + len - 1 <= max)
             &&& (ty matches AllocateType::Address(requested) ==> count == 0 || addr == requested)
