@@ -106,7 +106,7 @@ pub enum CpuException {
     },
 }
 
-/*const ECODE_FPE: usize = 0x12;*/
+const ECODE_FPE: usize = 0x12;
 
 /// Faulting virtual address of address-related exceptions.
 pub type FaultAddress = usize;
