@@ -96,7 +96,7 @@ pub trait Log: Sync + Send {
 pub struct Record<'a> {
     level: Level,
     prefix: &'static str,
-    #[spec_accessor(name = spec_args)]
+    #[spec_accessor]
     args: fmt::Arguments<'a>,
     module_path: &'static str,
     file: &'static str,
@@ -111,7 +111,7 @@ impl<'a> Record<'a> {
     #[verus_spec(ret => ensures
         ret.level() == level,
         ret.prefix() == prefix,
-        ret.spec_args() == args,
+        ret.args_spec() == args,
         ret.module_path() == module_path,
         ret.file() == file,
         ret.line() == line,
@@ -149,7 +149,7 @@ impl<'a> Record<'a> {
     }
 
     /// Returns the formatted message arguments.
-    #[verus_spec(ret => ensures *ret == self.spec_args())]
+    #[verus_spec(ret => ensures *ret == self.args_spec())]
     pub fn args(&self) -> &fmt::Arguments<'a> {
         &self.args
     }
