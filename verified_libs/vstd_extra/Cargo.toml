@@ -27,6 +27,7 @@ uefi-raw.workspace = true
 x86_64.workspace = true
 x86.workspace = true
 tdx-guest.workspace = true
+uefi = { version = "0.37.0", default-features = false }
 
 [target.'cfg(target_arch = "loongarch64")'.dependencies]
 loongArch64.workspace = true

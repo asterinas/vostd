@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::prelude::*;
+use vstd_extra::external::uefi::UefiBootServicesAuth;
+
 use core::mem::MaybeUninit;
 
 use uefi::boot::AllocateType;
@@ -20,18 +23,49 @@ pub(crate) fn alloc_at(addr: usize, size: usize) -> &'static mut [MaybeUninit<u8
     allocated
 }
 
+#[verus_spec(ret =>
+    with Tracked(boot): Tracked<&mut UefiBootServicesAuth>,
+    requires
+        old(boot).boot_services_active(),
+        size <= isize::MAX,
+        old(boot).can_allocate_loader_pages(
+            ty,
+            ((size + super::efi::PAGE_SIZE - 1) / (super::efi::PAGE_SIZE as int)) as usize,
+        ),
+    ensures
+        final(boot)@ == old(boot)@.advance_firmware_state(1),
+        ret@.len() == size,
+)]
 pub(super) fn alloc_pages(ty: AllocateType, size: usize) -> &'static mut [MaybeUninit<u8>] {
     assert!(
         size <= isize::MAX as usize,
         "the size to allocate exceeds `isize::MAX`"
     );
 
-    let allocated = uefi::boot::allocate_pages(
-        ty,
-        uefi::boot::MemoryType::LOADER_DATA,
-        size.div_ceil(super::efi::PAGE_SIZE as usize),
-    )
+    /* Use the tracked UEFI allocation wrapper to carry boot-services authority.
+     * Origin Rust:
+     * let allocated = uefi::boot::allocate_pages(
+     *     ty,
+     *     uefi::boot::MemoryType::LOADER_DATA,
+     *     size.div_ceil(super::efi::PAGE_SIZE as usize),
+     * )
+     * .expect("the UEFI allocation fails");
+     */
+    let allocated = {
+        proof_with! { Tracked(&mut *boot) }
+        vstd_extra::external::uefi::allocate_loader_pages(
+            ty,
+            size.div_ceil(super::efi::PAGE_SIZE as usize),
+        )
+    }
     .expect("the UEFI allocation fails");
+
+    proof! {
+        // SAFETY #1: non-null address and non-overflowing byte range for `from_raw_parts_mut`.
+        vstd::std_specs::ptr::axiom_nonnull_addr_nonzero(allocated);
+        assert(allocated.as_ptr().addr() != 0);
+        assert(allocated.as_ptr().addr() + size <= usize::MAX);
+    }
 
     // SAFETY:
     // 1. The address is not zero and the size is reasonable (there are less the `isize::MAX` bytes

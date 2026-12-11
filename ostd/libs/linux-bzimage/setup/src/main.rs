@@ -20,6 +20,7 @@
 #![no_std]
 #![no_main]
 #![feature(maybe_uninit_fill)]
+#![feature(proc_macro_hygiene)]
 
 mod console;
 mod loader;
