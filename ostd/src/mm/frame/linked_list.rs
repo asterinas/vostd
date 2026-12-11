@@ -1185,12 +1185,14 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
                     } else {
                         p - 1
                     };
-                    let fp = owner.list_own.meta_value_at(*regions, np);
+                    assert(owner.list_own.list[np] == oldl.list[p]);
                     oldl.lemma_relate_region_at_index(regions0, p);
-                    oldl.lemma_relate_region_at_index(regions0, nn);
                     oldl.lemma_relate_region_indices_distinct(regions0, p, nn);
                     oldl.lemma_relate_region_at_facts(regions0, p);
-                    oldl.lemma_relate_region_at_facts(regions0, nn);
+                    assert(regions.slot_owners[i] == regions0.slot_owners[i]);
+                    if p != nn - 1 && p != nn + 1 {
+                        assert(owner.list_own.metadata_perms[np] == oldl.metadata_perms[p]);
+                    }
                     assert(regions.contains(i));
                 }
                 LinkedListOwner::lemma_pop_preserves_relate_region(
