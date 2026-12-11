@@ -6,7 +6,10 @@
 //! `Clone` and `IoMem::slice` are disabled for insensitive mappings; sensitive mappings allow only unsafe I/O.
 use vstd::{arithmetic::power2::is_pow2, prelude::*};
 
-use vstd_extra::arithmetic::{nat_align_down, nat_align_up};
+use vstd_extra::{
+    SpecAccessors,
+    arithmetic::{nat_align_down, nat_align_up},
+};
 
 use crate::mm::kspace::kvirt_area::kvirt_alloc_oom_condition;
 use crate::specs::{
@@ -61,11 +64,12 @@ pub struct ExInsensitive(Insensitive);
 /* Only sensitive mappings implement Clone to preserve exclusive allocation permissions.
  * Origin Rust: #[derive(Clone, Debug)]
  */
-#[derive(Debug)]
+#[derive(Debug, SpecAccessors)]
 #[verus_verify]
 pub struct IoMem<SecuritySensitivity = Insensitive> {
     kvirt_area: Arc<KVirtArea>,
     // The actually used range for MMIO is `kvirt_area.start + offset..kvirt_area.start + offset + limit`
+    #[spec_accessor]
     offset: usize,
     limit: usize,
     pa: Paddr,
@@ -82,11 +86,6 @@ impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
     /// Virtual address of the first byte exposed by this mapping.
     pub closed spec fn mapped_start_spec(&self) -> nat {
         self.kvirt_area.range.start as nat + self.offset as nat
-    }
-
-    /// Logical offset into the page-aligned mapping.
-    pub closed spec fn offset_spec(&self) -> usize {
-        self.offset
     }
 
     /// The allocator-issued permit for the original MMIO range, if present.

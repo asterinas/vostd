@@ -2,6 +2,7 @@
 //! User mode.
 use vstd::prelude::*;
 
+#[cfg(not(target_arch = "aarch64"))]
 use crate::{
     arch::{cpu::context::UserContext, trap::TrapFrame},
     irq::DisabledLocalIrqGuard,
@@ -12,6 +13,7 @@ verus! {
 /// The internal interface that every CPU architecture-specific [`UserContext`] implements.
 ///
 /// This should only used in [`UserMode`]. It is only visible in `ostd`.
+#[cfg(not(target_arch = "aarch64"))]
 pub(crate) trait UserContextApiInternal {
     /*/// Starts executing in the user mode.
     fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason;*/

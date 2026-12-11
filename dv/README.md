@@ -25,7 +25,8 @@ selects the Rust target triple, and it is passed to `cargo-verus` as `--target`:
 cargo dv verify --package ostd --target x86_64-unknown-none
 ```
 
-The default is `x86_64-unknown-none`. `riscv64imac-unknown-none-elf` and
+The default is `x86_64-unknown-none`. `aarch64-unknown-none-softfloat`,
+`riscv64imac-unknown-none-elf` and
 `loongarch64-unknown-none-softfloat` are also validated targets.
 
 ### Linux host target
