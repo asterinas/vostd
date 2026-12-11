@@ -6,7 +6,7 @@ mod trap;
 pub(super) use trap::RawUserContext;
 pub use trap::TrapFrame;
 
-use crate::{
+/*use crate::{
     arch::{
         cpu::context::{CpuException, CpuTrap},
         irq::{IRQ_CHIP, PSTATE_I, disable_local, enable_local},
@@ -68,3 +68,4 @@ extern "C" fn trap_handler(f: &mut TrapFrame) {
         ),
     }
 }
+*/

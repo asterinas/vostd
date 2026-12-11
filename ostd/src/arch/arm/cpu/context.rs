@@ -1,25 +1,33 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU execution context control.
-use alloc::boxed::Box;
-use core::{arch::asm, fmt::Debug};
+use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
 
-use zerocopy::IntoBytes;
+/*use alloc::boxed::Box;*/
+use core::{/*arch::asm,*/ fmt::Debug};
+
+/*use zerocopy::IntoBytes;*/
 
 use crate::{
     arch::{
-        irq::IRQ_CHIP,
+        /*irq::IRQ_CHIP,*/
         trap::{RawUserContext, TrapFrame},
     },
-    cpu::PrivilegeLevel,
-    irq::call_irq_callback_functions,
-    user::{ReturnReason, UserContextApi, UserContextApiInternal, UserModeHooks},
+    /*cpu::PrivilegeLevel,
+    irq::call_irq_callback_functions,*/
+    user::{
+        /*ReturnReason,*/ UserContextApi, UserContextApiInternal,
+        /*UserModeHooks,*/
+    },
 };
 
 /// Userspace CPU context, including general-purpose registers and exception information.
 #[repr(C)]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, SpecAccessors)]
+#[verus_verify]
 pub struct UserContext {
     user_context: RawUserContext,
+    #[spec_accessor]
     exception: Option<CpuException>,
 }
 
@@ -27,6 +35,7 @@ pub struct UserContext {
 #[expect(missing_docs)]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[verus_verify]
 pub struct GeneralRegs {
     pub x1: usize,
     pub x2: usize,
@@ -69,6 +78,7 @@ pub struct GeneralRegs {
 /// Every enum variant corresponds to one exception defined by the ARM
 /// architecture.
 #[derive(Clone, Debug)]
+#[verus_verify]
 pub enum CpuException {
     /// Unknown reason.
     Unknown,
@@ -112,7 +122,7 @@ pub enum CpuException {
     BrkInstruction,
 }
 
-#[derive(Clone, Debug)]
+/*#[derive(Clone, Debug)]
 pub(in crate::arch) enum CpuTrap {
     Exception(CpuException),
     Interrupt,
@@ -179,20 +189,37 @@ impl CpuTrap {
     }
 }
 
+*/
+#[verus_verify]
 impl UserContext {
     // Methods shared across all architectures (i.e., general registers and exceptions).
 
     /// Returns a reference to the general registers.
+    #[verus_spec(regs => ensures *regs == self.trap_frame_spec().general)]
     pub fn general_regs(&self) -> &GeneralRegs {
         &self.user_context.general
     }
 
     /// Returns a mutable reference to the general registers.
+    #[verus_spec(regs =>
+        ensures
+            *regs == old(self).trap_frame_spec().general,
+            final(self).trap_frame_spec() == (TrapFrame {
+                general: *final(regs), ..old(self).trap_frame_spec()
+            }),
+            final(self).exception_spec() == old(self).exception_spec(),
+    )]
     pub fn general_regs_mut(&mut self) -> &mut GeneralRegs {
         &mut self.user_context.general
     }
 
     /// Takes the CPU exception out.
+    #[verus_spec(
+        ensures
+            final(self).exception_spec() is None,
+            final(self).trap_frame_spec() == old(self).trap_frame_spec(),
+        returns old(self).exception_spec(),
+    )]
     pub fn take_exception(&mut self) -> Option<CpuException> {
         self.exception.take()
     }
@@ -200,16 +227,23 @@ impl UserContext {
     // Architecture-specific methods.
 
     /// Gets the value of the thread-local storage pointer.
+    #[verus_spec(returns self.trap_frame_spec().tpidr)]
     pub fn tls_pointer(&self) -> usize {
         self.user_context.tpidr
     }
 
     /// Sets the value of the thread-local storage pointer.
+    #[verus_spec(
+        ensures
+            final(self).trap_frame_spec() == (TrapFrame { tpidr: tls, ..old(self).trap_frame_spec() }),
+            final(self).exception_spec() == old(self).exception_spec(),
+    )]
     pub fn set_tls_pointer(&mut self, tls: usize) {
         self.user_context.tpidr = tls;
     }
 
     /// Gets the value of the process state (PSTATE) register.
+    #[verus_spec(returns self.trap_frame_spec().spsr)]
     pub fn process_state(&self) -> usize {
         self.user_context.spsr
     }
@@ -218,6 +252,17 @@ impl UserContext {
     ///
     /// We only allow the setting or clearing of arithmetic condition flags and states for Software
     /// Step and Illegal Execution. Any other bits will be ignored and will remain unchanged.
+    #[verus_spec(
+        ensures
+            final(self).trap_frame_spec().spsr & Self::user_modifiable_pstate_mask()
+                == pstate & Self::user_modifiable_pstate_mask(),
+            final(self).trap_frame_spec().spsr & !Self::user_modifiable_pstate_mask()
+                == old(self).trap_frame_spec().spsr & !Self::user_modifiable_pstate_mask(),
+            final(self).trap_frame_spec() == (TrapFrame {
+                spsr: final(self).trap_frame_spec().spsr, ..old(self).trap_frame_spec()
+            }),
+            final(self).exception_spec() == old(self).exception_spec(),
+    )]
     pub fn set_process_state(&mut self, pstate: usize) {
         // Be careful. We can only allow bits to be set that won't affect soundness.
         const USER_MODIFIABLE_PSTATE: usize =
@@ -228,13 +273,31 @@ impl UserContext {
             // Illegal Execution (IL) state.
             | (1 << 20);
 
+        proof_decl! {
+            let ghost old_pstate = self.user_context.spsr;
+        }
         self.user_context.spsr =
             (self.user_context.spsr & !USER_MODIFIABLE_PSTATE) | (pstate & USER_MODIFIABLE_PSTATE);
+        proof! {
+            assert(USER_MODIFIABLE_PSTATE == Self::user_modifiable_pstate_mask()) by (compute_only);
+            let mask = USER_MODIFIABLE_PSTATE;
+            let updated = self.user_context.spsr;
+            assert(updated & mask == pstate & mask && updated & !mask == old_pstate & !mask)
+                by (bit_vector)
+                requires updated == (old_pstate & !mask) | (pstate & mask),
+            ;
+        }
     }
 }
 
+verus! {
+
 impl UserContextApiInternal for UserContext {
-    fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
+    open spec fn as_trap_frame_spec(&self) -> TrapFrame {
+        self.trap_frame_spec()
+    }
+
+    /*fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
         loop {
             crate::task::scheduler::might_preempt();
 
@@ -277,6 +340,7 @@ impl UserContextApiInternal for UserContext {
         }
     }
 
+    */
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             trap_num: self.user_context.trap_num,
@@ -291,10 +355,23 @@ impl UserContextApiInternal for UserContext {
 }
 
 impl UserContextApi for UserContext {
+    open spec fn instruction_pointer_spec(&self) -> usize {
+        self.trap_frame_spec().elr
+    }
+
+    open spec fn stack_pointer_spec(&self) -> usize {
+        self.trap_frame_spec().sp
+    }
+
     fn instruction_pointer(&self) -> usize {
         self.user_context.elr
     }
 
+    #[verus_spec(
+        ensures
+            final(self).trap_frame_spec() == (TrapFrame { elr: ip, ..old(self).trap_frame_spec() }),
+            final(self).exception_spec() == old(self).exception_spec(),
+    )]
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.user_context.elr = ip;
     }
@@ -303,23 +380,59 @@ impl UserContextApi for UserContext {
         self.user_context.sp
     }
 
+    #[verus_spec(
+        ensures
+            final(self).trap_frame_spec() == (TrapFrame { sp: sp, ..old(self).trap_frame_spec() }),
+            final(self).exception_spec() == old(self).exception_spec(),
+    )]
     fn set_stack_pointer(&mut self, sp: usize) {
         self.user_context.sp = sp;
     }
 }
 
+impl UserContext {
+    pub open spec fn user_modifiable_pstate_mask() -> usize {
+        0xf030_0000
+    }
+
+    pub closed spec fn trap_frame_spec(&self) -> TrapFrame {
+        TrapFrame {
+            trap_num: self.user_context.trap_num,
+            __reserved: self.user_context.__reserved,
+            elr: self.user_context.elr,
+            spsr: self.user_context.spsr,
+            sp: self.user_context.sp,
+            tpidr: self.user_context.tpidr,
+            general: self.user_context.general,
+        }
+    }
+}
+
+} // verus!
 macro_rules! cpu_context_impl_getter_setter {
     ( $( [ $field: ident, $setter_name: ident] ),*) => {
+        #[verus_verify]
         impl UserContext {
             $(
                 #[doc = concat!("Gets the value of ", stringify!($field))]
                 #[inline(always)]
+                #[verus_spec(returns self.trap_frame_spec().general.$field)]
                 pub fn $field(&self) -> usize {
                     self.user_context.general.$field
                 }
 
                 #[doc = concat!("Sets the value of ", stringify!($field))]
                 #[inline(always)]
+                #[verus_spec(
+                    ensures
+                        final(self).trap_frame_spec() == (TrapFrame {
+                            general: GeneralRegs {
+                                $field: $field, ..old(self).trap_frame_spec().general
+                            },
+                            ..old(self).trap_frame_spec()
+                        }),
+                        final(self).exception_spec() == old(self).exception_spec(),
+                )]
                 pub fn $setter_name(&mut self, $field: usize) {
                     self.user_context.general.$field = $field;
                 }
@@ -362,7 +475,7 @@ cpu_context_impl_getter_setter!(
     [x30, set_x30]
 );
 
-/// The FPU context of a user task.
+/*/// The FPU context of a user task.
 #[derive(Clone, Debug)]
 pub struct FpuContext {
     fpsimd: Box<FpSimdContext>,
@@ -440,3 +553,4 @@ unsafe extern "C" {
     /// Restores the floating-point and SIMD registers.
     safe fn load_fpsimd_context(ctx: &FpSimdContext);
 }
+*/

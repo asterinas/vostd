@@ -13,7 +13,7 @@ pub(crate) mod mm;
 pub mod serial;
 pub(crate) mod task;
 /*mod timer;*/
-/*pub mod trap;*/
+pub mod trap;
 
 #[cfg(feature = "cvm_guest")]
 pub(crate) fn init_cvm_guest() {
