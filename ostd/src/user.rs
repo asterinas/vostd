@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! User mode.
 use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
 
 #[cfg(not(target_arch = "aarch64"))]
-use crate::{
-    arch::{cpu::context::UserContext, trap::TrapFrame},
-    irq::DisabledLocalIrqGuard,
-};
+use crate::arch::{cpu::context::UserContext, trap::TrapFrame};
+use crate::irq::DisabledLocalIrqGuard;
 
 verus! {
 
@@ -94,16 +93,20 @@ pub trait UserContextApi {
 ///     handle_return(return_reason);
 /// }
 /// ```*/
+#[cfg(not(target_arch = "aarch64"))]
+#[derive(SpecAccessors)]
 #[verus_verify]
 pub struct UserMode {
     context: UserContext,
 }
 
 // An instance of `UserMode` is bound to the current task. So it must not be sent to other tasks.
+#[cfg(not(target_arch = "aarch64"))]
 impl !Send for UserMode {}
 // Note that implementing `!Sync` is unnecessary
 // because entering the user space via `UserMode` requires taking a mutable reference.
 
+#[cfg(not(target_arch = "aarch64"))]
 #[verus_verify]
 impl UserMode {
     /// Creates a new `UserMode`.
@@ -146,15 +149,6 @@ impl UserMode {
     }
 }
 
-verus! {
-
-impl UserMode {
-    pub closed spec fn context_spec(&self) -> UserContext {
-        self.context
-    }
-}
-
-} // verus!
 /// A reason as to why the control of the CPU is returned from
 /// the user space to the kernel.
 #[derive(Debug, Eq, PartialEq)]
