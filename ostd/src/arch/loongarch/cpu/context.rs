@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU execution context control.
 use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
 
 /*use alloc::boxed::Box;*/
 use core::{/*arch::asm,*/ fmt::Debug};
@@ -138,11 +139,13 @@ pub type FaultAddress = usize;
 */
 /// Userspace CPU context, including general-purpose registers and exception information.
 #[repr(C)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 #[verus_verify]
 pub struct UserContext {
     user_context: RawUserContext,
+    #[spec_accessor]
     trap: Trap,
+    #[spec_accessor]
     exception: Option<CpuException>,
 }
 
@@ -174,14 +177,6 @@ impl UserContext {
 
     pub closed spec fn euen_spec(&self) -> usize {
         self.user_context.euen
-    }
-
-    pub closed spec fn trap_spec(&self) -> Trap {
-        self.trap
-    }
-
-    pub closed spec fn exception_spec(&self) -> Option<CpuException> {
-        self.exception
     }
 
     pub open spec fn same_state_except_general_regs(&self, other: &Self) -> bool {

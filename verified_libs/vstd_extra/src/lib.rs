@@ -16,6 +16,8 @@
 
 extern crate alloc;
 
+pub use vstd_extra_macros::SpecAccessors;
+
 pub mod arithmetic;
 pub mod array_ptr;
 pub mod atomic_data;

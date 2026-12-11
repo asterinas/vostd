@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The IRQ disabling guard.
 use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
 
 use crate::{arch::irq as arch_irq, sync::GuardTransfer, task::atomic_mode::InAtomicMode};
 
@@ -37,7 +38,7 @@ pub fn disable_local() -> DisabledLocalIrqGuard {
 /// A guard for disabled local IRQs.
 #[clippy::has_significant_drop]
 #[must_use]
-#[derive(Debug)]
+#[derive(Debug, SpecAccessors)]
 pub struct DisabledLocalIrqGuard {
     was_enabled: bool,
 }
@@ -59,11 +60,6 @@ unsafe impl InAtomicMode for DisabledLocalIrqGuard {
 }
 
 impl DisabledLocalIrqGuard {
-    /// Whether this guard recorded that local IRQs were enabled.
-    pub closed spec fn was_enabled_spec(self) -> bool {
-        self.was_enabled
-    }
-
     #[verifier::external_body]
     fn new() -> Self {
         let was_enabled = arch_irq::is_local_enabled();

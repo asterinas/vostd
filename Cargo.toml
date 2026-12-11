@@ -12,6 +12,7 @@ resolver = "2"
 members = [
     "verified_libs/bitflags",
     "verified_libs/vstd_extra",
+    "verified_libs/vstd_extra/macros",
     "ostd",
     "ostd/libs/align_ext",
     "ostd/libs/id-alloc",
