@@ -17,25 +17,33 @@
 //! `crate::boot` will be called. Thus the initialization of
 //! boot information is transparent for the upper level kernel.
 //!
+/*
 mod linux_boot;
 mod multiboot;
 mod multiboot2;
+*/
 mod pvh;
 
+use vstd::prelude::*;
+
+/*
 pub(crate) mod smp;
 
 use core::{arch::global_asm, num::NonZeroUsize};
 
 use acpi::rsdp::Rsdp;
+*/
 
 use crate::{
-    arch::kernel::acpi::AcpiMemoryHandler,
+    /* arch::kernel::acpi::AcpiMemoryHandler, */
     boot::{
-        BootloaderAcpiArg, BootloaderFramebufferArg, EarlyBootInfo,
-        memory_region::{MemoryRegion, MemoryRegionArray, MemoryRegionType},
+        BootloaderAcpiArg,
+        BootloaderFramebufferArg, /* EarlyBootInfo,
+                                 memory_region::{MemoryRegion, MemoryRegionArray, MemoryRegionType}, */
     },
 };
 
+/*
 global_asm!(
     include_str!("bsp_boot.S"),
     KCODE64 = const super::trap::gdt::KCODE64,
@@ -43,24 +51,29 @@ global_asm!(
     KCODE32 = const super::trap::gdt::KCODE32,
 );
 global_asm!(include_str!("ap_boot.S"));
+*/
 
 /// A bootloader-provided structure that can be converted into [`EarlyBootInfo`].
+#[verus_verify]
 trait ToEarlyBootInfo {
     /// Returns the name of the bootloader.
     fn bootloader_name(&self) -> &'static str;
 
+    /*
     /// Returns the kernel command line, if provided.
     fn kernel_commandline(&self) -> Option<&'static str>;
 
     /// Returns the initramfs bytes, if provided.
     fn initramfs(&self) -> Option<&'static [u8]>;
 
+    */
     /// Returns the ACPI information provided by the bootloader.
     fn acpi_arg(&self) -> BootloaderAcpiArg;
 
     /// Returns the framebuffer information, if provided.
     fn framebuffer_arg(&self) -> Option<BootloaderFramebufferArg>;
 
+    /*
     /// Builds the bootloader-specific memory regions, appends the common
     /// regions, and resolves the overlaps.
     fn memory_regions(
@@ -85,8 +98,10 @@ trait ToEarlyBootInfo {
             memory_regions: self.memory_regions(initramfs, kernel_cmdline, framebuffer_arg),
         }
     }
+    */
 }
 
+/*
 /// Appends the memory regions common to all boot protocols and resolves the
 /// overlapping regions.
 fn finish_memory_regions(
@@ -156,3 +171,4 @@ fn effective_region_type(
         typ
     }
 }
+*/
