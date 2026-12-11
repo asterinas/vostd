@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU execution context control.
 use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
 
 /*use alloc::boxed::Box;*/
 use core::{/*arch::asm,*/ fmt::Debug};
@@ -22,10 +23,11 @@ use crate::{
 
 /// Userspace CPU context, including general-purpose registers and exception information.
 #[repr(C)]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, SpecAccessors)]
 #[verus_verify]
 pub struct UserContext {
     user_context: RawUserContext,
+    #[spec_accessor]
     exception: Option<CpuException>,
 }
 
@@ -391,10 +393,6 @@ impl UserContextApi for UserContext {
 impl UserContext {
     pub open spec fn user_modifiable_pstate_mask() -> usize {
         0xf030_0000
-    }
-
-    pub closed spec fn exception_spec(&self) -> Option<CpuException> {
-        self.exception
     }
 
     pub closed spec fn trap_frame_spec(&self) -> TrapFrame {
