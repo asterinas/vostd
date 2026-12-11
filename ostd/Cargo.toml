@@ -85,8 +85,12 @@ unwinding = { workspace = true, features = ["fde-static"] }
 [features]
 # default = ["cvm_guest"]
 default = []
+# Verify the TDX register adapter without enabling all CVM guest code.
+tdx_registers = ["dep:tdx-guest"]
 # The guest OS support for Confidential VMs (CVMs), e.g., Intel TDX
-cvm_guest = ["dep:tdx-guest"]
+# Reuse the register feature for tdx-guest and its Verus declarations.
+# cvm_guest = ["dep:tdx-guest"]
+cvm_guest = ["tdx_registers"]
 coverage = ["minicov"]
 pvh_boot = []
 # Source gate only. The isolated IRC11 CI enables `vstd/weak-memory`

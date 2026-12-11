@@ -30,13 +30,17 @@ use crate::{
     user::{/* ReturnReason, */ UserContextApi, UserContextApiInternal, /* UserModeHooks, */},
 };
 
-/*cfg_select! {
-    feature = "cvm_guest" => {
+/* Verify the register adapter independently of the CVM memory-management paths.
+ * Origin Rust: feature = "cvm_guest" => {
+ */
+cfg_select! {
+    feature = "tdx_registers" => {
         mod tdx;
 
-        use tdx::VirtualizationExceptionHandler;
+        /*use tdx::VirtualizationExceptionHandler;*/
     }
-}*/
+    _ => {}
+}
 
 /// RFLAGS bits that non-privileged code may modify.
 ///
