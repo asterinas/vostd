@@ -69,6 +69,7 @@ pub struct ExInsensitive(Insensitive);
 pub struct IoMem<SecuritySensitivity = Insensitive> {
     kvirt_area: Arc<KVirtArea>,
     // The actually used range for MMIO is `kvirt_area.start + offset..kvirt_area.start + offset + limit`
+    #[spec_accessor]
     offset: usize,
     limit: usize,
     pa: Paddr,

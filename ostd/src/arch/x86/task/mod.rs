@@ -12,6 +12,7 @@ core::arch::global_asm!(include_str!("switch.S"));
 #[derive(Clone, Debug, SpecAccessors)]
 pub(crate) struct TaskContext {
     regs: CalleeRegs,
+    #[spec_accessor]
     rip: usize,
 }
 
