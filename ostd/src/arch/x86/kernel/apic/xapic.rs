@@ -2,6 +2,7 @@
 #![expect(dead_code)]
 
 use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
 
 use crate::specs::context::cpu_feature_model;
 
@@ -18,16 +19,13 @@ use crate::{
 
 verus! {
 
-#[derive(Debug)]
+#[derive(Debug, SpecAccessors)]
 pub(super) struct XApic {
+    #[spec_accessor(pub(super), name = mapping)]
     io_mem: IoMem<Sensitive>,
 }
 
 impl XApic {
-    pub(super) closed spec fn mapping(self) -> IoMem<Sensitive> {
-        self.io_mem
-    }
-
     #[verifier::type_invariant]
     closed spec fn type_inv(self) -> bool {
         &&& self.io_mem.length() == XAPIC_MMIO_SIZE

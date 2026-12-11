@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The architecture support of context switch.
 use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
 
 use crate::task::TaskContextApi;
 
@@ -8,9 +9,10 @@ core::arch::global_asm!(include_str!("switch.S"));
 
 #[verus_verify]
 #[repr(C)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 pub(crate) struct TaskContext {
     regs: CalleeRegs,
+    #[spec_accessor]
     ra: usize,
 }
 
@@ -127,11 +129,6 @@ impl TaskContext {
 
     pub closed spec fn stack_pointer_spec(&self) -> usize {
         self.regs.sp as usize
-    }
-
-    /// The saved instruction pointer, exposed through a closed specification.
-    pub closed spec fn ra_spec(&self) -> usize {
-        self.ra
     }
 }
 
