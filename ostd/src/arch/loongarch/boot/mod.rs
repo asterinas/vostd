@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The LoongArch boot module defines the entrypoints of Asterinas.
-/*mod efi;
-pub(crate) mod smp;*/
+mod efi;
+/*pub(crate) mod smp;*/
 /*use core::{arch::global_asm, ffi::CStr};*/
 use fdt::Fdt;
 use spin::Once;
