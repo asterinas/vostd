@@ -6,7 +6,7 @@ use vstd::{
     std_specs::{cmp::OrdSpec, iter::IteratorSpec},
 };
 
-use core::cmp::Ordering;
+use core::{cmp::Ordering, iter::Filter, slice::Iter};
 
 verus! {
 
@@ -102,6 +102,99 @@ pub broadcast axiom fn axiom_iterator_max_postcondition<
                         &greatest,
                     ) == Ordering::Less
         }),
+;
+
+/// Consumes the iterator, returning its last maximum according to `compare`, or `None` if empty.
+///
+/// Audited against Rust 1.100.0 (0ef1bc386), `library/core/src/iter/traits/iterator.rs`:
+/// `max_by` calls `reduce(|x, y| if compare(&x, &y) == Ordering::Greater { x } else { y })`
+/// and therefore retains the last maximal element for any total-preorder comparator.
+/// See <https://doc.rust-lang.org/1.100.0/core/iter/trait.Iterator.html#method.max_by>.
+///
+/// TODO: Upstream this model to `vstd::std_specs::iter::ExIterator` (relaxing `compare.requires`
+/// to yielded pairs once integrated there); remove it when equivalent vstd support is available.
+#[verifier::external_trait_specification]
+pub trait ExIteratorMaxBy {
+    type ExternalTraitSpecificationFor: Iterator;
+
+    type Item;
+
+    fn max_by<F>(self, compare: F) -> (ret: Option<Self::Item>) where
+        Self: Sized,
+        F: FnMut(&Self::Item, &Self::Item) -> Ordering,
+
+        requires
+            forall|x: &Self::Item, y: &Self::Item| #[trigger] compare.requires((x, y)),
+        ensures
+            iterator_max_by_post(self, compare, ret),
+    ;
+}
+
+/// The postcondition is indirect so the external trait need not depend on its extension.
+pub uninterp spec fn iterator_max_by_post<I, F, A>(iter: I, compare: F, ret: Option<A>) -> bool;
+
+/// Whether `ord` is a lawful total preorder on `elems` and every return value of `compare`
+/// on elements of `elems` agrees with `ord`.
+#[verifier::opaque]
+#[verifier::prophetic]
+pub open spec fn comparator_agrees_with_preorder<A, F: FnMut(&A, &A) -> Ordering>(
+    elems: Seq<A>,
+    compare: F,
+    ord: spec_fn(A, A) -> Ordering,
+) -> bool {
+    &&& forall|i: int, j: int, o: Ordering|
+        0 <= i < elems.len() && 0 <= j < elems.len() && #[trigger] compare.ensures(
+            (&elems[i], &elems[j]),
+            o,
+        ) ==> o == ord(elems[i], elems[j])
+    &&& forall|i: int|
+        0 <= i < elems.len() ==> #[trigger] ord(elems[i], elems[i]) == Ordering::Equal
+    &&& forall|i: int, j: int|
+        0 <= i < elems.len() && 0 <= j < elems.len() ==> (#[trigger] ord(elems[i], elems[j])
+            == Ordering::Greater <==> ord(elems[j], elems[i]) == Ordering::Less)
+    &&& forall|i: int, j: int, k: int|
+        0 <= i < elems.len() && 0 <= j < elems.len() && 0 <= k < elems.len() && #[trigger] ord(
+            elems[i],
+            elems[j],
+        ) != Ordering::Less && #[trigger] ord(elems[j], elems[k]) != Ordering::Less ==> ord(
+            elems[i],
+            elems[k],
+        ) != Ordering::Less
+}
+
+/// Connects `Iterator::max_by` to the prophetic iterator model on successful return.
+/// Like `axiom_iterator_max_postcondition`, this trusts `obeys_prophetic_iter_laws()`
+/// for consistency of consuming methods with `next`. Ordering optimality additionally
+/// requires `comparator_agrees_with_preorder`.
+/// Limited to two filters over a slice iterator: their Rust 1.100 `fold` and `try_fold`
+/// implementations agree with `next`, and neither iterator overrides `max_by` or `reduce`.
+pub broadcast axiom fn axiom_iterator_max_by_postcondition<
+    'a,
+    A,
+    P1: FnMut(&&'a A) -> bool,
+    P2: FnMut(&&'a A) -> bool,
+    F: FnMut(&&'a A, &&'a A) -> Ordering,
+>(iter: Filter<Filter<Iter<'a, A>, P1>, P2>, compare: F, ret: Option<&'a A>)
+    requires
+        iter.obeys_prophetic_iter_laws(),
+        #[trigger] iterator_max_by_post(iter, compare, ret),
+    ensures
+        iter.produces().all(|p: bool| p),
+        ret is None ==> iter.remaining().len() == 0,
+        ret matches Some(greatest) ==> {
+            &&& iter.remaining().contains(greatest)
+            &&& forall|ord: spec_fn(&'a A, &'a A) -> Ordering| #[trigger]
+                comparator_agrees_with_preorder(iter.remaining(), compare, ord) ==> {
+                    &&& iter.remaining().all(|item: &'a A| ord(greatest, item) != Ordering::Less)
+                    &&& exists|j: int|
+                        0 <= j < iter.remaining().len() && iter.remaining()[j] == greatest
+                            && forall|k: int|
+                            j < k < iter.remaining().len() ==> ord(
+                                greatest,
+                                #[trigger] iter.remaining()[k],
+                            ) == Ordering::Greater
+                }
+        },
 ;
 
 } // verus!
