@@ -16,9 +16,9 @@
 //! Handles trap.
 use vstd::prelude::*;
 
-/*pub(super) mod gdt;
+/*pub(super) mod gdt;*/
 pub(super) mod idt;
-pub(super) mod syscall;*/
+/*pub(super) mod syscall;*/
 
 use super::cpu::context::GeneralRegs;
 /*use crate::{
