@@ -1914,6 +1914,20 @@
       "proof": 19971,
       "verified_apis": 491,
       "verified_mainline_apis": 442
+    },
+    {
+      "date": "2026-12-11T12:38:56+08:00",
+      "sha": "59050ca9ef96791d15798971caaf66d0e5c964eb",
+      "total": 25203,
+      "verified_exec": 8556,
+      "trusted": 682,
+      "unverified": 13005,
+      "unplanned": 2960,
+      "rust_mode": 27810,
+      "spec": 21385,
+      "proof": 19973,
+      "verified_apis": 491,
+      "verified_mainline_apis": 442
     }
   ]
 }
