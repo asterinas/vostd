@@ -13,13 +13,18 @@
 // These changes are released under the following license:
 //
 // SPDX-License-Identifier: MPL-2.0
-use core::arch::{asm, global_asm};
+use vstd::prelude::*;
 
-use crate::{arch::cpu::context::GeneralRegs, irq::DisabledLocalIrqGuard, mm::fault::TrapFrameApi};
+/*use core::arch::{asm, global_asm};*/
+
+use crate::{
+    arch::cpu::context::GeneralRegs, /*irq::DisabledLocalIrqGuard,*/ mm::fault::TrapFrameApi,
+};
 
 /// Saved registers on a trap.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[verus_verify]
 pub(in crate::arch) struct RawUserContext {
     /// Trap num: Source and Kind
     pub(in crate::arch) trap_num: usize,
@@ -38,7 +43,7 @@ pub(in crate::arch) struct RawUserContext {
     pub(in crate::arch) general: GeneralRegs,
 }
 
-global_asm!(include_str!("trap.S"));
+/*global_asm!(include_str!("trap.S"));
 
 /// Initializes interrupt handling on ARM.
 ///
@@ -59,6 +64,7 @@ pub(super) unsafe fn init_on_cpu() {
     }
 }
 
+*/
 /// Trap frame of kernel interrupt
 ///
 /// # Trap handler
@@ -74,6 +80,7 @@ pub(super) unsafe fn init_on_cpu() {
 /// ```
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[verus_verify]
 pub struct TrapFrame {
     /// Trap num: Source and Kind
     pub trap_num: usize,
@@ -92,7 +99,14 @@ pub struct TrapFrame {
     pub general: GeneralRegs,
 }
 
+verus! {
+
 impl TrapFrameApi for TrapFrame {
+    open spec fn instruction_pointer_spec(&self) -> usize {
+        self.elr
+    }
+
+    #[verus_spec(ensures *final(self) == (TrapFrame { elr: ip, ..*old(self) }))]
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.elr = ip;
     }
@@ -102,7 +116,8 @@ impl TrapFrameApi for TrapFrame {
     }
 }
 
-impl RawUserContext {
+} // verus!
+/*impl RawUserContext {
     /// Goes to user space with the context, and comes back when a trap occurs.
     ///
     /// The IRQ guard ensures that local IRQs are disabled on entry.
@@ -127,3 +142,4 @@ unsafe extern "C" {
     unsafe fn __vectors();
     unsafe fn run_user(regs: &mut RawUserContext);
 }
+*/
