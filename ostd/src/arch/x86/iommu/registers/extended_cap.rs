@@ -1,17 +1,37 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::prelude::*;
+
 use core::fmt::Debug;
 
 use bitflags::bitflags;
 
+#[verus_verify]
 pub(in crate::arch::iommu) struct ExtendedCapability(u64);
 
+verus! {
+
+impl View for ExtendedCapability {
+    type V = u64;
+
+    closed spec fn view(&self) -> u64 {
+        self.0
+    }
+}
+
+} // verus!
+#[verus_verify]
 impl ExtendedCapability {
     /// Creates ExtendedCapability from `value`
+    #[verus_spec(ret => ensures ret@ == value)]
     pub(super) const fn new(value: u64) -> Self {
         Self(value)
     }
 
     /// Extended capability flags
+    #[verus_spec(ret =>
+        ensures ret.bits() == (self@ & ExtendedCapabilityFlags::all().bits()),
+        returns ExtendedCapabilityFlags::from_bits_truncate(self@),
+    )]
     pub(in crate::arch::iommu) const fn flags(&self) -> ExtendedCapabilityFlags {
         ExtendedCapabilityFlags::from_bits_truncate(self.0)
     }
@@ -21,15 +41,33 @@ impl ExtendedCapability {
     ///
     /// If the register base address is X, and the value reported in this field is Y, the
     /// address for the IOTLB registers is calculated as X+(16*Y).
+    #[verus_spec(ret =>
+        ensures ret <= 0x3ff,
+        returns (self@ >> 8) & 0x3ffu64,
+    )]
     pub(super) const fn iotlb_register_offset(&self) -> u64 {
         const IRO_MASK: u64 = 0x3FF << 8;
+        proof! {
+            let raw = self.0;
+            assert((raw & (0x3ffu64 << 8)) >> 8 == (raw >> 8) & 0x3ffu64
+                && ((raw >> 8) & 0x3ffu64) <= 0x3ff) by (bit_vector);
+        }
         (self.0 & IRO_MASK) >> 8
     }
 
     /// Maximum Handle Mask Value, indicates the maximum supported value for the Interrupt
     /// Mask (IM) field in the Interrupt Entry Cache Invalidation Descriptor (iec_inv_dsc).
+    #[verus_spec(ret =>
+        ensures ret <= 0xf,
+        returns (self@ >> 20) & 0xfu64,
+    )]
     const fn maximum_handle_mask(&self) -> u64 {
         const MHMV_MASK: u64 = 0xF << 20;
+        proof! {
+            let raw = self.0;
+            assert((raw & (0xfu64 << 20)) >> 20 == (raw >> 20) & 0xfu64
+                && ((raw >> 20) & 0xfu64) <= 0xf) by (bit_vector);
+        }
         (self.0 & MHMV_MASK) >> 20
     }
 
@@ -39,12 +77,22 @@ impl ExtendedCapability {
     ///
     /// This field is unused and reported as 0 if Scalable Mode Translation Support (SMTS)
     /// field is Clear.
+    #[verus_spec(ret =>
+        ensures ret <= 0x1f,
+        returns (self@ >> 35) & 0x1fu64,
+    )]
     const fn pasid_size(&self) -> u64 {
         const PSS_MASK: u64 = 0x1F << 35;
+        proof! {
+            let raw = self.0;
+            assert((raw & (0x1fu64 << 35)) >> 35 == (raw >> 35) & 0x1fu64
+                && ((raw >> 35) & 0x1fu64) <= 0x1f) by (bit_vector);
+        }
         (self.0 & PSS_MASK) >> 35
     }
 }
 
+#[verus_verify]
 impl Debug for ExtendedCapability {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ExtendedCapability")
