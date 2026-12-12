@@ -17,6 +17,7 @@ pub mod log;
 #[cfg(target_arch = "loongarch64")]
 pub mod loongarch;
 pub mod nonnull;
+pub mod option;
 pub mod ptr;
 pub mod range;
 pub mod slice;
