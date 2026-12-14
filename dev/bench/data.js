@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797259708098,
+  "lastUpdate": 1797273433940,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -20010,6 +20010,96 @@ window.BENCHMARK_DATA = {
             "value": 1458623,
             "unit": "rlimit",
             "extra": "smt-run=374ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "citron@stelluna.me",
+            "name": "StellunaCitron",
+            "username": "StellunaCitron"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a23e076286629cb385879d1bf9ea9bfe7f027e28",
+          "message": "prove: verify bzImage EFI command-line loading and page allocation (#994)\n\n* sync: update linux-bzimage-setup with latest Asterinas\n\n* prove: verify bzImage EFI command-line loading and page allocation\n\n* fix: address PR 994 review comments and clean up proofs/imports\n\n* Remove redundant UEFI protocol model predicate and non-null postcondition",
+          "timestamp": "2026-12-14T13:26:42-05:00",
+          "tree_id": "c255d00f728dd5f98d81c6153c0f1ee69a04b95b",
+          "url": "https://github.com/asterinas/vostd/commit/a23e076286629cb385879d1bf9ea9bfe7f027e28"
+        },
+        "date": 1797273432907,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1100287763,
+            "unit": "rlimit",
+            "extra": "verified=5449 errors=0 smt-run=301,661ms wall=260,717ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 316578749,
+            "unit": "rlimit",
+            "extra": "smt-run=105,584ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 139375375,
+            "unit": "rlimit",
+            "extra": "smt-run=41,573ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::mapping_set_lemmas",
+            "value": 67616525,
+            "unit": "rlimit",
+            "extra": "smt-run=19,126ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=3,069ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 8787959,
+            "unit": "rlimit",
+            "extra": "smt-run=1,381ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,820ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=796ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=605ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=669ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1458623,
+            "unit": "rlimit",
+            "extra": "smt-run=388ms"
           }
         ]
       }
