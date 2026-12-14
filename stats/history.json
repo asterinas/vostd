@@ -1970,6 +1970,20 @@
       "proof": 19990,
       "verified_apis": 496,
       "verified_mainline_apis": 446
+    },
+    {
+      "date": "2026-12-14T12:43:10+08:00",
+      "sha": "177b21c63802145e7c912bc8d1aeea19d2dfa61f",
+      "total": 25203,
+      "verified_exec": 8734,
+      "trusted": 680,
+      "unverified": 12829,
+      "unplanned": 2960,
+      "rust_mode": 27503,
+      "spec": 21424,
+      "proof": 19990,
+      "verified_apis": 496,
+      "verified_mainline_apis": 446
     }
   ]
 }
