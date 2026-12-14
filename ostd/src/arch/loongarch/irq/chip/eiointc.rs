@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
+use vstd_extra::bits::lemma_u8_unit_le_shl;
 
 use loongArch64::iocsr::{iocsr_read_d, iocsr_write_b, iocsr_write_d, iocsr_write_h};
 
@@ -99,11 +100,7 @@ impl Eiointc {
         )]
         for i in 0..Self::MAX_INTERRUPT_NUM {
             proof! {
-                let shift = core_num as u8;
-                assert((1u8 << shift) >= 1u8) by (bit_vector)
-                    requires
-                        shift <= 4u8,
-                ;
+                lemma_u8_unit_le_shl(core_num as int);
             }
             iocsr_write_b(Self::EXT_IOI_MAP_CORE_BASE + i, (1 << core_num) - 1);
         }
