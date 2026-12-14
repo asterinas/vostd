@@ -4,7 +4,7 @@ use vstd::prelude::*;
 /*use core::arch::global_asm;*/
 
 use crate::{
-    arch::cpu::context::GeneralRegs, /*irq::DisabledLocalIrqGuard, mm::fault::TrapFrameApi*/
+    arch::cpu::context::GeneralRegs, /*irq::DisabledLocalIrqGuard,*/ mm::fault::TrapFrameApi,
 };
 /*global_asm!(include_str!("trap.S"));
 
@@ -50,7 +50,14 @@ pub struct TrapFrame {
     pub euen: usize,
 }
 
-/*impl TrapFrameApi for TrapFrame {
+verus! {
+
+impl TrapFrameApi for TrapFrame {
+    open spec fn instruction_pointer_spec(&self) -> usize {
+        self.era
+    }
+
+    #[verus_spec(ensures *final(self) == (TrapFrame { era: ip, ..*old(self) }))]
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.era = ip;
     }
@@ -60,7 +67,7 @@ pub struct TrapFrame {
     }
 }
 
-*/
+} // verus!
 /// Saved registers on a trap.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

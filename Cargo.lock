@@ -853,6 +853,7 @@ dependencies = [
  "bitvec",
  "log",
  "loongArch64",
+ "riscv",
  "smallvec",
  "spin",
  "tdx-guest",

@@ -3,6 +3,8 @@
 use vstd::prelude::*;
 use vstd_extra::SpecAccessors;
 
+use crate::mm::fault::TrapFrameApi;
+
 /*use alloc::boxed::Box;*/
 use core::{/*arch::asm,*/ fmt::Debug};
 
@@ -122,7 +124,8 @@ pub enum CpuException {
     BrkInstruction,
 }
 
-/*#[derive(Clone, Debug)]
+#[verus_verify]
+#[derive(Clone, Debug)]
 pub(in crate::arch) enum CpuTrap {
     Exception(CpuException),
     Interrupt,
@@ -130,8 +133,56 @@ pub(in crate::arch) enum CpuTrap {
     SError,
 }
 
+#[verus_verify]
 impl CpuTrap {
-    pub(in crate::arch) fn new(trap_num: usize) -> Option<Self> {
+    /*pub(in crate::arch) fn new(trap_num: usize) -> Option<Self> {
+        fn fault_address() -> usize {
+            let far_el1;
+            // SAFETY: It is safe to read the Fault Address Register (FAR).
+            unsafe { asm!("mrs {}, far_el1", out(reg) far_el1) };
+            far_el1
+        }
+
+        Self::from_trap_num(
+            trap_num,
+            || {
+                let esr_el1: usize;
+                // SAFETY: It is safe to read the Exception Syndrome Register (ESR).
+                unsafe { asm!("mrs {}, esr_el1", out(reg) esr_el1) };
+                esr_el1
+            },
+            fault_address,
+        )
+    }*/
+
+    /* Verus cannot translate inline assembly. Pass the register reads as callbacks
+     * so that the synchronous and fault paths still read them on demand.
+     * Origin Rust:
+     * pub(in crate::arch) fn new(trap_num: usize) -> Option<Self> {
+     */
+    #[verus_spec(trap =>
+        requires
+            trap_num >> 16 == 0 ==> read_esr.requires(()),
+            trap_num >> 16 == 0 ==> forall|esr: usize|
+                #[trigger] read_esr.ensures((), esr) && CpuException::needs_fault_address(esr)
+                    ==> fault_address.requires(()),
+        ensures
+            match trap_num >> 16 {
+                0 => trap matches Some(Self::Exception(exception)) && (
+                    exists|esr: usize| #[trigger] read_esr.ensures((), esr)
+                        && exception.matches_esr(esr, fault_address)
+                ),
+                1 => trap == Some(Self::Interrupt),
+                2 => trap == Some(Self::FastInterrupt),
+                3 => trap == Some(Self::SError),
+                _ => trap is None,
+            },
+    )]
+    fn from_trap_num<E: FnOnce() -> usize, F: FnOnce() -> usize>(
+        trap_num: usize,
+        read_esr: E,
+        fault_address: F,
+    ) -> Option<Self> {
         match trap_num >> 16 {
             // 0: Synchronous
             0 => (),
@@ -145,17 +196,73 @@ impl CpuTrap {
             _ => return None,
         }
 
-        let esr_el1: usize;
-        // SAFETY: It is safe to read the Exception Syndrome Register (ESR).
-        unsafe { asm!("mrs {}, esr_el1", out(reg) esr_el1) };
+        /* Keep the register reads outside the verified decoder.
+         * Origin Rust:
+         *     let esr_el1: usize;
+         *     // SAFETY: It is safe to read the Exception Syndrome Register (ESR).
+         *     unsafe { asm!("mrs {}, esr_el1", out(reg) esr_el1) };
+         *
+         *     fn fault_address() -> usize {
+         *         let far_el1;
+         *         // SAFETY: It is safe to read the Fault Address Register (FAR).
+         *         unsafe { asm!("mrs {}, far_el1", out(reg) far_el1) };
+         *         far_el1
+         *     }
+         */
+        let esr_el1 = read_esr();
+        let exception = CpuException::from_esr(esr_el1, fault_address);
+        Some(Self::Exception(exception))
+    }
+}
 
-        fn fault_address() -> usize {
-            let far_el1;
-            // SAFETY: It is safe to read the Fault Address Register (FAR).
-            unsafe { asm!("mrs {}, far_el1", out(reg) far_el1) };
-            far_el1
+verus! {
+
+impl CpuException {
+    spec fn needs_fault_address(esr_el1: usize) -> bool {
+        match esr_el1 >> 26 {
+            0x20 | 0x21 | 0x24 | 0x25 => true,
+            _ => false,
         }
+    }
 
+    #[verifier::prophetic]
+    spec fn matches_esr<F: FnOnce() -> usize>(self, esr: usize, fault_address: F) -> bool {
+        match esr >> 26 {
+            0x01 => self is WfiInstruction,
+            0x07 => self is FpuInstruction,
+            0x0e => self is IllegalState,
+            0x15 => self is SvcInstruction,
+            0x18 => self is SystemInstruction,
+            0x20 | 0x21 => self matches Self::InstructionAbort { address } && fault_address.ensures(
+                (),
+                address,
+            ),
+            0x22 => self is PcAlignmentFault,
+            0x24 | 0x25 => self matches Self::DataAbort { is_write, address } && is_write == (esr
+                & (1usize << 6) != 0) && fault_address.ensures((), address),
+            0x26 => self is SpAlignmentFault,
+            0x2c => self is FpuException,
+            0x2f => self is SErrorInterrupt,
+            0x30 | 0x31 => self is Breakpoint,
+            0x32 | 0x33 => self is SoftwareStep,
+            0x34 | 0x35 => self is Watchpoint,
+            0x3c => self is BrkInstruction,
+            _ => self is Unknown,
+        }
+    }
+}
+
+} // verus!
+#[verus_verify]
+impl CpuException {
+    /* Isolate the original ESR match from the inline assembly in CpuTrap::new.
+     * Origin Rust: <none; new executable code>
+     */
+    #[verus_spec(exception =>
+        requires Self::needs_fault_address(esr_el1) ==> fault_address.requires(()),
+        ensures exception.matches_esr(esr_el1, fault_address),
+    )]
+    fn from_esr<F: FnOnce() -> usize>(esr_el1: usize, fault_address: F) -> Self {
         // WnR, bit [6]: Write not Read.
         const ESR_WNR: usize = 1 << 6;
 
@@ -185,11 +292,10 @@ impl CpuTrap {
             0b000000 => CpuException::Unknown,
             _ => CpuException::Unknown,
         };
-        Some(Self::Exception(exception))
+        exception
     }
 }
 
-*/
 #[verus_verify]
 impl UserContext {
     // Methods shared across all architectures (i.e., general registers and exceptions).
@@ -341,6 +447,7 @@ impl UserContextApiInternal for UserContext {
     }
 
     */
+    #[verus_spec(frame => ensures frame.instruction_pointer() == self.instruction_pointer())]
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             trap_num: self.user_context.trap_num,

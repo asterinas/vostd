@@ -3,9 +3,11 @@
 use vstd::prelude::*;
 use vstd_extra::SpecAccessors;
 
+use crate::mm::fault::TrapFrameApi;
+
 /*use alloc::boxed::Box;*/
 use core::{/*arch::asm,*/ fmt::Debug};
-use loongArch64::register::estat::{/*Exception, Interrupt,*/ Trap};
+use loongArch64::register::estat::{Exception, /*Interrupt,*/ Trap};
 /*use ostd_pod::IntoBytes;*/
 
 use crate::{
@@ -112,7 +114,31 @@ const ECODE_FPE: usize = 0x12;
 /// Faulting virtual address of address-related exceptions.
 pub type FaultAddress = usize;
 
-/*impl CpuException {
+#[verus_verify]
+impl CpuException {
+    #[verus_spec(exception =>
+        requires !(raw_exception is TLBRFill),
+        ensures
+            match (raw_exception, exception) {
+                (Exception::LoadPageFault, Self::LoadPageFault(addr))
+                | (Exception::StorePageFault, Self::StorePageFault(addr))
+                | (Exception::FetchPageFault, Self::FetchPageFault(addr))
+                | (Exception::PageModifyFault, Self::PageModifyFault(addr))
+                | (Exception::PageNonReadableFault, Self::PageNonReadableFault(addr))
+                | (Exception::PageNonExecutableFault, Self::PageNonExecutableFault(addr))
+                | (Exception::PagePrivilegeIllegal, Self::PagePrivilegeIllegal(addr)) => addr == badv,
+                (Exception::FetchInstructionAddressError, Self::FetchInstructionAddressError)
+                | (Exception::MemoryAccessAddressError, Self::MemoryAccessAddressError)
+                | (Exception::AddressNotAligned, Self::AddressNotAligned)
+                | (Exception::BoundsCheckFault, Self::BoundsCheckFault)
+                | (Exception::Syscall, Self::Syscall)
+                | (Exception::Breakpoint, Self::Breakpoint)
+                | (Exception::InstructionNotExist, Self::InstructionNotExist)
+                | (Exception::InstructionPrivilegeIllegal, Self::InstructionPrivilegeIllegal)
+                | (Exception::FloatingPointUnavailable, Self::FloatingPointUnavailable) => true,
+                _ => false,
+            },
+    )]
     pub(in crate::arch) fn new(raw_exception: Exception, badv: usize) -> Self {
         match raw_exception {
             Exception::LoadPageFault => Self::LoadPageFault(badv),
@@ -136,7 +162,6 @@ pub type FaultAddress = usize;
     }
 }
 
-*/
 /// Userspace CPU context, including general-purpose registers and exception information.
 #[repr(C)]
 #[derive(Clone, Debug, SpecAccessors)]
@@ -369,6 +394,7 @@ impl UserContextApiInternal for UserContext {
     }
 
     */
+    #[verus_spec(frame => ensures frame.instruction_pointer() == self.instruction_pointer())]
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             general: self.user_context.general,
