@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797223983598,
+  "lastUpdate": 1797227001341,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -19740,6 +19740,96 @@ window.BENCHMARK_DATA = {
             "value": 1458623,
             "unit": "rlimit",
             "extra": "smt-run=524ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "liudugang@szu.edu.cn",
+            "name": "DID-Lab-SZU",
+            "username": "DID-Lab-SZU"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0b86f418c9baa5e6de657f720eee32cde2b29ec3",
+          "message": "prove: verify align_ext alignment regression tests (#1063)\n\n* prove: verify align_ext alignment regression tests\n\n* Use explicit loop invariants in align_ext regression tests\n\n---------\n\nCo-authored-by: lifetruthuu <lifetruthuuu@gmail.com>",
+          "timestamp": "2026-12-14T13:33:54+08:00",
+          "tree_id": "06241d52927cbf67d8ad45edc3564e3fe40a0842",
+          "url": "https://github.com/asterinas/vostd/commit/0b86f418c9baa5e6de657f720eee32cde2b29ec3"
+        },
+        "date": 1797227000564,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1100287417,
+            "unit": "rlimit",
+            "extra": "verified=5448 errors=0 smt-run=280,973ms wall=296,942ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 316578749,
+            "unit": "rlimit",
+            "extra": "smt-run=92,528ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 139375375,
+            "unit": "rlimit",
+            "extra": "smt-run=35,416ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 128011464,
+            "unit": "rlimit",
+            "extra": "smt-run=19,092ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=3,200ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=2,345ms"
+          },
+          {
+            "name": "rlimit: utf8",
+            "value": 4462254,
+            "unit": "rlimit",
+            "extra": "smt-run=1,963ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=1,157ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=747ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=911ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1458623,
+            "unit": "rlimit",
+            "extra": "smt-run=690ms"
           }
         ]
       }
