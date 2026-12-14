@@ -214,14 +214,25 @@ mod test {
         let input_as = [2usize, 2, 2, 2, 4, 4, 8, 8, 8];
         let output_ns = [0usize, 2, 2, 10, 16, 24, 32, 48, 56];
 
-        #[verifier::loop_isolation(false)]
+        #[verus_spec(invariant
+            forall|j: int| #![trigger input_as[j]] 0 <= j < input_ns.len() ==> {
+                let n = input_ns[j] as nat;
+                let a = input_as[j];
+                &&& n + (a - 1) <= usize::MAX
+                &&& match a {
+                    2 => output_ns[j] == nat_align_up(n, 2),
+                    4 => output_ns[j] == nat_align_up(n, 4),
+                    8 => output_ns[j] == nat_align_up(n, 8),
+                    _ => false,
+                }
+            },
+        )]
         for i in 0..input_ns.len() {
             let n = input_ns[i];
             let a = input_as[i];
             let n2 = output_ns[i];
             proof! {
                 lemma_pow2_is_pow2_to64();
-                assert(n % a == if a == 2 { n % 2 } else if a == 4 { n % 4 } else { n % 8 });
             }
             assert!(n.align_up(a) == n2);
         }
@@ -234,14 +245,24 @@ mod test {
         let input_as = [2usize, 2, 2, 2, 4, 4, 8, 8, 8];
         let output_ns = [0usize, 0, 2, 8, 12, 20, 32, 40, 48];
 
-        #[verifier::loop_isolation(false)]
+        #[verus_spec(invariant
+            forall|j: int| #![trigger input_as[j]] 0 <= j < input_ns.len() ==> {
+                let n = input_ns[j] as nat;
+                let a = input_as[j];
+                match a {
+                    2 => output_ns[j] == nat_align_down(n, 2),
+                    4 => output_ns[j] == nat_align_down(n, 4),
+                    8 => output_ns[j] == nat_align_down(n, 8),
+                    _ => false,
+                }
+            },
+        )]
         for i in 0..input_ns.len() {
             let n = input_ns[i];
             let a = input_as[i];
             let n2 = output_ns[i];
             proof! {
                 lemma_pow2_is_pow2_to64();
-                assert(n % a == if a == 2 { n % 2 } else if a == 4 { n % 4 } else { n % 8 });
             }
             assert!(n.align_down(a) == n2);
         }
