@@ -1986,6 +1986,20 @@
       "verified_mainline_apis": 446
     },
     {
+      "date": "2026-12-14T13:26:42-05:00",
+      "sha": "a23e076286629cb385879d1bf9ea9bfe7f027e28",
+      "total": 25203,
+      "verified_exec": 8877,
+      "trusted": 680,
+      "unverified": 12686,
+      "unplanned": 2960,
+      "rust_mode": 27365,
+      "spec": 21493,
+      "proof": 20067,
+      "verified_apis": 496,
+      "verified_mainline_apis": 446
+    },
+    {
       "date": "2026-12-14T13:33:54+08:00",
       "sha": "0b86f418c9baa5e6de657f720eee32cde2b29ec3",
       "total": 25203,
