@@ -1998,6 +1998,20 @@
       "proof": 20021,
       "verified_apis": 496,
       "verified_mainline_apis": 446
+    },
+    {
+      "date": "2026-12-14T22:03:17+08:00",
+      "sha": "43c8b6014d7acf7e03bb2f2749eb8a93c3d31c7d",
+      "total": 25203,
+      "verified_exec": 8819,
+      "trusted": 680,
+      "unverified": 12744,
+      "unplanned": 2960,
+      "rust_mode": 27399,
+      "spec": 21425,
+      "proof": 20035,
+      "verified_apis": 496,
+      "verified_mainline_apis": 446
     }
   ]
 }
