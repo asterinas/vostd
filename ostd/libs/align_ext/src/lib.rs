@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#![feature(proc_macro_hygiene)]
 #![allow(unused_macros)]
 #![cfg_attr(not(test), no_std)]
 #![allow(rustdoc::invalid_rust_codeblocks)]
@@ -202,34 +203,46 @@ impl_align_ext! {
     usize,
 }
 
-#[cfg(test)]
+/* #[cfg(test)] */
 mod test {
     use super::*;
 
-    #[test]
+    /* #[test] */
+    #[verus_verify]
     fn align_up() {
         let input_ns = [0usize, 1, 2, 9, 15, 21, 32, 47, 50];
         let input_as = [2usize, 2, 2, 2, 4, 4, 8, 8, 8];
         let output_ns = [0usize, 2, 2, 10, 16, 24, 32, 48, 56];
 
+        #[verifier::loop_isolation(false)]
         for i in 0..input_ns.len() {
             let n = input_ns[i];
             let a = input_as[i];
             let n2 = output_ns[i];
+            proof! {
+                lemma_pow2_is_pow2_to64();
+                assert(n % a == if a == 2 { n % 2 } else if a == 4 { n % 4 } else { n % 8 });
+            }
             assert!(n.align_up(a) == n2);
         }
     }
 
-    #[test]
+    /* #[test] */
+    #[verus_verify]
     fn align_down() {
         let input_ns = [0usize, 1, 2, 9, 15, 21, 32, 47, 50];
         let input_as = [2usize, 2, 2, 2, 4, 4, 8, 8, 8];
         let output_ns = [0usize, 0, 2, 8, 12, 20, 32, 40, 48];
 
+        #[verifier::loop_isolation(false)]
         for i in 0..input_ns.len() {
             let n = input_ns[i];
             let a = input_as[i];
             let n2 = output_ns[i];
+            proof! {
+                lemma_pow2_is_pow2_to64();
+                assert(n % a == if a == 2 { n % 2 } else if a == 4 { n % 4 } else { n % 8 });
+            }
             assert!(n.align_down(a) == n2);
         }
     }
