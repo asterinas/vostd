@@ -1149,13 +1149,7 @@ mod test {
             100 * PAGE_SIZE + 123, // unaligned
         ];
         let subpage_lens = [0, PAGE_SIZE / 2, PAGE_SIZE - 1];
-        verus! {
 
-spec const EMPTY_USABLE: spec_fn(MemoryRegion) -> bool = |region: MemoryRegion|
-    region.typ() == MemoryRegionType::Usable && region.base() <= usize::MAX - (PAGE_SIZE - 1)
-        && region.aligned_region().len() == 0;
-
-} // verus!
         #[verus_spec(base_iter =>
             invariant
                 base_iter.seq().len() == 2,
@@ -1192,6 +1186,10 @@ spec const EMPTY_USABLE: spec_fn(MemoryRegion) -> bool = |region: MemoryRegion|
     }
 
     verus! {
+
+spec const EMPTY_USABLE: spec_fn(MemoryRegion) -> bool = |region: MemoryRegion|
+    region.typ() == MemoryRegionType::Usable && region.base() <= usize::MAX - (PAGE_SIZE - 1)
+        && region.aligned_region().len() == 0;
 
 proof fn lemma_expected_run(
     output: Seq<MemoryRegion>,
