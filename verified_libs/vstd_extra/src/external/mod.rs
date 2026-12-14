@@ -41,6 +41,8 @@ pub use ilog2::*;
 #[cfg(target_arch = "x86_64")]
 pub use io_port::*;
 pub use iter::*;
+#[cfg(target_arch = "loongarch64")]
+pub use loongarch::*;
 pub use nonnull::*;
 pub use ptr::*;
 pub use slice::*;
