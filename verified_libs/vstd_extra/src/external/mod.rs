@@ -15,7 +15,7 @@ pub mod io_port;
 pub mod iter;
 pub mod log;
 #[cfg(target_arch = "loongarch64")]
-pub mod loongarch64;
+pub mod loongarch;
 pub mod nonnull;
 pub mod ptr;
 pub mod range;
@@ -42,7 +42,7 @@ pub use ilog2::*;
 pub use io_port::*;
 pub use iter::*;
 #[cfg(target_arch = "loongarch64")]
-pub use loongarch64::*;
+pub use loongarch::*;
 pub use nonnull::*;
 pub use ptr::*;
 pub use slice::*;

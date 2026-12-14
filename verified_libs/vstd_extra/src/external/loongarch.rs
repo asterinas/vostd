@@ -1,14 +1,22 @@
-//! External specifications for the [`loongArch64` crate](https://crates.io/crates/loongArch64)
-//! IOCSR and ECFG register accessors.
+//! External specifications for the [`loongArch64` crate](https://crates.io/crates/loongArch64).
 use vstd::{prelude::*, std_specs::ops::BitOrSpec};
 
 use core::ops::BitOr;
 use loongArch64::{
     iocsr::{iocsr_read_d, iocsr_write_b, iocsr_write_d, iocsr_write_h},
-    register::ecfg::{LineBasedInterrupt, set_lie},
+    register::{
+        ecfg::{LineBasedInterrupt, set_lie},
+        estat::Trap,
+    },
 };
 
 verus! {
+
+/// Opaque LoongArch trap values: `MachineError` has an inaccessible payload type.
+/// No constructors, CSR operations, or trap-decoding guarantees are modeled.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExTrap(Trap);
 
 /// [`iocsr_read_d`](https://docs.rs/loongArch64/0.2.6/loongArch64/iocsr/fn.iocsr_read_d.html)
 /// returns an unconstrained value.

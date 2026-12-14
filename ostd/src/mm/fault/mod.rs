@@ -11,6 +11,8 @@
 //!
 //! [`FallibleVmRead::read_fallible`]: super::FallibleVmRead::read_fallible
 //! [`FallibleVmWrite::write_fallible`]: super::FallibleVmWrite::write_fallible
+use vstd::prelude::*;
+
 mod ex_table;
 
 /*use spin::Once;
@@ -36,16 +38,30 @@ pub fn inject_user_page_fault_handler(handler: UserPageFaultHandler) {
     USER_PAGE_FAULT_HANDLER.call_once(|| handler);
 }
 
-/// The common interface that every CPU architecture-specific [`TrapFrame`] implements.
+*/
+
+verus! {
+
+/// The common interface that every CPU architecture-specific [`TrapFrame`](crate::arch::trap::TrapFrame) implements.
 pub(crate) trait TrapFrameApi {
+    spec fn instruction_pointer_spec(&self) -> usize;
+
     /// Sets the instruction pointer.
-    fn set_instruction_pointer(&mut self, ip: usize);
+    fn set_instruction_pointer(&mut self, ip: usize)
+        ensures
+            final(self).instruction_pointer() == ip,
+    ;
 
     /// Gets the instruction pointer.
-    fn instruction_pointer(&self) -> usize;
+    #[verifier::when_used_as_spec(instruction_pointer_spec)]
+    fn instruction_pointer(&self) -> usize
+        returns
+            self.instruction_pointer(),
+    ;
 }
 
-/// Handles page fault from user space.
+} // verus!
+/*/// Handles page fault from user space.
 pub(crate) fn handle_user_page_fault(
     f: &mut TrapFrame,
     exception: &CpuException,

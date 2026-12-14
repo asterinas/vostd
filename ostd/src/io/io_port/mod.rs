@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! I/O port and its allocator that allocates port I/O (PIO) to device drivers.
 use vstd::{prelude::*, resource::set::GhostSubset};
-use vstd_extra::external::{group_io_port_models, obeys_io_port_access_spec, valid_io_port_access};
+use vstd_extra::{
+    SpecAccessors,
+    external::{group_io_port_models, obeys_io_port_access_spec, valid_io_port_access},
+};
 
 use crate::arch::io::MAX_IO_PORT;
 
@@ -60,9 +63,10 @@ impl<T> PortWriteSequence<T> {
 /// ```
 ///
 #[verus_verify]
-#[derive(Debug)]
+#[derive(Debug, SpecAccessors)]
 pub struct IoPort<T, A> {
     port: u16,
+    #[spec_accessor(name = is_overlapping)]
     is_overlapping: bool,
     value_marker: PhantomData<T>,
     access_marker: PhantomData<A>,
@@ -97,10 +101,6 @@ impl<T, A> IoPort<T, A> {
     /// Whether this port owns a claim minted by the allocator.
     pub closed spec fn is_allocated(self) -> bool {
         self.tracked_claim@ is Some
-    }
-
-    pub closed spec fn is_overlapping(self) -> bool {
-        self.is_overlapping
     }
 
     /// Whether `claim` is the allocator-issued ownership token for this port's occupied range:
