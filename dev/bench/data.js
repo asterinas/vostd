@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797257558496,
+  "lastUpdate": 1797259708098,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -19920,6 +19920,96 @@ window.BENCHMARK_DATA = {
             "value": 1458623,
             "unit": "rlimit",
             "extra": "smt-run=434ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "citron@stelluna.me",
+            "name": "StellunaCitron",
+            "username": "StellunaCitron"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "43c8b6014d7acf7e03bb2f2749eb8a93c3d31c7d",
+          "message": "prove: verify LoongArch EIOINTC interrupt controller (#1002)\n\n* prove: verify LoongArch EIOINTC interrupt controller\n\n* Tighten LoongArch ECFG set_lie and LineBasedInterrupt specs\n\n* Reuse lemma_u8_unit_le_shl in LoongArch Eiointc::init",
+          "timestamp": "2026-12-14T22:03:17+08:00",
+          "tree_id": "2649088c133505131f60dc9be35c2f610839c1d2",
+          "url": "https://github.com/asterinas/vostd/commit/43c8b6014d7acf7e03bb2f2749eb8a93c3d31c7d"
+        },
+        "date": 1797259707548,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1100287417,
+            "unit": "rlimit",
+            "extra": "verified=5448 errors=0 smt-run=260,421ms wall=227,053ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 316578749,
+            "unit": "rlimit",
+            "extra": "smt-run=90,077ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 139375375,
+            "unit": "rlimit",
+            "extra": "smt-run=32,892ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 128011464,
+            "unit": "rlimit",
+            "extra": "smt-run=16,896ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=3,113ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 8787959,
+            "unit": "rlimit",
+            "extra": "smt-run=1,184ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,601ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=733ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2028088,
+            "unit": "rlimit",
+            "extra": "smt-run=601ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=592ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1458623,
+            "unit": "rlimit",
+            "extra": "smt-run=374ms"
           }
         ]
       }
