@@ -6,7 +6,7 @@ use vstd::{
     std_specs::{cmp::OrdSpec, iter::IteratorSpec},
 };
 
-use core::cmp::Ordering;
+use core::{cmp::Ordering, iter::StepBy, ops::Range};
 
 verus! {
 
@@ -102,6 +102,52 @@ pub broadcast axiom fn axiom_iterator_max_postcondition<
                         &greatest,
                     ) == Ordering::Less
         }),
+;
+
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(I)]
+pub struct ExStepBy<I>(StepBy<I>);
+
+/// See <https://doc.rust-lang.org/1.100.0/core/iter/trait.Iterator.html#method.step_by>.
+///
+/// TODO: Upstream this model; remove it when equivalent vstd support is available.
+#[verifier::external_trait_specification]
+pub trait ExIteratorStepBy {
+    type ExternalTraitSpecificationFor: Iterator;
+
+    type Item;
+
+    fn step_by(self, step: usize) -> (ret: StepBy<Self>) where Self: Sized
+        requires
+            step != 0,
+        ensures
+            step_by_post(self, step, ret),
+    ;
+}
+
+pub uninterp spec fn step_by_post<I>(iter: I, step: usize, ret: StepBy<I>) -> bool;
+
+/// Connects `Range<usize>::step_by` to the prophetic iterator model.
+pub broadcast axiom fn axiom_range_step_by_postcondition(
+    iter: Range<usize>,
+    step: usize,
+    ret: StepBy<Range<usize>>,
+)
+    requires
+        step != 0,
+        #[trigger] step_by_post(iter, step, ret),
+    ensures
+        IteratorSpec::obeys_prophetic_iter_laws(&ret),
+        IteratorSpec::remaining(&ret) == Seq::new(
+            ((iter.remaining().len() + step - 1) / (step as int)) as nat,
+            |k: int| iter.remaining()[k * step],
+        ),
+        IteratorSpec::produces(&ret) == Seq::new(
+            IteratorSpec::remaining(&ret).len(),
+            |k: int| true,
+        ),
+        IteratorSpec::decrease(&ret) is Some,
 ;
 
 } // verus!
