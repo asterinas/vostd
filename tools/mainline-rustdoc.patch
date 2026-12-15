@@ -271,10 +271,10 @@ index 8444062c0..ab17c218e 100644
  mod types;
  mod vmcs;
 diff --git a/ostd/src/lib.rs b/ostd/src/lib.rs
-index 78ce7c9f8..d5f3fa360 100644
+index 4a1637b4a..1a8d45223 100644
 --- a/ostd/src/lib.rs
 +++ b/ostd/src/lib.rs
-@@ -22,6 +22,7 @@
+@@ -23,6 +23,7 @@
  #![feature(unbounded_shifts)]
  #![expect(internal_features)]
  #![no_std]
@@ -282,7 +282,7 @@ index 78ce7c9f8..d5f3fa360 100644
  #![warn(missing_docs)]
 
  extern crate alloc;
-@@ -165,7 +166,7 @@ pub(crate) static IN_BOOTSTRAP_CONTEXT: AtomicBool = AtomicBool::new(true);
+@@ -166,7 +167,7 @@ pub(crate) static IN_BOOTSTRAP_CONTEXT: AtomicBool = AtomicBool::new(true);
  /// The component system uses this function to call the initialization functions of
  /// the components.
  fn invoke_ffi_init_funcs() {

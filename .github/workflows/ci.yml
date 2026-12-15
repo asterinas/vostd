@@ -38,7 +38,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # RISC-V/LoongArch on Linux only; the triple selects the arch module
+          # RISC-V, LoongArch and ARM on Linux only; the triple selects the arch module
           # in `ostd/src/lib.rs`.
           - os: ubuntu-latest
             rust_target: x86_64-unknown-none
@@ -46,6 +46,8 @@ jobs:
             rust_target: riscv64imac-unknown-none-elf
           - os: ubuntu-latest
             rust_target: loongarch64-unknown-none-softfloat
+          - os: ubuntu-latest
+            rust_target: aarch64-unknown-none-softfloat
           - os: macos-latest
             rust_target: x86_64-unknown-none
     timeout-minutes: 240

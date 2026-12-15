@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! VMCS execution controls and host/guest state synchronization.
-use ::x86::{
+use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
+
+/*use ::x86::{
     msr, segmentation,
     vmx::vmcs::{
         control::{
@@ -12,33 +15,40 @@ use ::x86::{
 use x86_64::registers::{
     control::{Cr0, Cr0Flags, Cr4, Cr4Flags},
     model_specific::EferFlags,
-};
+};*/
 
 use super::{
-    context::VcpuArchState,
+    /*context::VcpuArchState,*/
     types::VcpuSegment,
-    vmx::{VmxGuard, context_switch, vmcs::CurrentVmcs},
-    x86,
+    /*vmx::{VmxGuard, context_switch, vmcs::CurrentVmcs},
+    x86,*/
 };
-use crate::{
+/*use crate::{
     Error,
     arch::trap::{gdt, idt},
     irq::DisabledLocalIrqGuard,
     prelude::*,
-};
+};*/
 
 /// A VMCS control field and its capability requirements.
+#[verus_verify]
+#[derive(SpecAccessors)]
 pub(super) struct VmcsControl {
     field: u32,
+    #[spec_accessor(pub(super))]
     msr: u32,
+    #[spec_accessor(pub(super))]
     msr_with_true_controls: u32,
     pub(super) required_bits: u32,
     pub(super) forbidden_bits: u32,
     pub(super) runtime_bits: u32,
 }
 
+#[verus_verify]
 impl VmcsControl {
     /// Selects the capability MSR using the current CPU's `IA32_VMX_BASIC` value.
+    #[verifier::when_used_as_spec(capability_msr_spec)]
+    #[verus_spec(returns self.capability_msr_spec(vmx_basic))]
     pub(super) fn capability_msr(&self, vmx_basic: u64) -> u32 {
         if vmx_basic & (1 << 55) != 0 {
             self.msr_with_true_controls
@@ -46,9 +56,21 @@ impl VmcsControl {
             self.msr
         }
     }
+
+    verus! {
+
+pub(super) open spec fn capability_msr_spec(&self, vmx_basic: u64) -> u32 {
+    if vmx_basic & (1u64 << 55) != 0 {
+        self.msr_with_true_controls_spec()
+    } else {
+        self.msr_spec()
+    }
 }
 
-pub(super) const VMCS_CONTROLS: [VmcsControl; 5] = [
+} // verus!
+}
+
+/*pub(super) const VMCS_CONTROLS: [VmcsControl; 5] = [
     VmcsControl {
         field: control::PINBASED_EXEC_CONTROLS,
         msr: msr::IA32_VMX_PINBASED_CTLS,
@@ -347,9 +369,27 @@ impl CurrentVmcs<'_> {
         segment.set_vmcs_access_rights(access);
         Ok(segment)
     }
-}
+}*/
 
+#[verus_verify]
 impl VcpuSegment {
+    #[verifier::when_used_as_spec(vmcs_access_rights_spec)]
+    #[verus_spec(access =>
+        ensures
+            self.with_access_rights(access) == (Self {
+                type_: self.type_ & 0xf,
+                present: self.present & 1,
+                dpl: self.dpl & 3,
+                db: self.db & 1,
+                s: self.s & 1,
+                l: self.l & 1,
+                g: self.g & 1,
+                avl: self.avl & 1,
+                unusable: self.unusable & 1,
+                ..*self
+            }),
+        returns self.vmcs_access_rights_spec(),
+    )]
     fn vmcs_access_rights(&self) -> usize {
         let mut access = usize::from(self.type_ & 0xf);
         access |= usize::from(self.s & 1) << 4;
@@ -360,9 +400,28 @@ impl VcpuSegment {
         access |= usize::from(self.db & 1) << 14;
         access |= usize::from(self.g & 1) << 15;
         access |= usize::from(self.unusable & 1) << 16;
+        proof! {
+            let Self { type_, s, dpl, present, avl, l, db, g, unusable, .. } = *self;
+            assert({
+                let access = Self::pack_access_rights(type_, s, dpl, present, avl, l, db, g, unusable);
+                &&& (access & 0xf) as u8 == type_ & 0xf
+                &&& ((access >> 4) & 1) as u8 == s & 1
+                &&& ((access >> 5) & 3) as u8 == dpl & 3
+                &&& ((access >> 7) & 1) as u8 == present & 1
+                &&& ((access >> 12) & 1) as u8 == avl & 1
+                &&& ((access >> 13) & 1) as u8 == l & 1
+                &&& ((access >> 14) & 1) as u8 == db & 1
+                &&& ((access >> 15) & 1) as u8 == g & 1
+                &&& ((access >> 16) & 1) as u8 == unusable & 1
+            }) by (bit_vector);
+        }
         access
     }
 
+    #[verus_spec(ensures
+        *final(self) == old(self).with_access_rights(access),
+        final(self).vmcs_access_rights() == access & 0x1_f0ff,
+    )]
     fn set_vmcs_access_rights(&mut self, access: usize) {
         self.type_ = (access & 0xf) as u8;
         self.present = ((access >> 7) & 1) as u8;
@@ -373,10 +432,72 @@ impl VcpuSegment {
         self.g = ((access >> 15) & 1) as u8;
         self.avl = ((access >> 12) & 1) as u8;
         self.unusable = ((access >> 16) & 1) as u8;
+        proof! {
+            assert(Self::pack_access_rights(
+                (access & 0xf) as u8,
+                ((access >> 4) & 1) as u8,
+                ((access >> 5) & 3) as u8,
+                ((access >> 7) & 1) as u8,
+                ((access >> 12) & 1) as u8,
+                ((access >> 13) & 1) as u8,
+                ((access >> 14) & 1) as u8,
+                ((access >> 15) & 1) as u8,
+                ((access >> 16) & 1) as u8,
+            ) == access & 0x1_f0ff) by (bit_vector);
+        }
+    }
+
+    verus! {
+
+spec fn vmcs_access_rights_spec(&self) -> usize {
+    Self::pack_access_rights(
+        self.type_,
+        self.s,
+        self.dpl,
+        self.present,
+        self.avl,
+        self.l,
+        self.db,
+        self.g,
+        self.unusable,
+    )
+}
+
+spec fn pack_access_rights(
+    type_: u8,
+    s: u8,
+    dpl: u8,
+    present: u8,
+    avl: u8,
+    l: u8,
+    db: u8,
+    g: u8,
+    unusable: u8,
+) -> usize {
+    ((type_ & 0xf) as usize) | (((s & 1) as usize) << 4) | (((dpl & 3) as usize) << 5) | (((present
+        & 1) as usize) << 7) | (((avl & 1) as usize) << 12) | (((l & 1) as usize) << 13) | (((db
+        & 1) as usize) << 14) | (((g & 1) as usize) << 15) | (((unusable & 1) as usize) << 16)
+}
+
+spec fn with_access_rights(&self, access: usize) -> Self {
+    Self {
+        type_: (access & 0xf) as u8,
+        present: ((access >> 7) & 1) as u8,
+        dpl: ((access >> 5) & 3) as u8,
+        db: ((access >> 14) & 1) as u8,
+        s: ((access >> 4) & 1) as u8,
+        l: ((access >> 13) & 1) as u8,
+        g: ((access >> 15) & 1) as u8,
+        avl: ((access >> 12) & 1) as u8,
+        unusable: ((access >> 16) & 1) as u8,
+        ..*self
     }
 }
 
-fn fix_guest_cr0(cr0: u64, _vmx_guard: &VmxGuard, _irq_guard: &DisabledLocalIrqGuard) -> u64 {
+} // verus!
+}
+
+/*fn fix_guest_cr0(cr0: u64, _vmx_guard: &VmxGuard, _irq_guard: &DisabledLocalIrqGuard) -> u64 {
     // SAFETY: `_vmx_guard` guarantees VMX support on every CPU.
     let (fixed0, fixed1) = unsafe {
         (
@@ -449,4 +570,4 @@ const LDTR: [u32; 4] = [
     guest::LDTR_BASE,
     guest::LDTR_LIMIT,
     guest::LDTR_ACCESS_RIGHTS,
-];
+];*/
