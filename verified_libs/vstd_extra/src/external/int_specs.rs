@@ -1,6 +1,7 @@
 //! Specs for stdlib methods on integer types that aren't covered by vstd.
 use vstd::arithmetic::power2::is_pow2;
 use vstd::bytes::{spec_u16_to_le_bytes, spec_u32_to_le_bytes};
+use vstd::math::abs;
 use vstd::prelude::*;
 
 verus! {
@@ -77,6 +78,39 @@ pub assume_specification[ usize::div_ceil ](self_: usize, rhs: usize) -> usize
         ((self_ + rhs - 1) / (rhs as int)) as usize,
     opens_invariants none
     no_unwind when rhs > 0
+;
+
+/// Rust 1.100.1, library/core/src/num/uint_macros.rs. Both checked shifts test
+/// only the shift count, so a left shift may discard high bits and still succeed.
+pub assume_specification[ u64::checked_shl ](value: u64, shift: u32) -> Option<u64>
+    returns
+        if shift < u64::BITS {
+            Some(value << shift)
+        } else {
+            None
+        },
+    opens_invariants none
+    no_unwind
+;
+
+pub assume_specification[ u64::checked_shr ](value: u64, shift: u32) -> Option<u64>
+    returns
+        if shift < u64::BITS {
+            Some(value >> shift)
+        } else {
+            None
+        },
+    opens_invariants none
+    no_unwind
+;
+
+/// Rust 1.100.1, library/core/src/num/int_macros.rs. Casting the wrapping
+/// absolute value to u32 also yields the exact magnitude of i32::MIN.
+pub assume_specification[ i32::unsigned_abs ](value: i32) -> u32
+    returns
+        abs(value as int) as u32,
+    opens_invariants none
+    no_unwind
 ;
 
 } // verus!
