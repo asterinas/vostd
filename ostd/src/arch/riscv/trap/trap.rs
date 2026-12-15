@@ -15,15 +15,17 @@
 // These changes are released under the following license:
 //
 // SPDX-License-Identifier: MPL-2.0
-use core::arch::{asm, global_asm};
+use vstd::prelude::*;
+
+/*use core::arch::{asm, global_asm};*/
 
 use crate::{
     arch::cpu::{
         context::GeneralRegs,
-        extension::{IsaExtensions, has_extensions},
+        /*extension::{IsaExtensions, has_extensions},*/
     },
-    irq::DisabledLocalIrqGuard,
-    mm::fault::TrapFrameApi,
+    /*irq::DisabledLocalIrqGuard,
+    mm::fault::TrapFrameApi,*/
 };
 
 /// FPU status bits.
@@ -33,7 +35,7 @@ pub(in crate::arch) const SSTATUS_FS_MASK: usize = 0b11 << 13;
 /// Reference: <https://riscv.github.io/riscv-isa-manual/snapshot/privileged/#sstatus>.
 pub(in crate::arch) const SSTATUS_SUM: usize = 0b1 << 18;
 
-global_asm!(
+/*global_asm!(
     include_str!("trap.S"),
     SSTATUS_FS_MASK = const SSTATUS_FS_MASK,
     SSTATUS_SUM = const SSTATUS_SUM
@@ -60,7 +62,7 @@ pub(super) unsafe fn init_on_cpu() {
         // Set the exception vector address.
         asm!("csrw stvec, {}", in(reg) trap_entry as *const () as usize);
     }
-}
+}*/
 
 /// Trap frame of kernel interrupt
 ///
@@ -75,6 +77,7 @@ pub(super) unsafe fn init_on_cpu() {
 ///     println!("TRAP! tf: {:#x?}", tf);
 /// }
 /// ```
+#[verus_verify]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TrapFrame {
@@ -86,7 +89,7 @@ pub struct TrapFrame {
     pub sepc: usize,
 }
 
-impl TrapFrameApi for TrapFrame {
+/*impl TrapFrameApi for TrapFrame {
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.sepc = ip;
     }
@@ -94,9 +97,10 @@ impl TrapFrameApi for TrapFrame {
     fn instruction_pointer(&self) -> usize {
         self.sepc
     }
-}
+}*/
 
 /// Saved registers on a trap.
+#[verus_verify]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(in crate::arch) struct RawUserContext {
@@ -108,7 +112,7 @@ pub(in crate::arch) struct RawUserContext {
     pub(in crate::arch) sepc: usize,
 }
 
-impl Default for RawUserContext {
+/*impl Default for RawUserContext {
     fn default() -> Self {
         let sstatus = if has_extensions(IsaExtensions::F)
             || has_extensions(IsaExtensions::D)
@@ -152,4 +156,4 @@ impl RawUserContext {
 unsafe extern "C" {
     unsafe fn trap_entry();
     unsafe fn run_user(regs: &mut RawUserContext);
-}
+}*/

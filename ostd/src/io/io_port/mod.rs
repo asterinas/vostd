@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! I/O port and its allocator that allocates port I/O (PIO) to device drivers.
 use vstd::{prelude::*, resource::set::GhostSubset};
-use vstd_extra::external::{group_io_port_models, obeys_io_port_access_spec, valid_io_port_access};
+use vstd_extra::{
+    SpecAccessors,
+    external::{group_io_port_models, obeys_io_port_access_spec, valid_io_port_access},
+};
 
 use crate::arch::io::MAX_IO_PORT;
 
@@ -17,6 +20,35 @@ verus! {
 
 broadcast use group_io_port_models;
 
+/// PIC and PIT register addresses whose writes consume a trace entry.
+pub open spec fn needs_write_sequence(port: u16) -> bool {
+    ||| 0x20 <= port <= 0x21
+    ||| 0x40 <= port <= 0x43
+    ||| 0xA0 <= port <= 0xA1
+}
+
+/// Outstanding port writes, consumed in order by `IoPort::write`.
+pub tracked struct PortWriteSequence<T> {
+    ghost remaining: Seq<(u16, T)>,
+}
+
+impl<T> View for PortWriteSequence<T> {
+    type V = Seq<(u16, T)>;
+
+    closed spec fn view(&self) -> Seq<(u16, T)> {
+        self.remaining
+    }
+}
+
+impl<T> PortWriteSequence<T> {
+    pub(crate) proof fn new(writes: Seq<(u16, T)>) -> (tracked trace: Self)
+        ensures
+            trace@ == writes,
+    {
+        PortWriteSequence { remaining: writes }
+    }
+}
+
 } // verus!
 /// An I/O port, representing a specific address in the I/O address of x86.
 ///
@@ -31,9 +63,10 @@ broadcast use group_io_port_models;
 /// ```
 ///
 #[verus_verify]
-#[derive(Debug)]
+#[derive(Debug, SpecAccessors)]
 pub struct IoPort<T, A> {
     port: u16,
+    #[spec_accessor(name = is_overlapping)]
     is_overlapping: bool,
     value_marker: PhantomData<T>,
     access_marker: PhantomData<A>,
@@ -68,10 +101,6 @@ impl<T, A> IoPort<T, A> {
     /// Whether this port owns a claim minted by the allocator.
     pub closed spec fn is_allocated(self) -> bool {
         self.tracked_claim@ is Some
-    }
-
-    pub closed spec fn is_overlapping(self) -> bool {
-        self.is_overlapping
     }
 
     /// Whether `claim` is the allocator-issued ownership token for this port's occupied range:
@@ -297,8 +326,23 @@ impl<T: PortRead, A: IoPortReadAccess> IoPort<T, A> {
 #[verifier::allow(undeclared_external_trait)]
 impl<T: PortWrite, A: IoPortWriteAccess> IoPort<T, A> {
     /// Writes to the I/O port
+    #[verus_spec(
+        with Tracked(expected): Tracked<Option<&mut PortWriteSequence<T>>>,
+        requires
+            needs_write_sequence(self@) ==> expected is Some,
+            expected matches Some(writes) ==> {
+                &&& writes@.len() > 0
+                &&& writes@[0] == (self@, value)
+            },
+        ensures expected matches Some(writes) ==> final(writes)@ == writes@.drop_first(),
+    )]
     pub fn write(&self, value: T) {
-        proof! { use_type_invariant(self); }
+        proof! {
+            use_type_invariant(self);
+            if let Some(writes) = expected {
+                writes.remaining = writes@.drop_first();
+            }
+        }
         unsafe { PortWrite::write_to_port(self.port, value) }
     }
 }
@@ -355,7 +399,10 @@ macro_rules! sensitive_io_port {
     )* }) => {
         $(
             $(#[$meta])*
+            #[vstd::prelude::verus_spec(ensures $name@ == $port)]
             $vis static $name: IoPort<$size, $access> = {
+                // Only the erased build emits the linker record.
+                #[cfg(not(verus_keep_ghost_body))]
                 #[used]
                 // SAFETY: This is properly handled in the linker script.
                 #[unsafe(link_section = ".sensitive_io_ports")]
@@ -364,6 +411,7 @@ macro_rules! sensitive_io_port {
                     end: $name.port() + $name.size(),
                 };
 
+                vstd::prelude::proof! { broadcast use vstd_extra::external::group_io_port_models; }
                 unsafe { IoPort::new($port) }
             };
         )*

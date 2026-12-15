@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-use crate::x86::BootAllocator;
 use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-use vstd_extra::external::uefi::{PageAllocationOutcome, page_allocation_outcomes};
+use vstd_extra::external::uefi::UefiBootServicesAuth;
+
+use crate::x86::BootAllocator;
 
 use core::mem::MaybeUninit;
 
@@ -26,17 +26,6 @@ impl AllocationState {
     pub open spec fn after_allocation(self, addr: usize, size: usize) -> Self {
         Self { grants: self.grants[1..] }
     }
-}
-
-pub open(super) spec fn loader_page_outcomes(ty: AllocateType, size: usize) -> Set<
-    PageAllocationOutcome,
-> {
-    let page_size = uefi::boot::PAGE_SIZE as int;
-    page_allocation_outcomes(
-        ty,
-        uefi::boot::MemoryType::LOADER_DATA,
-        ((size + page_size - 1) / page_size) as usize,
-    )
 }
 
 } // verus!
@@ -69,13 +58,18 @@ pub(crate) fn alloc_at(addr: usize, size: usize) -> &'static mut [MaybeUninit<u8
     allocated
 }
 
-#[verus_spec(dst =>
+#[verus_spec(ret =>
+    with Tracked(boot): Tracked<&mut UefiBootServicesAuth>,
     requires
+        old(boot).boot_services_active(),
         size <= isize::MAX,
-        !loader_page_outcomes(ty, size).contains(PageAllocationOutcome::BootServicesUnavailable),
-        !loader_page_outcomes(ty, size).contains(PageAllocationOutcome::Error),
+        old(boot).can_allocate_loader_pages(
+            ty,
+            ((size + super::efi::PAGE_SIZE - 1) / (super::efi::PAGE_SIZE as int)) as usize,
+        ),
     ensures
-        dst@.len() == size,
+        final(boot)@ == old(boot)@.advance_firmware_state(1),
+        ret@.len() == size,
 )]
 pub(super) fn alloc_pages(ty: AllocateType, size: usize) -> &'static mut [MaybeUninit<u8>] {
     assert!(
@@ -83,12 +77,30 @@ pub(super) fn alloc_pages(ty: AllocateType, size: usize) -> &'static mut [MaybeU
         "the size to allocate exceeds `isize::MAX`"
     );
 
-    let allocated = uefi::boot::allocate_pages(
-        ty,
-        uefi::boot::MemoryType::LOADER_DATA,
-        size.div_ceil(super::efi::PAGE_SIZE as usize),
-    )
+    /* Use the tracked UEFI allocation wrapper to carry boot-services authority.
+     * Origin Rust:
+     * let allocated = uefi::boot::allocate_pages(
+     *     ty,
+     *     uefi::boot::MemoryType::LOADER_DATA,
+     *     size.div_ceil(super::efi::PAGE_SIZE as usize),
+     * )
+     * .expect("the UEFI allocation fails");
+     */
+    let allocated = {
+        proof_with! { Tracked(&mut *boot) }
+        vstd_extra::external::uefi::allocate_loader_pages(
+            ty,
+            size.div_ceil(super::efi::PAGE_SIZE as usize),
+        )
+    }
     .expect("the UEFI allocation fails");
+
+    proof! {
+        // SAFETY #1: non-null address and non-overflowing byte range for `from_raw_parts_mut`.
+        vstd::std_specs::ptr::axiom_nonnull_addr_nonzero(allocated);
+        assert(allocated.as_ptr().addr() != 0);
+        assert(allocated.as_ptr().addr() + size <= usize::MAX);
+    }
 
     // SAFETY:
     // 1. The address is not zero and the size is reasonable (there are less the `isize::MAX` bytes

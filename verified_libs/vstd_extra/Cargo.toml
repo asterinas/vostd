@@ -15,20 +15,25 @@ std = ["vstd/std"]
 
 [dependencies]
 vstd = { workspace = true, features = ["alloc"] }
+vstd_extra_macros = { path = "macros" }
 bitvec.workspace = true
 smallvec.workspace = true
 spin.workspace = true
+log.workspace = true
 acpi.workspace = true
 xmas-elf.workspace = true
 uefi-raw.workspace = true
 miniz_oxide.workspace = true
-uefi = { workspace = true, optional = true }
 crc32fast = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 x86_64.workspace = true
 x86.workspace = true
 tdx-guest.workspace = true
+uefi = { version = "0.41.0", default-features = false }
+
+[target.'cfg(target_arch = "loongarch64")'.dependencies]
+loongArch64.workspace = true
 
 [lints]
 workspace = true

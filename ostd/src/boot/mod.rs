@@ -98,12 +98,6 @@ pub(crate) struct EarlyBootInfo {
 /// The boot-time information.
 pub(crate) static EARLY_INFO: Once<EarlyBootInfo> = Once::new();
 
-verus! {
-
-#[verifier::external_type_specification]
-pub struct ExLevelFilter(LevelFilter);
-
-} // verus!
 /// Arguments consumed before the heap and console are initialized.
 #[verus_verify]
 pub struct EarlyCmdline {

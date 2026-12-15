@@ -7,17 +7,12 @@
 //! See <https://docs.rs/uefi-raw/0.17.0/uefi_raw/table/boot/struct.MemoryType.html>.
 use vstd::prelude::*;
 
-pub use ::uefi_raw::table::boot::{MemoryType, PAGE_SIZE};
+pub use ::uefi_raw::table::boot::MemoryType;
 
 verus! {
 
 #[verifier::external_type_specification]
 pub struct ExMemoryType(MemoryType);
-
-pub assume_specification[ ::uefi_raw::table::boot::PAGE_SIZE ] -> usize
-    returns
-        4096usize,
-;
 
 } // verus!
 macro_rules! specify_memory_type_constants {

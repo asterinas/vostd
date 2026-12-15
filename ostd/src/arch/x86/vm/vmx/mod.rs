@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Intel VMX platform lifecycle management.
-pub(super) mod context_switch;
+use vstd::prelude::*;
+
+/*pub(super) mod context_switch;
 mod instructions;
 pub(super) mod invept;
 pub(super) mod vmcs;
@@ -372,13 +374,15 @@ fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard
     }
 
     Ok(vmx_basic as u32 & 0x7fff_ffff)
-}
+}*/
 
+#[verus_verify(dual_spec)]
+#[verus_spec(returns control_register_is_valid(value, fixed0, fixed1))]
 fn control_register_is_valid(value: u64, fixed0: u64, fixed1: u64) -> bool {
     value & fixed0 == fixed0 && value & !fixed1 == 0
 }
 
-/// Initializes the VMXON region with the given revision ID.
+/*/// Initializes the VMXON region with the given revision ID.
 ///
 /// # Safety
 ///
@@ -443,4 +447,4 @@ mod test {
         let cr4 = Cr4::read_raw();
         assert_eq!(cr4 & Cr4Flags::VIRTUAL_MACHINE_EXTENSIONS.bits(), 0);
     }
-}
+}*/

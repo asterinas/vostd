@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+/*
 use alloc::{boxed::Box, vec::Vec};
 use core::{
     fmt,
@@ -16,7 +17,10 @@ use crate::{
 };
 
 mod ioapic;
+*/
 mod pic;
+
+/*
 
 /// An IRQ chip.
 ///
@@ -283,3 +287,4 @@ fn init_and_disable_pic_if_present(madt_table: Pin<&Madt>) {
         pic::init_and_disable();
     }
 }
+*/

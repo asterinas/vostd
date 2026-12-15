@@ -67,11 +67,7 @@ impl<T> Mutex<T> {
     pub const fn new(val: T) -> Self {
         let (val, Tracked(perm)) = PCell::new(val);
         Self {
-            lock: AtomicBool::new(
-                Ghost(val),
-                false,
-                Tracked(MutexPerm { perm: Some(perm) }),
-            ),
+            lock: AtomicBool::new(Ghost(val), false, Tracked(MutexPerm { perm: Some(perm) })),
             queue: WaitQueue::new(),
             val: val,
         }
@@ -124,7 +120,6 @@ impl<T  /* : ?Sized */ > Mutex<T> {
     pub fn get_mut(&mut self) -> &mut T {
         self.val.get_mut()
     } */
-
     /// Releases the mutex and wake up one thread which is blocked on this mutex.
     ///
     /// # Safety
@@ -136,8 +131,7 @@ impl<T  /* : ?Sized */ > Mutex<T> {
         requires
             perm.id() == self.cell_id(),
     )]
-    unsafe fn unlock(&self)
-    {
+    unsafe fn unlock(&self) {
         // SAFETY: The safety is upheld by the caller.
         unsafe {
             proof_with!(Tracked(perm));
@@ -182,8 +176,7 @@ impl<T  /* : ?Sized */ > Mutex<T> {
         requires
             perm.id() == self.cell_id(),
     )]
-    unsafe fn release_lock(&self)
-    {
+    unsafe fn release_lock(&self) {
         proof! {
             use_type_invariant(self);
         }
@@ -202,10 +195,16 @@ impl<T  /* : ?Sized */ > Mutex<T> {
         fmt::Debug::fmt(&self.val, f)
     }
 } */
+
 #[verifier::external]
-unsafe impl<T: /*?Sized + */Send> Send for Mutex<T> {}
+unsafe impl<T:   /*?Sized + */ Send> Send for Mutex<T> {
+
+}
+
 #[verifier::external]
-unsafe impl<T: /*?Sized + */Send> Sync for Mutex<T> {}
+unsafe impl<T:   /*?Sized + */ Send> Sync for Mutex<T> {
+
+}
 
 /// A guard that provides exclusive access to the data protected by a [`Mutex`].
 #[verifier::reject_recursive_types(T)]
@@ -252,14 +251,13 @@ impl<'a, T  /* : ?Sized */ > MutexGuard<'a, T> {
         ensures
             ret.rel_mutex(*mutex),
     )]
-    unsafe fn new(mutex: &'a Mutex<T>) -> (r: MutexGuard<'a, T>)
-    {
+    unsafe fn new(mutex: &'a Mutex<T>) -> (r: MutexGuard<'a, T>) {
         MutexGuard { mutex, tracked_perm: Tracked(perm) }
     }
 }
 
 #[verus_verify]
-impl<T/* : ?Sized */> Deref for MutexGuard<'_, T> {
+impl<T  /* : ?Sized */ > Deref for MutexGuard<'_, T> {
     type Target = T;
 
     #[verus_spec(returns self.view())]
@@ -273,14 +271,13 @@ impl<T/* : ?Sized */> Deref for MutexGuard<'_, T> {
 }
 
 #[verus_verify]
-impl<T/* : ?Sized */> DerefMut for MutexGuard<'_, T> {
+impl<T  /* : ?Sized */ > DerefMut for MutexGuard<'_, T> {
     #[verus_spec(ret =>
         ensures
             final(self).view() == *final(ret),
             old(self).view() == *ret,
     )]
-    fn deref_mut(&mut self) -> &mut Self::Target
-    {
+    fn deref_mut(&mut self) -> &mut Self::Target {
         proof!{
             use_type_invariant(&*self);
         }
@@ -297,7 +294,7 @@ impl<T/* : ?Sized */> DerefMut for MutexGuard<'_, T> {
     }
 } */
 
-impl<T: /* ?Sized*/ > MutexGuard<'_, T> {
+impl<T  /* ?Sized*/ > MutexGuard<'_, T> {
     /// VERUS LIMITATION: We implement `drop` and call it manually because Verus's support for `Drop` is incomplete for now.
     #[verus_spec]
     pub fn drop(self) {
@@ -310,16 +307,20 @@ impl<T: /* ?Sized*/ > MutexGuard<'_, T> {
     }
 }
 
-impl<T: /*?Sized + */fmt::Debug> fmt::Debug for MutexGuard<'_, T> {
+impl<T:   /*?Sized + */ fmt::Debug> fmt::Debug for MutexGuard<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::Debug::fmt(&**self, f)
     }
 }
 
-impl<T  /* : ?Sized */ > !Send for MutexGuard<'_, T> {}
+impl<T  /* : ?Sized */ > !Send for MutexGuard<'_, T> {
+
+}
 
 #[verifier::external]
-unsafe impl<T: /*?Sized +*/ Sync> Sync for MutexGuard<'_, T> {}
+unsafe impl<T:   /*?Sized +*/ Sync> Sync for MutexGuard<'_, T> {
+
+}
 
 #[verus_verify]
 impl<'a, T  /* : ?Sized */ > MutexGuard<'a, T> {
@@ -334,7 +335,6 @@ impl<'a, T  /* : ?Sized */ > MutexGuard<'a, T> {
 }
 
 } // verus!
-
 /* #[cfg(ktest)] */
 mod test {
     use vstd::invariant::AtomicInvariant;

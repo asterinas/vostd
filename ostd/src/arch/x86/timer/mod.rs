@@ -9,8 +9,10 @@ macro_rules! __log_prefix {
 }
 
 mod apic;
-mod hpet;
+mod hpet;*/
 pub(in crate::arch) mod pit;
+
+/*
 
 use spin::Once;
 

@@ -22,7 +22,7 @@ xmas-elf.workspace = true
 
 [target.x86_64-unknown-none.dependencies]
 miniz_oxide.workspace = true
-vstd_extra = { workspace = true, features = ["uefi"] }
+vstd_extra.workspace = true
 tdx-guest = { workspace = true, optional = true }
 uefi.workspace = true
 

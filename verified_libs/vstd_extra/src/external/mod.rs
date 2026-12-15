@@ -5,6 +5,7 @@
 pub mod acpi;
 mod bitvec;
 pub mod btree;
+pub mod c_str;
 pub mod cmp;
 pub mod convert;
 pub mod fmt;
@@ -13,6 +14,9 @@ pub mod int_specs;
 #[cfg(target_arch = "x86_64")]
 pub mod io_port;
 pub mod iter;
+pub mod log;
+#[cfg(target_arch = "loongarch64")]
+pub mod loongarch;
 pub mod maybe_uninit;
 pub mod miniz_oxide;
 pub mod nonnull;
@@ -26,7 +30,7 @@ pub mod str;
 #[cfg(target_arch = "x86_64")]
 pub mod tdx_guest;
 pub mod time;
-#[cfg(all(verus_keep_ghost, feature = "uefi"))]
+#[cfg(target_arch = "x86_64")]
 pub mod uefi;
 pub mod uefi_raw;
 pub mod vec;
@@ -42,6 +46,8 @@ pub use ilog2::*;
 #[cfg(target_arch = "x86_64")]
 pub use io_port::*;
 pub use iter::*;
+#[cfg(target_arch = "loongarch64")]
+pub use loongarch::*;
 pub use nonnull::*;
 pub use ptr::*;
 pub use slice::*;
