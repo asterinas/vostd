@@ -115,6 +115,7 @@ impl AllocationState {
         addr + size <= usize::MAX,
         size <= isize::MAX,
     ensures
+        dst.as_ptr().addr() == addr,
         dst@.len() == size,
         final(allocator)@ == old(allocator)@.after_allocation(addr, size),
 )]

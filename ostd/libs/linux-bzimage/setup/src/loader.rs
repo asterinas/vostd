@@ -19,7 +19,7 @@ use xmas_elf::program::{ProgramHeader, SegmentData};
 /// Load the kernel ELF payload to memory.
 #[verus_spec(
     with Tracked(allocator): Tracked<&mut BootAllocator>,
-        Tracked(loaded): Tracked<&mut Ghost<Seq<Seq<MaybeUninit<u8>>>>>,
+        Tracked(loaded): Tracked<&mut Ghost<Seq<Option<LoadedSegment>>>>,
     requires
         elf_parse_no_unwind(file),
         elf_parse_result(file) matches Ok(elf) && {
@@ -75,7 +75,7 @@ pub(crate) fn load_elf(file: &[u8]) {
         };
 
         proof_decl! {
-            let tracked mut segment = Ghost(Seq::empty());
+            let tracked mut segment = Ghost(None);
         }
         if program.get_type().unwrap() == xmas_elf::program::Type::Load {
             #[verus_spec(with Tracked(&mut *allocator), Tracked(&mut segment))]
@@ -89,7 +89,7 @@ pub(crate) fn load_elf(file: &[u8]) {
 
 #[verus_spec(
     with Tracked(allocator): Tracked<&mut BootAllocator>,
-        Tracked(loaded): Tracked<&mut Ghost<Seq<MaybeUninit<u8>>>>,
+        Tracked(loaded): Tracked<&mut Ghost<Option<LoadedSegment>>>,
     requires
         old(allocator)@.permits(program.physical_addr as usize, program.mem_size as usize),
         segment_range_fits(program),
@@ -98,7 +98,7 @@ pub(crate) fn load_elf(file: &[u8]) {
         program.file_size <= program.mem_size,
     ensures
         final(allocator)@ == old(allocator)@.after_allocation(program.physical_addr as usize, program.mem_size as usize),
-        segment_initialized(program, file.input@, final(loaded)@),
+        final(loaded)@ matches Some(segment) && segment_initialized(program, file.input@, segment),
 )]
 fn load_segment(file: &xmas_elf::ElfFile, program: &xmas_elf::program::ProgramHeader64) {
     let SegmentData::Undefined(segment_data) = program.get_data(file).unwrap() else {
@@ -115,6 +115,9 @@ fn load_segment(file: &xmas_elf::ElfFile, program: &xmas_elf::program::ProgramHe
         program.mem_size,
     );
 
+    proof_decl! {
+        let ghost base = dst_slice.as_ptr().addr();
+    }
     let (left, right) = dst_slice.split_at_mut(program.file_size as usize);
     left.write_copy_of_slice(segment_data);
     right.write_filled(0);
@@ -128,16 +131,21 @@ fn load_segment(file: &xmas_elf::ElfFile, program: &xmas_elf::program::ProgramHe
             #[trigger] right@[i].mem_contents() == MemContents::Init(0u8) by {
             assert(right@.map_values(contents)[i] == 0);
         }
-        *loaded = Ghost(dst_slice@);
+        *loaded = Ghost(Some(LoadedSegment { base, bytes: dst_slice@ }));
     }
 }
 
 verus! {
 
+/// The base of the allocated borrow and its contents after initialization.
+pub ghost struct LoadedSegment {
+    pub base: usize,
+    pub bytes: Seq<MaybeUninit<u8>>,
+}
+
 pub open spec fn segment_range_fits(program: &xmas_elf::program::ProgramHeader64) -> bool {
-    let addr = program.physical_addr as usize;
-    &&& addr != 0
-    &&& addr + program.mem_size <= usize::MAX
+    &&& program.physical_addr != 0
+    &&& program.physical_addr + program.mem_size <= usize::MAX
     &&& program.mem_size <= isize::MAX
 }
 
@@ -173,8 +181,10 @@ pub open spec fn allocation_after_load(
 pub open spec fn segment_initialized(
     program: &xmas_elf::program::ProgramHeader64,
     input: Seq<u8>,
-    loaded: Seq<MaybeUninit<u8>>,
+    segment: LoadedSegment,
 ) -> bool {
+    let loaded = segment.bytes;
+    &&& segment.base == program.physical_addr
     &&& loaded.len() == program.mem_size
     &&& forall|i: int|
         0 <= i < loaded.len() ==> #[trigger] loaded[i].mem_contents() == MemContents::Init(
@@ -189,14 +199,14 @@ pub open spec fn segment_initialized(
 pub open spec fn header_initialized(
     header: ProgramHeader<'_>,
     input: Seq<u8>,
-    loaded: Seq<MaybeUninit<u8>>,
+    loaded: Option<LoadedSegment>,
 ) -> bool {
     match header {
         ProgramHeader::Ph64(program) => {
             if header.get_type() == Ok(ProgramType::Load) {
-                segment_initialized(program, input, loaded)
+                loaded matches Some(segment) && segment_initialized(program, input, segment)
             } else {
-                loaded == Seq::<MaybeUninit<u8>>::empty()
+                loaded is None
             }
         },
         ProgramHeader::Ph32(_) => false,
