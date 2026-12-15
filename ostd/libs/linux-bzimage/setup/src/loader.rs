@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
+use core::mem::MaybeUninit;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::{raw_ptr::MemContents, std_specs::iter::IteratorSpec};
+use xmas_elf::program::Type as ProgramType;
 
 #[cfg(verus_keep_ghost)]
-use {
-    crate::{
-        loader_specs::xmas_elf::{
-            elf_parse_no_unwind, elf_parse_result, elf_program_headers,
-            elf_program_headers_readable, program_load_bytes, program_load_data_readable,
-        },
-        x86::{AllocationState, BootAllocator},
+use crate::{
+    loader_specs::xmas_elf::{
+        elf_parse_no_unwind, elf_parse_result, elf_program_headers, elf_program_headers_readable,
+        program_load_bytes, program_load_data_readable,
     },
-    core::mem::MaybeUninit,
-    vstd::{raw_ptr::MemContents, std_specs::iter::IteratorSpec},
-    xmas_elf::program::Type as ProgramType,
+    x86::{AllocationState, BootAllocator},
 };
 
 use xmas_elf::program::{ProgramHeader, SegmentData};

@@ -7,14 +7,18 @@ cfg_select! {
     target_arch = "x86_64" => {
         mod amd64_efi;
 
-        use amd64_efi::alloc;
+        pub(crate) use amd64_efi::alloc::alloc_at;
+        #[cfg(verus_keep_ghost)]
+        pub(crate) use amd64_efi::alloc::{AllocationState, _VERUS_VERIFIED_alloc_at};
 
         const CFG_TARGET_ARCH_X86_64: usize = 1;
     }
     target_arch = "x86" => {
         mod legacy_i386;
 
-        use legacy_i386::alloc;
+        pub(crate) use legacy_i386::alloc::alloc_at;
+        #[cfg(verus_keep_ghost)]
+        pub(crate) use legacy_i386::alloc::{AllocationState, _VERUS_VERIFIED_alloc_at};
 
         const CFG_TARGET_ARCH_X86_64: usize = 0;
     }
@@ -22,10 +26,6 @@ cfg_select! {
         compile_error!("unsupported target");
     }
 }
-
-pub(crate) use self::alloc::alloc_at;
-#[cfg(verus_keep_ghost)]
-pub(crate) use self::alloc::{_VERUS_VERIFIED_alloc_at, AllocationState};
 
 verus! {
 
