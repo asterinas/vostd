@@ -7,7 +7,7 @@ use vstd::{
 };
 use xmas_elf::{
     ElfFile,
-    dynamic::Dynamic,
+    dynamic::{Dynamic, Tag_},
     header::{Class, Header, HeaderPt1, HeaderPt2, HeaderPt2_, Machine_, Type_ as HeaderType},
     program::{
         Flags, ProgramHeader, ProgramHeader32, ProgramHeader64, SegmentData, TYPE_GNU_RELRO,
@@ -222,12 +222,12 @@ pub struct ExSegmentData<'a>(SegmentData<'a>);
 #[verifier::external_type_specification]
 #[verifier::external_body]
 #[verifier::reject_recursive_types(P)]
-pub struct ExDynamic<P>(Dynamic<P>) where xmas_elf::dynamic::Tag_<P>: core::fmt::Debug;
+pub struct ExDynamic<P>(Dynamic<P>) where Tag_<P>: core::fmt::Debug;
 
 #[verifier::external_type_specification]
 #[verifier::external_body]
 #[verifier::reject_recursive_types(P)]
-pub struct ExDynamicTag<P>(xmas_elf::dynamic::Tag_<P>);
+pub struct ExDynamicTag<P>(Tag_<P>);
 
 #[verifier::external_type_specification]
 #[verifier::external_body]
@@ -390,7 +390,7 @@ pub open spec fn program_get_data_no_unwind(header: &ProgramHeader<'_>, elf: &El
         Err(_) | Ok(Type::Null) => true,
         Ok(typ) => {
             let len = header.file_size() as nat;
-            let addr = (as_ptr_spec(elf.input).addr() + header.offset()) as nat;
+            let addr = (elf.input.as_ptr().addr() + header.offset()) as nat;
             &&& program_load_data_readable(header, elf.input@)
             &&& match typ {
                 Type::Dynamic => {
@@ -419,27 +419,44 @@ pub open spec fn program_get_data_no_unwind(header: &ProgramHeader<'_>, elf: &El
     }
 }
 
+/// Native-layout reads of private fields by `zero::read_array` and `zero::read`.
+/// The get_data contracts use only aligned, whole records of the selected ELF class.
+pub uninterp spec fn read_dynamic<P>(bytes: Seq<u8>) -> Dynamic<P> where Tag_<P>: core::fmt::Debug;
+
+pub uninterp spec fn read_note_header(bytes: Seq<u8>) -> NoteHeader;
+
+pub open spec fn dynamic_entries_match<P>(entries: Seq<Dynamic<P>>, bytes: Seq<u8>) -> bool where
+    Tag_<P>: core::fmt::Debug,
+ {
+    let width = size_of::<Dynamic<P>>();
+    &&& entries.len() * width == bytes.len()
+    &&& forall|i: int|
+        0 <= i < entries.len() ==> #[trigger] entries[i] == read_dynamic::<P>(
+            bytes[i * width..(i + 1) * width],
+        )
+}
+
 pub open spec fn program_data_result(
     header: &ProgramHeader<'_>,
     elf: &ElfFile<'_>,
     result: Result<SegmentData<'_>, &'static str>,
 ) -> bool {
+    let bytes = program_load_bytes(header, elf.input@);
     match header.get_type() {
         Err(e) => result == Err(e),
         Ok(Type::Null) => result matches Ok(SegmentData::Empty),
         Ok(Type::Dynamic) => match elf.header.pt1.class() {
-            Class::ThirtyTwo => result matches Ok(SegmentData::Dynamic32(entries)) && entries@.len()
-                * size_of::<Dynamic<u32>>() == header.file_size(),
-            Class::SixtyFour => result matches Ok(SegmentData::Dynamic64(entries)) && entries@.len()
-                * size_of::<Dynamic<u64>>() == header.file_size(),
+            Class::ThirtyTwo => result matches Ok(SegmentData::Dynamic32(entries))
+                && dynamic_entries_match(entries@, bytes),
+            Class::SixtyFour => result matches Ok(SegmentData::Dynamic64(entries))
+                && dynamic_entries_match(entries@, bytes),
             _ => false,
         },
-        Ok(Type::Note) => result matches Ok(SegmentData::Note64(_, tail)) && tail@
-            == program_load_bytes(header, elf.input@)[12..],
-        Ok(_) => result matches Ok(SegmentData::Undefined(bytes)) && bytes@ == program_load_bytes(
-            header,
-            elf.input@,
-        ),
+        Ok(Type::Note) => result matches Ok(SegmentData::Note64(note, tail)) && {
+            &&& *note == read_note_header(bytes[..12])
+            &&& tail@ == bytes[12..]
+        },
+        Ok(_) => result matches Ok(SegmentData::Undefined(data)) && data@ == bytes,
     }
 }
 

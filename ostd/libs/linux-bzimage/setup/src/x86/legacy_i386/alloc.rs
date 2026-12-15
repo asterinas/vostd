@@ -86,11 +86,7 @@ impl AllocationState {
                     }
             }
         &&& self.used.all(|r: Range<usize>| !(r.start < end && addr < r.end))
-        &&& exists|i: int|
-            0 <= i < self.used.len() && {
-                let slot = #[trigger] self.used[i];
-                slot.start >= slot.end
-            }
+        &&& self.used.any(|slot: Range<usize>| slot.start >= slot.end)
     }
 
     pub open spec fn after_allocation(self, addr: usize, size: usize) -> Self {

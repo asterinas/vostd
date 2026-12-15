@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Trusted models: Rust 1.100.0 (0ef1bc386059596dada8fb65b50425aab2ea637a),
 //! library/core/src/mem/maybe_uninit.rs. Returned slices alias the receiver.
+//!
+//! TODO: Upstream `write_copy_of_slice` and `write_filled` to Verus after validation
+//! in the bzImage loader. Remove the local models when vstd provides them.
 use vstd::prelude::*;
 
 use core::mem::MaybeUninit;

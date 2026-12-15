@@ -11,6 +11,9 @@ verus! {
 
 /// Rust 1.100.0, library/alloc/src/slice.rs: preserves length and clones elements.
 /// Clone/allocation may panic.
+///
+/// TODO: Upstream this slice model to Verus after validation in the bzImage decoder.
+/// Remove it when vstd provides an equivalent contract.
 pub assume_specification<T: Clone>[ <[T]>::to_vec ](slice: &[T]) -> (result: Vec<T>)
     ensures
         result@.len() == slice@.len(),

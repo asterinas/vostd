@@ -47,11 +47,11 @@ pub open spec fn gzip_footer(plain: Seq<u8>) -> Seq<u8> {
 }
 
 pub open spec fn has_gzip_prefix(s: Seq<u8>) -> bool {
-    s.len() >= 2 && s[..2] == seq![0x1fu8, 0x8bu8]
+    seq![0x1fu8, 0x8bu8].is_prefix_of(s)
 }
 
 pub open spec fn has_zlib_prefix(s: Seq<u8>) -> bool {
-    s.len() >= 2 && s[..2] == seq![0x78u8, 0x9cu8]
+    seq![0x78u8, 0x9cu8].is_prefix_of(s)
 }
 
 /// The decoder skips the fixed header but passes the footer to inflate.
@@ -109,6 +109,29 @@ pub open spec fn inflate_capacity_fits(input_len: nat, output_len: nat) -> bool 
     &&& output_len < 2 * input_len || 2 * output_len <= isize::MAX
 }
 
+/// The terminal status and bytes produced through `out_pos` on a failed inflate.
+/// The low-level DEFLATE state machine remains opaque.
+pub uninterp spec fn inflate_failure(stream: Seq<u8>, zlib: bool) -> (TINFLStatus, Seq<u8>);
+
+/// miniz_oxide 0.8.9's `decompress_to_vec_inner` only truncates on success.
+/// The unlimited wrappers use a non-wrapping buffer, supply all input at once
+/// and retry when full. Only the zlib wrapper checks the Adler-32 trailer.
+pub open spec fn inflate_error_matches(
+    stream: Seq<u8>,
+    zlib: bool,
+    error: &DecompressError,
+) -> bool {
+    let (status, written) = inflate_failure(stream, zlib);
+    &&& error.status == status
+    &&& match status {
+        TINFLStatus::Failed | TINFLStatus::FailedCannotMakeProgress => true,
+        TINFLStatus::Adler32Mismatch => zlib,
+        _ => false,
+    }
+    &&& error.output@.len() >= 2 * stream.len()
+    &&& written.is_prefix_of(error.output@)
+}
+
 /// These result contracts describe normal returns. Available heap space depends on the caller.
 pub assume_specification[ ::miniz_oxide::inflate::decompress_to_vec ](input: &[u8]) -> (r: Result<
     Vec<u8>,
@@ -121,7 +144,7 @@ pub assume_specification[ ::miniz_oxide::inflate::decompress_to_vec ](input: &[u
     ensures
         match r {
             Ok(v) => raw_decoded(input@) == Some(v@),
-            Err(e) => raw_decoded(input@) is None && e.status != TINFLStatus::Done,
+            Err(e) => raw_decoded(input@) is None && inflate_error_matches(input@, false, &e),
         },
 ;
 
@@ -134,7 +157,7 @@ pub assume_specification[ ::miniz_oxide::inflate::decompress_to_vec_zlib ](input
     ensures
         match r {
             Ok(v) => zlib_decoded(input@) == Some(v@),
-            Err(e) => zlib_decoded(input@) is None && e.status != TINFLStatus::Done,
+            Err(e) => zlib_decoded(input@) is None && inflate_error_matches(input@, true, &e),
         },
 ;
 

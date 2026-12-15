@@ -144,7 +144,7 @@ impl TryFromSpecImpl<&[u8]> for MagicNumber {
 }
 
 pub open spec fn magic_number(payload: Seq<u8>) -> Result<MagicNumber, InvalidMagicNumber> {
-    if payload.len() >= 4 && payload[..4] == seq![0x7fu8, 0x45u8, 0x4cu8, 0x46u8] {
+    if seq![0x7fu8, 0x45u8, 0x4cu8, 0x46u8].is_prefix_of(payload) {
         Ok(MagicNumber::Elf)
     } else if has_gzip_prefix(payload) {
         Ok(MagicNumber::Gzip)

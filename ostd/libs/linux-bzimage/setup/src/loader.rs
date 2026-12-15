@@ -3,7 +3,7 @@ use core::mem::MaybeUninit;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::{raw_ptr::MemContents, std_specs::iter::IteratorSpec};
-use xmas_elf::program::Type as ProgramType;
+use xmas_elf::program::{ProgramHeader64 as Header64, Type as ProgramType};
 
 #[cfg(verus_keep_ghost)]
 use crate::{
@@ -67,6 +67,7 @@ pub(crate) fn load_elf(file: &[u8]) {
             let i = loaded@.len();
             assert(headers[i..][0] == ph);
             assert(headers[i..][1..] =~= headers[i + 1..]);
+            lemma_failed_allocation(headers[i + 1..], file@);
         }
         let ProgramHeader::Ph64(program) = ph else {
             panic!(
@@ -143,10 +144,31 @@ pub ghost struct LoadedSegment {
     pub bytes: Seq<MaybeUninit<u8>>,
 }
 
-pub open spec fn segment_range_fits(program: &xmas_elf::program::ProgramHeader64) -> bool {
+pub open spec fn segment_range_fits(program: &Header64) -> bool {
     &&& program.physical_addr != 0
     &&& program.physical_addr + program.mem_size <= usize::MAX
     &&& program.mem_size <= isize::MAX
+}
+
+pub open spec fn allocation_step(
+    state: Option<AllocationState>,
+    header: ProgramHeader<'_>,
+    input: Seq<u8>,
+) -> Option<AllocationState> {
+    match (state, header, header.get_type()) {
+        (Some(current), ProgramHeader::Ph64(program), Ok(ProgramType::Load)) => {
+            let addr = program.physical_addr as usize;
+            let size = program.mem_size as usize;
+            if segment_range_fits(program) && program.file_size <= program.mem_size
+                && program_load_data_readable(&header, input) && current.permits(addr, size) {
+                Some(current.after_allocation(addr, size))
+            } else {
+                None
+            }
+        },
+        (_, ProgramHeader::Ph64(_), Ok(_)) => state,
+        _ => None,
+    }
 }
 
 /// Checks each header against the state left by the preceding allocations.
@@ -154,32 +176,12 @@ pub open spec fn allocation_after_load(
     headers: Seq<ProgramHeader<'_>>,
     input: Seq<u8>,
     state: AllocationState,
-) -> Option<AllocationState>
-    decreases headers.len(),
-{
-    if headers.len() == 0 {
-        Some(state)
-    } else {
-        let header = headers[0];
-        match (header, header.get_type()) {
-            (ProgramHeader::Ph64(program), Ok(ProgramType::Load)) => {
-                let addr = program.physical_addr as usize;
-                let size = program.mem_size as usize;
-                if segment_range_fits(program) && program.file_size <= program.mem_size
-                    && program_load_data_readable(&header, input) && state.permits(addr, size) {
-                    allocation_after_load(headers[1..], input, state.after_allocation(addr, size))
-                } else {
-                    None
-                }
-            },
-            (ProgramHeader::Ph64(_), Ok(_)) => allocation_after_load(headers[1..], input, state),
-            _ => None,
-        }
-    }
+) -> Option<AllocationState> {
+    headers.fold_left_alt(Some(state), |acc, header| allocation_step(acc, header, input))
 }
 
 pub open spec fn segment_initialized(
-    program: &xmas_elf::program::ProgramHeader64,
+    program: &Header64,
     input: Seq<u8>,
     segment: LoadedSegment,
 ) -> bool {
@@ -210,6 +212,16 @@ pub open spec fn header_initialized(
             }
         },
         ProgramHeader::Ph32(_) => false,
+    }
+}
+
+proof fn lemma_failed_allocation(headers: Seq<ProgramHeader<'_>>, input: Seq<u8>)
+    ensures
+        headers.fold_left_alt(None, |acc, header| allocation_step(acc, header, input)) is None,
+    decreases headers.len(),
+{
+    if headers.len() > 0 {
+        lemma_failed_allocation(headers[1..], input);
     }
 }
 
