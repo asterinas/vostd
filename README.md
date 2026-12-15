@@ -21,6 +21,7 @@ This project is tied to the following papers:
 - **KVerus** — *KVerus: Scalable and Resilient Formal Verification Proof Generation for Rust Code*, ASE 2026 (Industry Track). Retrieval-augmented, self-adaptive proof synthesis and repair for Verus. KVerus-generated proofs accepted upstream are tracked under the [`AI-assist` label](https://github.com/asterinas/vostd/pulls?q=is%3Apr+label%3AAI-assist+). [[paper](https://dl.acm.org/doi/10.1145/3832783.3834503)] [[code](https://github.com/asterinas/KVerus)]
 - **StarVerus** - *StarVerus: LLM-Powered Multi-Agent Collaboration for Industrial Rust Code Verification Automation*, KDD 2026 (ADS Track). Multi-agent verification for industrial Rust. [[paper](https://dl.acm.org/doi/10.1145/3770855.3818485)]
 - **Beyond Benchmarks** — *Beyond Benchmarks: A Case Study of LLM-Generated Verus Specification Failures on Asterinas Vostd*, ASE 2026 (Industry Track). [[paper](https://dl.acm.org/doi/10.1145/3832783.3834504)]
+- **Verified RCU Reclamation** — *Towards Verified RCU Reclamation in Asterinas under Relaxed Memory*, arXiv preprint, 2026. Weak-memory reasoning in Verus for verifying OSTD's RCU reclamation beyond sequential consistency. [[paper](https://arxiv.org/abs/2612.17460)]
 
 ## Bugs Found by Verification
 
