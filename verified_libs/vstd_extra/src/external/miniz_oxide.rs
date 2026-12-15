@@ -19,11 +19,23 @@ pub uninterp spec fn zlib_decoded(stream: Seq<u8>) -> Option<Seq<u8>>;
 
 pub uninterp spec fn crc32(plain: Seq<u8>) -> u32;
 
+/// miniz_oxide 0.8.9 uses `Finish` throughout `compress_to_vec_inner`. Each
+/// nonfinal flush consumes at least `31 * 1024 + 1` bytes. Filling the code buffer
+/// also needs that much input (64 KiB at one code byte per byte plus flags).
+pub open spec fn deflate_block_bound(input_len: nat) -> nat {
+    input_len / 31_745 + 1
+}
+
+/// Each flush, including zlib framing, fits in `OUT_BUF_SIZE = 64 * 1024 * 13 / 10`
+/// (miniz_oxide 0.8.9, deflate/buffer.rs and deflate/core.rs::flush_block).
+pub open spec fn deflate_output_bound(input_len: nat) -> nat {
+    deflate_block_bound(input_len) * 85_196
+}
+
+/// `compress_to_vec_inner` doubles the buffer with up to 29 bytes left.
 pub open spec fn deflate_capacity_fits(input_len: nat) -> bool {
-    let max_blocks = input_len / (31 * 1024 + 1) + 1;
-    let max_output_len = max_blocks * ((64 * 1024 * 13) / 10);
-    &&& max_blocks <= u32::MAX
-    &&& 2 * (max_output_len + 29) <= isize::MAX
+    &&& deflate_block_bound(input_len) <= u32::MAX
+    &&& 2 * (deflate_output_bound(input_len) + 29) <= isize::MAX
 }
 
 pub open spec fn gzip_header() -> Seq<u8> {
@@ -42,16 +54,21 @@ pub open spec fn has_zlib_prefix(s: Seq<u8>) -> bool {
     s.len() >= 2 && s[..2] == seq![0x78u8, 0x9cu8]
 }
 
+/// The decoder skips the fixed header but passes the footer to inflate.
 pub open spec fn gzip_encoding(plain: Seq<u8>, s: Seq<u8>) -> bool {
-    &&& s.len() >= 18
+    &&& 18 <= s.len() <= deflate_output_bound(plain.len()) + 18
     &&& s[..10] == gzip_header()
     &&& s[s.len() - 8..] == gzip_footer(plain)
     &&& raw_decoded(s[10..s.len() - 8]) == Some(plain)
     &&& raw_decoded(s[10..]) == Some(plain)
+    &&& inflate_capacity_fits((s.len() - 10) as nat, plain.len())
 }
 
 pub open spec fn zlib_encoding(plain: Seq<u8>, s: Seq<u8>) -> bool {
-    has_zlib_prefix(s) && zlib_decoded(s) == Some(plain)
+    &&& s.len() <= deflate_output_bound(plain.len())
+    &&& has_zlib_prefix(s)
+    &&& zlib_decoded(s) == Some(plain)
+    &&& inflate_capacity_fits(s.len(), plain.len())
 }
 
 /// Raw inflation stops at the end of the DEFLATE stream, before any trailing bytes.
@@ -62,6 +79,7 @@ pub assume_specification[ ::miniz_oxide::deflate::compress_to_vec ](
     requires
         deflate_capacity_fits(input@.len()),
     ensures
+        out@.len() <= deflate_output_bound(input@.len()),
         forall|tail: Seq<u8>| #[trigger] raw_decoded(out@ + tail) == Some(input@),
 ;
 
@@ -72,6 +90,7 @@ pub assume_specification[ ::miniz_oxide::deflate::compress_to_vec_zlib ](
     requires
         deflate_capacity_fits(input@.len()),
     ensures
+        out@.len() <= deflate_output_bound(input@.len()),
         zlib_decoded(out@) == Some(input@),
         level == 6 ==> has_zlib_prefix(out@),
 ;

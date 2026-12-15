@@ -2,7 +2,8 @@
 //! This module is used to compress kernel ELF.
 use vstd::{prelude::*, string::is_ascii_spec_bytes};
 use vstd_extra::external::miniz_oxide::{
-    deflate_capacity_fits, gzip_encoding, gzip_footer, gzip_header, raw_decoded, zlib_encoding,
+    deflate_capacity_fits, deflate_output_bound, gzip_encoding, gzip_footer, gzip_header,
+    raw_decoded, zlib_encoding,
 };
 
 use std::{
@@ -126,6 +127,10 @@ fn compress_to_vec_gzip(input: &[u8], level: u8) -> Vec<u8> {
         0x00, // XFL.
         0xFF, // OS: unknown.
     ];
+    proof! {
+        // Allow for the header, the largest body, both footer appends and capacity doubling.
+        assert(2 * (out@.len() + deflate_output_bound(input@.len()) + 8) <= isize::MAX);
+    }
     out.extend_from_slice(&compress_to_vec(input, level));
     proof_decl! { let ghost body = out@[10..]; }
     proof! {
