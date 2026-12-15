@@ -47,13 +47,8 @@ pub(super) struct VmcsControl {
 #[verus_verify]
 impl VmcsControl {
     /// Selects the capability MSR using the current CPU's `IA32_VMX_BASIC` value.
-    #[verus_spec(returns
-        if vmx_basic & (1u64 << 55) != 0 {
-            self.msr_with_true_controls_spec()
-        } else {
-            self.msr_spec()
-        }
-    )]
+    #[verifier::when_used_as_spec(capability_msr_spec)]
+    #[verus_spec(returns self.capability_msr_spec(vmx_basic))]
     pub(super) fn capability_msr(&self, vmx_basic: u64) -> u32 {
         if vmx_basic & (1 << 55) != 0 {
             self.msr_with_true_controls
@@ -61,6 +56,18 @@ impl VmcsControl {
             self.msr
         }
     }
+
+    verus! {
+
+pub(super) open spec fn capability_msr_spec(&self, vmx_basic: u64) -> u32 {
+    if vmx_basic & (1u64 << 55) != 0 {
+        self.msr_with_true_controls_spec()
+    } else {
+        self.msr_spec()
+    }
+}
+
+} // verus!
 }
 
 /*pub(super) const VMCS_CONTROLS: [VmcsControl; 5] = [
