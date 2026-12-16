@@ -863,6 +863,7 @@ dependencies = [
  "log",
  "loongArch64",
  "miniz_oxide",
+ "riscv",
  "smallvec",
  "spin",
  "tdx-guest",

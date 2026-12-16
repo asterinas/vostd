@@ -24,8 +24,8 @@ use crate::{
         context::GeneralRegs,
         /*extension::{IsaExtensions, has_extensions},*/
     },
-    /*irq::DisabledLocalIrqGuard,
-    mm::fault::TrapFrameApi,*/
+    /*irq::DisabledLocalIrqGuard,*/
+    mm::fault::TrapFrameApi,
 };
 
 /// FPU status bits.
@@ -89,7 +89,14 @@ pub struct TrapFrame {
     pub sepc: usize,
 }
 
-/*impl TrapFrameApi for TrapFrame {
+verus! {
+
+impl TrapFrameApi for TrapFrame {
+    open spec fn instruction_pointer_spec(&self) -> usize {
+        self.sepc
+    }
+
+    #[verus_spec(ensures *final(self) == (TrapFrame { sepc: ip, ..*old(self) }))]
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.sepc = ip;
     }
@@ -97,8 +104,9 @@ pub struct TrapFrame {
     fn instruction_pointer(&self) -> usize {
         self.sepc
     }
-}*/
+}
 
+} // verus!
 /// Saved registers on a trap.
 #[verus_verify]
 #[repr(C)]

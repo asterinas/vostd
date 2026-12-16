@@ -22,6 +22,8 @@ pub mod miniz_oxide;
 pub mod nonnull;
 pub mod ptr;
 pub mod range;
+#[cfg(target_arch = "riscv64")]
+pub mod riscv;
 pub mod slice;
 pub mod smallvec;
 pub mod smart_ptr;
