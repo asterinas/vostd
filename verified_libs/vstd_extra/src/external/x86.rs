@@ -181,7 +181,7 @@ pub struct ExCr0Flags(Cr0Flags);
 
 pub spec const CR0_PE: u64 = 1;
 
-pub spec const CR0_PG: u64 = 1u64 << 31;
+pub spec const CR0_PG: u64 = 0x8000_0000;
 
 pub uninterp spec fn cr0_flags_bits(flags: &Cr0Flags) -> u64;
 
