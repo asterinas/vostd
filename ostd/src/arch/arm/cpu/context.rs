@@ -6,7 +6,7 @@ use vstd_extra::SpecAccessors;
 use crate::mm::fault::TrapFrameApi;
 
 /*use alloc::boxed::Box;*/
-use core::{/*arch::asm,*/ fmt::Debug};
+use core::{arch::asm, fmt::Debug};
 
 /*use zerocopy::IntoBytes;*/
 
@@ -124,7 +124,15 @@ pub enum CpuException {
     BrkInstruction,
 }
 
-/*#[derive(Clone, Debug)]
+verus! {
+
+pub(in crate::arch) uninterp spec fn current_esr_el1_spec() -> usize;
+
+pub(in crate::arch) uninterp spec fn current_far_el1_spec() -> usize;
+
+} // verus!
+#[derive(Clone, Debug)]
+#[verus_verify]
 pub(in crate::arch) enum CpuTrap {
     Exception(CpuException),
     Interrupt,
@@ -132,7 +140,42 @@ pub(in crate::arch) enum CpuTrap {
     SError,
 }
 
+#[verus_verify]
 impl CpuTrap {
+    #[verus_spec(
+        returns
+            match trap_num >> 16 {
+                0 => Some(Self::Exception(match current_esr_el1_spec() >> 26 {
+                    0b000001 => CpuException::WfiInstruction,
+                    0b000111 => CpuException::FpuInstruction,
+                    0b001110 => CpuException::IllegalState,
+                    0b010101 => CpuException::SvcInstruction,
+                    0b011000 => CpuException::SystemInstruction,
+                    0b100000 | 0b100001 => CpuException::InstructionAbort {
+                        address: current_far_el1_spec(),
+                    },
+                    0b100010 => CpuException::PcAlignmentFault,
+                    0b100100 | 0b100101 => CpuException::DataAbort {
+                        is_write: current_esr_el1_spec() & (1usize << 6) != 0,
+                        address: current_far_el1_spec(),
+                    },
+                    0b100110 => CpuException::SpAlignmentFault,
+                    0b101100 => CpuException::FpuException,
+                    0b101111 => CpuException::SErrorInterrupt,
+                    0b110000 | 0b110001 => CpuException::Breakpoint,
+                    0b110010 | 0b110011 => CpuException::SoftwareStep,
+                    0b110100 | 0b110101 => CpuException::Watchpoint,
+                    0b111100 => CpuException::BrkInstruction,
+                    _ => CpuException::Unknown,
+                })),
+                1 => Some(Self::Interrupt),
+                2 => Some(Self::FastInterrupt),
+                3 => Some(Self::SError),
+                _ => None,
+            },
+        opens_invariants none
+        no_unwind
+    )]
     pub(in crate::arch) fn new(trap_num: usize) -> Option<Self> {
         match trap_num >> 16 {
             // 0: Synchronous
@@ -147,10 +190,33 @@ impl CpuTrap {
             _ => return None,
         }
 
-        let esr_el1: usize;
-        // SAFETY: It is safe to read the Exception Syndrome Register (ESR).
-        unsafe { asm!("mrs {}, esr_el1", out(reg) esr_el1) };
+        /* Isolate the `esr_el1` inline assembly read for Verus; register transitions are unmodeled.
+         * Origin Rust:
+         * let esr_el1: usize;
+         * // SAFETY: It is safe to read the Exception Syndrome Register (ESR).
+         * unsafe { asm!("mrs {}, esr_el1", out(reg) esr_el1) };
+         */
+        #[verifier::external_body]
+        #[verus_spec(
+            returns current_esr_el1_spec(),
+            opens_invariants none
+            no_unwind
+        )]
+        fn exception_syndrome() -> usize {
+            let esr_el1: usize;
+            // SAFETY: It is safe to read the Exception Syndrome Register (ESR).
+            unsafe { asm!("mrs {}, esr_el1", out(reg) esr_el1) };
+            esr_el1
+        }
+        let esr_el1 = exception_syndrome();
 
+        // Verus cannot verify the `far_el1` read; register transitions are outside the model.
+        #[verifier::external_body]
+        #[verus_spec(
+            returns current_far_el1_spec(),
+            opens_invariants none
+            no_unwind
+        )]
         fn fault_address() -> usize {
             let far_el1;
             // SAFETY: It is safe to read the Fault Address Register (FAR).
@@ -191,7 +257,6 @@ impl CpuTrap {
     }
 }
 
-*/
 #[verus_verify]
 impl UserContext {
     // Methods shared across all architectures (i.e., general registers and exceptions).
