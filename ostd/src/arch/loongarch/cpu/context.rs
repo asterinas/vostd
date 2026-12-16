@@ -116,28 +116,27 @@ pub type FaultAddress = usize;
 
 #[verus_verify]
 impl CpuException {
-    #[verus_spec(exception =>
+    #[verus_spec(
         requires !(raw_exception is TLBRFill),
-        ensures
-            match (raw_exception, exception) {
-                (Exception::LoadPageFault, Self::LoadPageFault(addr))
-                | (Exception::StorePageFault, Self::StorePageFault(addr))
-                | (Exception::FetchPageFault, Self::FetchPageFault(addr))
-                | (Exception::PageModifyFault, Self::PageModifyFault(addr))
-                | (Exception::PageNonReadableFault, Self::PageNonReadableFault(addr))
-                | (Exception::PageNonExecutableFault, Self::PageNonExecutableFault(addr))
-                | (Exception::PagePrivilegeIllegal, Self::PagePrivilegeIllegal(addr)) => addr == badv,
-                (Exception::FetchInstructionAddressError, Self::FetchInstructionAddressError)
-                | (Exception::MemoryAccessAddressError, Self::MemoryAccessAddressError)
-                | (Exception::AddressNotAligned, Self::AddressNotAligned)
-                | (Exception::BoundsCheckFault, Self::BoundsCheckFault)
-                | (Exception::Syscall, Self::Syscall)
-                | (Exception::Breakpoint, Self::Breakpoint)
-                | (Exception::InstructionNotExist, Self::InstructionNotExist)
-                | (Exception::InstructionPrivilegeIllegal, Self::InstructionPrivilegeIllegal)
-                | (Exception::FloatingPointUnavailable, Self::FloatingPointUnavailable) => true,
-                _ => false,
-            },
+        returns match raw_exception {
+            Exception::LoadPageFault => Self::LoadPageFault(badv),
+            Exception::StorePageFault => Self::StorePageFault(badv),
+            Exception::FetchPageFault => Self::FetchPageFault(badv),
+            Exception::PageModifyFault => Self::PageModifyFault(badv),
+            Exception::PageNonReadableFault => Self::PageNonReadableFault(badv),
+            Exception::PageNonExecutableFault => Self::PageNonExecutableFault(badv),
+            Exception::PagePrivilegeIllegal => Self::PagePrivilegeIllegal(badv),
+            Exception::FetchInstructionAddressError => Self::FetchInstructionAddressError,
+            Exception::MemoryAccessAddressError => Self::MemoryAccessAddressError,
+            Exception::AddressNotAligned => Self::AddressNotAligned,
+            Exception::BoundsCheckFault => Self::BoundsCheckFault,
+            Exception::Syscall => Self::Syscall,
+            Exception::Breakpoint => Self::Breakpoint,
+            Exception::InstructionNotExist => Self::InstructionNotExist,
+            Exception::InstructionPrivilegeIllegal => Self::InstructionPrivilegeIllegal,
+            Exception::FloatingPointUnavailable => Self::FloatingPointUnavailable,
+            Exception::TLBRFill => arbitrary(),
+        },
     )]
     pub(in crate::arch) fn new(raw_exception: Exception, badv: usize) -> Self {
         match raw_exception {
