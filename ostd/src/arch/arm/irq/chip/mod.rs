@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-use core::{
+use vstd::prelude::*;
+
+/*use core::{
     fmt,
     ops::{Deref, DerefMut},
 };
@@ -8,11 +10,11 @@ use gicv3::Gic;
 use spin::Once;
 
 use super::HwIrqLine;
-use crate::{Result, arch::boot::DEVICE_TREE, io::IoMemAllocatorBuilder, irq::IrqLine};
+use crate::{Result, arch::boot::DEVICE_TREE, io::IoMemAllocatorBuilder, irq::IrqLine};*/
 
 mod gicv3;
 
-/// The [`IrqChip`] singleton.
+/*/// The [`IrqChip`] singleton.
 pub static IRQ_CHIP: Once<IrqChip> = Once::new();
 
 /// Initializes the Generic Interrupt Controller.
@@ -118,10 +120,11 @@ pub struct InterruptSourceInFdt {
     pub interrupt_parent: u32,
     /// Arguments (e.g., some index and flags) that describe the interrupt.
     pub arguments: [u32; 3],
-}
+}*/
 
 /// Interrupt source identifier on the `IRQ_CHIP`.
 #[derive(Clone, Copy, Debug)]
+#[verus_verify]
 pub(super) struct InterruptSourceOnChip {
     /// Phandle of the interrupt controller it connects to.
     interrupt_parent: u32,
