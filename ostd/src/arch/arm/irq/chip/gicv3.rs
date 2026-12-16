@@ -502,15 +502,23 @@ impl DistributorBase {
 #[verus_verify]
 struct Distributor(DistributorBase);
 
-verus! {
+macro_rules! impl_distributor_view {
+    ($ty:ident) => {
+        verus! {
+            impl View for $ty {
+                type V = IoMem<Sensitive>;
 
-impl View for Distributor {
-    type V = IoMem<Sensitive>;
-
-    closed spec fn view(&self) -> IoMem<Sensitive> {
-        self.0@
-    }
+                closed spec fn view(&self) -> IoMem<Sensitive> {
+                    self.0@
+                }
+            }
+        }
+    };
 }
+
+impl_distributor_view!(Distributor);
+
+verus! {
 
 impl Inv for Distributor {
     closed spec fn inv(self) -> bool {
@@ -690,15 +698,9 @@ impl Distributor {
 #[verus_verify]
 struct Redistributor(DistributorBase);
 
+impl_distributor_view!(Redistributor);
+
 verus! {
-
-impl View for Redistributor {
-    type V = IoMem<Sensitive>;
-
-    closed spec fn view(&self) -> IoMem<Sensitive> {
-        self.0@
-    }
-}
 
 impl Inv for Redistributor {
     closed spec fn inv(self) -> bool {

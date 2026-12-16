@@ -4,6 +4,8 @@
 //! # Verification Design
 //! Verification follows the intended exclusive ownership model: Multiple `IoMem` instances should not overlap, and
 //! `Clone` and `IoMem::slice` are disabled for insensitive mappings; sensitive mappings allow only unsafe I/O.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+use vstd::raw_ptr::{IsExposed, axiom_ptr_mut_from_data};
 use vstd::{arithmetic::power2::is_pow2, prelude::*};
 
 use vstd_extra::{
@@ -496,9 +498,9 @@ impl Clone for IoMem<Sensitive> {
     }
 }
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 verus! {
 
-#[cfg_attr(target_arch = "loongarch64", expect(unused))]
 impl IoMem<Sensitive> {
     /// Reads a value of the `PodOnce` type at the specified offset using one
     /// non-tearing memory load.
@@ -522,7 +524,7 @@ impl IoMem<Sensitive> {
     {
         debug_assert!(offset + size_of::<T>() <= self.limit);
         proof {
-            broadcast use vstd::raw_ptr::axiom_ptr_mut_from_data;
+            broadcast use axiom_ptr_mut_from_data;
 
         }
         /* Verus models integer-to-pointer casts through exposed provenance.
@@ -530,11 +532,11 @@ impl IoMem<Sensitive> {
          */
         let ptr = vstd::raw_ptr::with_exposed_provenance(
             self.kvirt_area.deref().start() + self.offset + offset,
-            Tracked(vstd::raw_ptr::IsExposed::null()),
+            Tracked(IsExposed::null()),
         );
         // SAFETY: The safety of the read operation's semantics is upheld by the caller.
-        /* The architecture MMIO routine uses inline assembly outside Verus support.
-         * MMIO uses the volatile wrapper without allocation permissions.
+        /* The volatile wrapper models x86 assembly and ARM volatile I/O
+         * without Rust allocation permissions.
          * Origin Rust: unsafe { read_once(ptr) }
          */
         unsafe {
@@ -565,7 +567,7 @@ impl IoMem<Sensitive> {
     {
         debug_assert!(offset + size_of::<T>() <= self.limit);
         proof {
-            broadcast use vstd::raw_ptr::axiom_ptr_mut_from_data;
+            broadcast use axiom_ptr_mut_from_data;
 
         }
         /* Verus models integer-to-pointer casts through exposed provenance.
@@ -573,11 +575,11 @@ impl IoMem<Sensitive> {
          */
         let ptr = vstd::raw_ptr::with_exposed_provenance(
             self.kvirt_area.deref().start() + self.offset + offset,
-            Tracked(vstd::raw_ptr::IsExposed::null()),
+            Tracked(IsExposed::null()),
         );
         // SAFETY: The safety of the write operation's semantics is upheld by the caller.
-        /* The architecture MMIO routine uses inline assembly outside Verus support.
-         * MMIO uses the volatile wrapper without allocation permissions.
+        /* The volatile wrapper models x86 assembly and ARM volatile I/O
+         * without Rust allocation permissions.
          * Origin Rust: unsafe { write_once(ptr, *value) };
          */
         unsafe {
