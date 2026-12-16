@@ -4,7 +4,7 @@ use vstd::prelude::*;
 
 use crate::specs::context::cpu_feature_model;
 
-/*pub(crate) mod boot;*/
+pub(crate) mod boot;
 pub mod cpu;
 pub mod device;
 pub(crate) mod io;
