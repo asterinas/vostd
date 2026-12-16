@@ -8,7 +8,7 @@
 //!
 #![cfg_attr(not(test), no_std)]
 
-use vstd::prelude::*;
+use vstd::{bytes::spec_u32_from_le_bytes, prelude::*};
 
 /// Magic stored in the boot protocol header.
 pub const LINUX_BOOT_HEADER_MAGIC: u32 = 0x53726448;
@@ -215,6 +215,7 @@ pub struct EfiInfo {
     pub efi_memmap_hi: u32,
 }
 
+#[verus_verify]
 impl EfiInfo {
     /// EFI loader signature used by the Intel TDX guest boot path (`AS64`).
     ///
@@ -222,6 +223,7 @@ impl EfiInfo {
     /// unaccepted-memory table (header and bitmap), or zero if absent, rather
     /// than an EFI system table. The address is below 4 GiB and
     /// `efi_systab_hi` is zero.
+    #[verus_spec(ensures Self::TDX_LOADER_SIGNATURE == spec_u32_from_le_bytes((*b"AS64")@))]
     pub const TDX_LOADER_SIGNATURE: u32 = u32::from_le_bytes(*b"AS64");
 }
 
