@@ -1,8 +1,10 @@
 //! Specs for stdlib methods on integer types that aren't covered by vstd.
-use vstd::arithmetic::power2::is_pow2;
-use vstd::bytes::{spec_u16_to_le_bytes, spec_u32_to_le_bytes};
-use vstd::math::abs;
-use vstd::prelude::*;
+use vstd::{
+    arithmetic::power2::is_pow2,
+    bytes::{spec_u16_to_le_bytes, spec_u32_to_le_bytes},
+    math::abs,
+    prelude::*,
+};
 
 verus! {
 
