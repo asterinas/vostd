@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-use vstd::{layout::size_of, math::max, prelude::*, seq_lib::lemma_seq_contains_after_push};
-
-use crate::sync::PreemptDisabled;
+use vstd::prelude::*;
+use vstd_extra::ownership::Inv;
 
 use alloc::{/* boxed::Box, */ collections::VecDeque, sync::Arc, vec::Vec};
 
@@ -12,23 +11,17 @@ use super::{
 };
 use crate::{
     /* cpu::{CpuId, PinCurrentCpu, num_cpus}, */
-    sync::SpinLock,
+    sync::{PreemptDisabled, SpinLock},
     /* task::{Task, disable_preempt}, */
 };
 
 verus! {
-
-#[verifier::external_trait_specification]
-trait ExCommonSchedInfo {
-    type ExternalTraitSpecificationFor: CommonSchedInfo;
-}
 
 /* pub fn init() {
     let fifo_scheduler = Box::new(FifoScheduler::default());
     let scheduler = Box::<FifoScheduler<Task>>::leak(fifo_scheduler);
     inject_scheduler(scheduler);
 } */
-
 /// A simple FIFO (First-In-First-Out) task scheduler.
 struct FifoScheduler<T: CommonSchedInfo> {
     /// A thread-safe queue to hold tasks waiting to be executed.
@@ -41,9 +34,6 @@ struct FifoScheduler<T: CommonSchedInfo> {
 impl<T: CommonSchedInfo> FifoScheduler<T> {
     /// Creates a new instance of `FifoScheduler`.
     fn new(nr_cpus: usize) -> (ret: Self)
-        requires
-            max(8, 2 * nr_cpus) * size_of::<SpinLock<FifoRunQueue<T>, PreemptDisabled>>()
-                <= isize::MAX,
         ensures
             ret.rq@.len() == nr_cpus,
     {
@@ -110,9 +100,18 @@ struct FifoRunQueue<T: CommonSchedInfo> {
     queue: VecDeque<Arc<T>>,
 }
 
+impl<T: CommonSchedInfo> Inv for FifoRunQueue<T> {
+    /// Well-formedness: waiting tasks are unique and disjoint from the current task.
+    closed spec fn inv(self) -> bool {
+        &&& self.queue@.no_duplicates()
+        &&& (self.current matches Some(cur) ==> !self.queue@.contains(cur))
+    }
+}
+
 impl<T: CommonSchedInfo> FifoRunQueue<T> {
     pub const fn new() -> (ret: Self)
         ensures
+            ret.inv(),
             ret.current_spec() is None,
             ret.queue_spec() == Seq::empty(),
     {
@@ -121,6 +120,10 @@ impl<T: CommonSchedInfo> FifoRunQueue<T> {
 }
 
 impl<T: CommonSchedInfo> LocalRunQueue<T> for FifoRunQueue<T> {
+    open spec fn inv_spec(&self) -> bool {
+        (*self).inv()
+    }
+
     closed spec fn current_spec(&self) -> Option<Arc<T>> {
         self.current
     }
@@ -150,11 +153,12 @@ impl<T: CommonSchedInfo> LocalRunQueue<T> for FifoRunQueue<T> {
         self.current.as_ref()
     }
 
-    fn update_current(&mut self, flags: super::UpdateFlags) -> (ret: bool)
+    /* Avoid `-W unused-qualifications`. Origin Rust: flags: super::UpdateFlags */
+    fn update_current(&mut self, flags: UpdateFlags) -> bool
         ensures
-            ret <==> (flags != UpdateFlags::Tick && old(self).queue_spec().len() > 0),
-            final(self).current_spec() == old(self).current_spec(),
             final(self).queue_spec() == old(self).queue_spec(),
+        returns
+            flags != UpdateFlags::Tick && old(self).queue_spec().len() > 0,
     {
         match flags {
             UpdateFlags::Tick => false,
@@ -166,11 +170,12 @@ impl<T: CommonSchedInfo> LocalRunQueue<T> for FifoRunQueue<T> {
         ensures
             ret is None <==> old(self).queue_spec().len() == 0,
     {
-        broadcast use lemma_seq_contains_after_push;
-
         let next_task = self.queue.pop_front()?;
         if let Some(prev_task) = self.current.replace(next_task) {
             self.queue.push_back(prev_task);
+            proof {
+                assert(self.queue@[self.queue@.len() - 1] == prev_task);
+            }
         }
         self.current.as_ref()
     }

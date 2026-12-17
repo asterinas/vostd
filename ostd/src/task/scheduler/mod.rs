@@ -322,6 +322,8 @@ verus! {
 /// }
 /// ```
 pub trait LocalRunQueue<T = Task> {
+    spec fn inv_spec(&self) -> bool;
+
     spec fn current_spec(&self) -> Option<Arc<T>>;
 
     spec fn queue_spec(&self) -> Seq<Arc<T>>;
@@ -346,12 +348,15 @@ pub trait LocalRunQueue<T = Task> {
     /// to find another task to replace the current one.
     #[must_use]
     fn update_current(&mut self, flags: UpdateFlags) -> (ret: bool)
+        requires
+            old(self).inv_spec(),
+            !(flags is Tick) ==> old(self).current_spec() is Some,
         ensures
+            final(self).inv_spec(),
+            final(self).current_spec() == old(self).current_spec(),
             ret ==> final(self).has_next_task(),
             old(self).queue_spec().len() == 0 ==> !ret,
-            old(self).queue_spec().len() > 0 && (flags is Wait || (!(flags is Tick) && old(
-                self,
-            ).current_spec() is None)) ==> ret,
+            old(self).queue_spec().len() > 0 && flags is Wait ==> ret,
     ;
 
     /// Picks the next runnable task.
@@ -368,8 +373,10 @@ pub trait LocalRunQueue<T = Task> {
     /// the implementer is free to exhibit any undesirable or incorrect behaviors, include panicking.
     fn pick_next(&mut self) -> (ret: &Arc<T>)
         requires
+            old(self).inv_spec(),
             old(self).has_next_task(),
         ensures
+            final(self).inv_spec(),
             old(self).pick_next_spec() == Some((*ret, final(self).queue_spec())),
             old(self).queue_spec().contains(*ret),
             final(self).current_spec() == Some(*ret),
@@ -387,7 +394,10 @@ pub trait LocalRunQueue<T = Task> {
     /// the new the method returns a reference to the new "current" task.
     /// If the "old" current task presents, then it is still runnable and thus remains in the runqueue.
     fn try_pick_next(&mut self) -> (ret: Option<&Arc<T>>)
+        requires
+            old(self).inv_spec(),
         ensures
+            final(self).inv_spec(),
             old(self).has_next_task() ==> ret is Some,
             match ret {
                 Some(task) => {
