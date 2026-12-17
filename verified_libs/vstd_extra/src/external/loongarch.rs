@@ -6,7 +6,7 @@ use loongArch64::{
     iocsr::{iocsr_read_d, iocsr_write_b, iocsr_write_d, iocsr_write_h},
     register::{
         ecfg::{LineBasedInterrupt, set_lie},
-        estat::Trap,
+        estat::{Exception, Trap},
     },
 };
 
@@ -17,6 +17,9 @@ verus! {
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExTrap(Trap);
+
+#[verifier::external_type_specification]
+pub struct ExException(Exception);
 
 /// [`iocsr_read_d`](https://docs.rs/loongArch64/0.2.6/loongArch64/iocsr/fn.iocsr_read_d.html)
 /// returns an unconstrained value.

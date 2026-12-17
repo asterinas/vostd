@@ -105,7 +105,9 @@ pub open spec fn decode_pod<T>(bytes: Seq<u8>) -> T {
 
 macro_rules! impl_pod_for {
     ($($pod_ty:ty),*) => {
-        $(unsafe impl Pod for $pod_ty {})*
+        verus! {
+            $(unsafe impl Pod for $pod_ty {})*
+        }
     };
 }
 

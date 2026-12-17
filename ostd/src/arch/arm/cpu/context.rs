@@ -3,6 +3,8 @@
 use vstd::prelude::*;
 use vstd_extra::SpecAccessors;
 
+use crate::mm::fault::TrapFrameApi;
+
 /*use alloc::boxed::Box;*/
 use core::{/*arch::asm,*/ fmt::Debug};
 
@@ -341,6 +343,7 @@ impl UserContextApiInternal for UserContext {
     }
 
     */
+    #[verus_spec(frame => ensures frame.instruction_pointer() == self.instruction_pointer())]
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             trap_num: self.user_context.trap_num,
