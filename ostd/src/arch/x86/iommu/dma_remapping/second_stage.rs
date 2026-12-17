@@ -61,6 +61,8 @@ impl PagingConstsTrait for PagingConsts {
 
 bitflags::bitflags! {
     #[derive(Clone, Copy, Debug)]
+    #[repr(C)]
+    #[derive(Pod)]
     pub struct PteFlags: usize {
         /// Whether accesses to this page must snoop processor caches.
         const SNOOP      = 1 << 11;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Definitions of page mapping properties.
+#![verifier::allow(unknown_automatic_derive)]
+
 use vstd::prelude::*;
 use vstd_extra::prelude::*;
 

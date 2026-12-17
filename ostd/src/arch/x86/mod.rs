@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Platform-specific code for the x86 platform.
+#![verifier::allow(unknown_automatic_derive)]
 use vstd::prelude::*;
 
 use crate::specs::context::cpu_feature_model;

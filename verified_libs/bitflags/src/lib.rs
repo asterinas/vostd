@@ -37,6 +37,8 @@ use vstd::bits::*;
 use vstd::prelude::*;
 
 pub use paste;
+#[doc(hidden)]
+pub use zerocopy as __zerocopy;
 
 #[doc(hidden)]
 #[macro_export]
@@ -201,8 +203,12 @@ macro_rules! bitflags {
             // Put the standard trait implementations on the backing type so callers
             // can choose which traits to implement on the public flags type.
             #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+            #[derive($crate::__zerocopy::FromBytes, $crate::__zerocopy::IntoBytes, $crate::__zerocopy::Immutable, $crate::__zerocopy::KnownLayout)]
             #[repr(transparent)]
-            struct [< __Bitflags $name >] { bits: $T }
+            // `KnownLayout` exposes the backing type in an associated type.
+            // Keep the integer field private while matching the flags' visibility.
+            #[doc(hidden)]
+            $vis struct [< __Bitflags $name >] { bits: $T }
 
             $(#[$outer])*
             $vis struct $name([< __Bitflags $name >]);

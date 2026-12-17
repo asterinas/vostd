@@ -12,14 +12,13 @@
 //!
 //! [`VmSpace`]: crate::mm::vm_space::VmSpace
 use vstd::{pervasive::arbitrary, prelude::*, raw_ptr, set};
-use vstd_extra::prelude::*;
+use vstd_extra::{external::zerocopy::pod_bytes, prelude::*};
 
 use crate::specs::{arch::MAX_PADDR, mm::page_table::Mapping};
 
 use crate::Pod;
 use crate::mm::{Paddr, PodOnce, Vaddr};
 use core::{marker::PhantomData, ops::Range};
-use ostd_pod::{decode_pod, pod_bytes};
 
 verus! {
 
