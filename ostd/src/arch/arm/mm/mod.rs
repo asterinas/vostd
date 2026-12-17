@@ -4,7 +4,7 @@ use vstd_extra::{external::ilog2::*, ownership::Inv};
 
 use crate::{
     mm::MAX_NR_LEVELS,
-    specs::arch::{ArchAddressSpaceModel, CurrentArch, valid_frame_paddr},
+    specs::arch::{ArchAddressSpaceModel, CurrentArch},
 };
 
 use core::{arch::asm, ops::Range};
@@ -294,7 +294,7 @@ impl PageTableEntry {
     }
 
     #[verifier::when_used_as_spec(pt_flags_spec)]
-    pub(crate) fn pt_flags(&self) -> (flags: PageTableFlags)
+    pub(crate) fn pt_flags(&self) -> PageTableFlags
         returns
             self.pt_flags(),
     {
@@ -529,7 +529,11 @@ impl PageTableEntryTrait for PageTableEntry {
 
     fn prop(&self) -> PageProperty {
         proof {
-            lemma_decoded_valid(self.0);
+            let raw = self.0;
+            lemma_flag_masks();
+            assert(decode_flags_bits(raw) & 0xdfu8 == decode_flags_bits(raw)) by (bit_vector);
+            assert(decode_priv_flags_bits(raw) & 3u8 == decode_priv_flags_bits(raw))
+                by (bit_vector);
         }
         PageProperty {
             flags: PageFlags::from_bits(decode_flags(self.0)).unwrap(),
@@ -769,17 +773,6 @@ spec fn decode_flags_bits(raw: usize) -> u8 {
 
 spec fn decode_priv_flags_bits(raw: usize) -> u8 {
     (((raw as usize & 0x40usize) >> 6 << 0) | ((!raw as usize & 0x800usize) >> 11 << 1)) as u8
-}
-
-proof fn lemma_decoded_valid(raw: usize)
-    ensures
-        decode_flags(raw) & PageFlags::all().bits() == decode_flags(raw),
-        decode_priv_flags(raw) & PrivFlags::all().bits() == decode_priv_flags(raw),
-{
-    lemma_flag_masks();
-    assert(decode_flags_bits(raw) & 0xdfu8 == decode_flags_bits(raw)) by (bit_vector);
-    assert(decode_priv_flags_bits(raw) & 3u8 == decode_priv_flags_bits(raw)) by (bit_vector);
-
 }
 
 proof fn lemma_page(pa: usize, level: PagingLevel, prop: PageProperty)
