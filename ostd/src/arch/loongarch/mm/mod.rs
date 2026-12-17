@@ -148,11 +148,17 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
     }
 }
 
+verus! {
+
+/// Flush all TLB entries except for the global-page entries.
+#[verifier::external_body]
 pub(crate) fn tlb_flush_all_excluding_global() {
     unsafe {
         asm!("invtlb 3, $zero, $zero");
     }
 }
+
+} // verus!
 
 pub(crate) fn tlb_flush_all_including_global() {
     unsafe {
