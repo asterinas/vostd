@@ -294,7 +294,7 @@ impl PageTableEntry {
     }
 
     #[verifier::when_used_as_spec(pt_flags_spec)]
-    pub(crate) fn pt_flags(&self) -> (flags: PageTableFlags)
+    pub(crate) fn pt_flags(&self) -> PageTableFlags
         returns
             self.pt_flags(),
     {

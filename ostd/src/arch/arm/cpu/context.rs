@@ -197,7 +197,7 @@ impl UserContext {
     // Methods shared across all architectures (i.e., general registers and exceptions).
 
     /// Returns a reference to the general registers.
-    #[verus_spec(regs => ensures *regs == self.trap_frame_spec().general)]
+    #[verus_spec(returns self.trap_frame_spec().general)]
     pub fn general_regs(&self) -> &GeneralRegs {
         &self.user_context.general
     }
