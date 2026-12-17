@@ -57,56 +57,40 @@ impl From<E820Type> for MemoryRegionType {
 }
 */
 
+#[verus_verify(dual_spec, open)]
+#[verus_spec(returns loader_name(id))]
+pub fn loader_name(id: u8) -> &'static str {
+    // The bootloaders have assigned IDs in Linux, see
+    // https://www.kernel.org/doc/Documentation/x86/boot.txt
+    // for details.
+    match id {
+        0x0 => "LILO", // (0x00 reserved for pre-2.00 bootloader)
+        0x1 => "Loadlin",
+        0x2 => "bootsect-loader", // (0x20, all other values reserved)
+        0x3 => "Syslinux",
+        0x4 => "Etherboot/gPXE/iPXE",
+        0x5 => "ELILO",
+        0x7 => "GRUB",
+        0x8 => "U-Boot",
+        0x9 => "Xen",
+        0xA => "Gujin",
+        0xB => "Qemu",
+        0xC => "Arcturus Networks uCbootloader",
+        0xD => "kexec-tools",
+        0xE => "Extended loader",
+        0xF => "Special", // (0xFF = undefined)
+        0x10 => "Reserved",
+        0x11 => "Minimal Linux Bootloader <http://sebastian-plotz.blogspot.de>",
+        0x12 => "OVMF UEFI virtualization stack",
+        _ => "Unknown Linux Loader",
+    }
+}
+
 #[verus_verify]
 impl ToEarlyBootInfo for BootParams {
-    #[verus_spec(
-        returns match self.hdr.type_of_loader {
-            0x0 => "LILO",
-            0x1 => "Loadlin",
-            0x2 => "bootsect-loader",
-            0x3 => "Syslinux",
-            0x4 => "Etherboot/gPXE/iPXE",
-            0x5 => "ELILO",
-            0x7 => "GRUB",
-            0x8 => "U-Boot",
-            0x9 => "Xen",
-            0xA => "Gujin",
-            0xB => "Qemu",
-            0xC => "Arcturus Networks uCbootloader",
-            0xD => "kexec-tools",
-            0xE => "Extended loader",
-            0xF => "Special",
-            0x10 => "Reserved",
-            0x11 => "Minimal Linux Bootloader <http://sebastian-plotz.blogspot.de>",
-            0x12 => "OVMF UEFI virtualization stack",
-            _ => "Unknown Linux Loader",
-        },
-    )]
+    #[verus_spec(returns loader_name(self.hdr.type_of_loader))]
     fn bootloader_name(&self) -> &'static str {
-        // The bootloaders have assigned IDs in Linux, see
-        // https://www.kernel.org/doc/Documentation/x86/boot.txt
-        // for details.
-        match self.hdr.type_of_loader {
-            0x0 => "LILO", // (0x00 reserved for pre-2.00 bootloader)
-            0x1 => "Loadlin",
-            0x2 => "bootsect-loader", // (0x20, all other values reserved)
-            0x3 => "Syslinux",
-            0x4 => "Etherboot/gPXE/iPXE",
-            0x5 => "ELILO",
-            0x7 => "GRUB",
-            0x8 => "U-Boot",
-            0x9 => "Xen",
-            0xA => "Gujin",
-            0xB => "Qemu",
-            0xC => "Arcturus Networks uCbootloader",
-            0xD => "kexec-tools",
-            0xE => "Extended loader",
-            0xF => "Special", // (0xFF = undefined)
-            0x10 => "Reserved",
-            0x11 => "Minimal Linux Bootloader <http://sebastian-plotz.blogspot.de>",
-            0x12 => "OVMF UEFI virtualization stack",
-            _ => "Unknown Linux Loader",
-        }
+        loader_name(self.hdr.type_of_loader)
     }
 
     /*
