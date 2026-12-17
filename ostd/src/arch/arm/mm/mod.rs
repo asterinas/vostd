@@ -4,7 +4,7 @@ use vstd_extra::{external::ilog2::*, ownership::Inv};
 
 use crate::{
     mm::MAX_NR_LEVELS,
-    specs::arch::{ArchAddressSpaceModel, CurrentArch, valid_frame_paddr},
+    specs::arch::{ArchAddressSpaceModel, CurrentArch},
 };
 
 use core::{arch::asm, ops::Range};
