@@ -19,6 +19,7 @@ cfg_if!(
     if #[cfg(target_arch = "x86_64")] {
         mod io_port;
 
+        pub(crate) use self::io_mem::IoMemWriteSequence;
         pub use self::io_port::IoPort;
         pub(crate) use self::io_port::{needs_write_sequence, PortWriteSequence};
         pub(crate) use self::io_port::{reserve_io_port_range, sensitive_io_port, RawIoPortRange};

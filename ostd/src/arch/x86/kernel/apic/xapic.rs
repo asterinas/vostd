@@ -31,6 +31,7 @@ impl XApic {
         &&& self.io_mem.length() == XAPIC_MMIO_SIZE
         &&& self.io_mem.mapped_start_spec() % 4 == 0
         &&& self.io_mem.mapped_start_spec() + XAPIC_MMIO_SIZE <= usize::MAX
+        &&& !self.io_mem.tracks_writes()
     }
 }
 
@@ -47,6 +48,7 @@ impl XApic {
         requires
             io_mem.mapped_start_spec() % 4 == 0,
             io_mem.mapped_start_spec() + XAPIC_MMIO_SIZE <= usize::MAX,
+            !io_mem.tracks_writes(),
         ensures
             cpu_feature_model().max_basic_leaf >= 1 ==> (ret is Some) == cpu_feature_model().supports_xapic,
             ret matches Some(x) ==> {
@@ -103,6 +105,7 @@ impl XApic {
 
             // Set SVR. Enable APIC and set Spurious Vector to 15 (reserved IRQ number).
             let svr: u32 = (1 << 8) | 15;
+            #[verus_spec(with Tracked(None))]
             self.io_mem.write_once(xapic::XAPIC_SVR as usize, &svr);
         }
     }
@@ -126,7 +129,10 @@ impl super::Apic for XApic {
 
     fn eoi(&self) {
         proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
-        unsafe { self.io_mem.write_once(xapic::XAPIC_EOI as usize, &0u32) };
+        unsafe {
+            #[verus_spec(with Tracked(None))]
+            self.io_mem.write_once(xapic::XAPIC_EOI as usize, &0u32)
+        };
     }
 
     #[verifier::exec_allows_no_decreases_clause]
@@ -140,12 +146,15 @@ impl super::Apic for XApic {
         // SAFETY: These operations write the interrupt command to APIC and wait for results. The
         // caller guarantees it's safe to execute this interrupt command.
         unsafe {
+            #[verus_spec(with Tracked(None))]
             self.io_mem.write_once(xapic::XAPIC_ESR as usize, &0u32);
             // The upper 32 bits of ICR must be written into XAPIC_ICR1 first,
             // because writing into XAPIC_ICR0 will trigger the action of
             // interrupt sending.
+            #[verus_spec(with Tracked(None))]
             self.io_mem
                 .write_once(xapic::XAPIC_ICR1 as usize, &icr.upper());
+            #[verus_spec(with Tracked(None))]
             self.io_mem
                 .write_once(xapic::XAPIC_ICR0 as usize, &icr.lower());
             #[verus_spec(invariant
@@ -171,6 +180,7 @@ impl ApicTimer for XApic {
     fn set_timer_init_count(&self, value: u64) {
         proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
         unsafe {
+            #[verus_spec(with Tracked(None))]
             self.io_mem
                 .write_once(xapic::XAPIC_TIMER_INIT_COUNT as usize, &(value as u32))
         };
@@ -187,6 +197,7 @@ impl ApicTimer for XApic {
     fn set_lvt_timer(&self, value: u64) {
         proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
         unsafe {
+            #[verus_spec(with Tracked(None))]
             self.io_mem
                 .write_once(xapic::XAPIC_LVT_TIMER as usize, &(value as u32))
         };
@@ -195,6 +206,7 @@ impl ApicTimer for XApic {
     fn set_timer_div_config(&self, div_config: super::DivideConfig) {
         proof! { use_type_invariant(self); vstd_extra::layout::lemma_primitive_layout(); }
         unsafe {
+            #[verus_spec(with Tracked(None))]
             self.io_mem
                 .write_once(xapic::XAPIC_TIMER_DIV_CONF as usize, &(div_config as u32))
         };
