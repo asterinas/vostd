@@ -2,7 +2,6 @@
 //! The unique frame pointer that is not shared with others.
 use vstd::{prelude::*, simple_pptr::PPtr};
 use vstd_extra::{
-    auxiliary::OptionExtraFns,
     cast_ptr::*,
     ownership::*,
     raw_ptr::{ExposedPointsTo, ptr_from_addr, ptr_ref},

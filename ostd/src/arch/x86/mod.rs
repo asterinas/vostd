@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 use crate::specs::context::cpu_feature_model;
 
-/*pub(crate) mod boot;*/
+pub(crate) mod boot;
 pub mod cpu;
 pub mod device;
 pub(crate) mod io;
@@ -18,7 +18,7 @@ pub mod serial;
 pub(crate) mod task;
 mod timer;
 pub mod trap;
-/*pub mod vm;*/
+pub mod vm;
 
 /*
 #[cfg(feature = "cvm_guest")]

@@ -18,25 +18,25 @@ use vstd::{
 use vstd_extra::external::zerocopy::decode_pod;
 
 use ostd_pod::from_bytes_spec;
+use vstd_extra::SpecAccessors;
 
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 use core::fmt::Debug;
 
 use ostd_pod::Pod;
 
-verus! {
-
 /// DMA-remapping hardware unit definition (DRHD).
 ///
 /// A DRHD structure uniquely represents a remapping hardware unit present in the platform.
 /// There must be at least one instance of this structure for each PCI segment in the platform.
-#[derive(Clone, Debug)]
+#[verus_verify]
+#[derive(Clone, Debug, SpecAccessors)]
 pub(in crate::arch) struct Drhd {
+    #[spec_accessor(private)]
     header: DrhdHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
-} // verus!
 #[verus_verify]
 impl Drhd {
     #[verus_verify(dual_spec)]
@@ -48,9 +48,10 @@ impl Drhd {
 verus! {
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod)]
+#[derive(Clone, Copy, Debug, Pod, SpecAccessors)]
 struct DrhdHeader {
     typ: u16,
+    #[spec_accessor(pub(super))]
     length: u16,
     flags: u8,
     size: u8,
@@ -63,16 +64,18 @@ struct DrhdHeader {
 /// BIOS allocated reserved memory ranges that may be DMA targets.
 /// It may report each such reserved memory region through the RMRR structures, along
 /// with the devices that requires access to the specified reserved memory region.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 pub(in crate::arch) struct Rmrr {
+    #[spec_accessor(private)]
     header: RmrrHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod)]
+#[derive(Clone, Copy, Debug, Pod, SpecAccessors)]
 struct RmrrHeader {
     typ: u16,
+    #[spec_accessor(pub(super))]
     length: u16,
     reserved: u16,
     segment_num: u16,
@@ -84,16 +87,18 @@ struct RmrrHeader {
 ///
 /// This structure is applicable only for platforms supporting Device-TLBs as reported through the
 /// Extended Capability Register.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 pub(in crate::arch) struct Atsr {
+    #[spec_accessor(private)]
     header: AtsrHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod)]
+#[derive(Clone, Copy, Debug, Pod, SpecAccessors)]
 struct AtsrHeader {
     typ: u16,
+    #[spec_accessor(pub(super))]
     length: u16,
     flags: u8,
     reserved: u8,
@@ -107,9 +112,10 @@ struct AtsrHeader {
 /// This optional structure provides the association between each Remapping hardware unit (identified
 /// by its respective Base Address) and the proximity domain to which that hardware unit belongs.
 #[repr(C, packed)]
-#[derive(Clone, Copy, Debug, Pod)]
+#[derive(Clone, Copy, Debug, Pod, SpecAccessors)]
 pub(in crate::arch) struct Rhsa {
     typ: u16,
+    #[spec_accessor(pub(super))]
     length: u16,
     reserved: u32,
     register_base_addr: u64,
@@ -120,8 +126,9 @@ pub(in crate::arch) struct Rhsa {
 ///
 /// An ANDD structure uniquely represents an ACPI name-space
 /// enumerated device capable of issuing DMA requests in the platform.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 pub(in crate::arch) struct Andd {
+    #[spec_accessor(private)]
     header: AnddHeader,
     acpi_object_name: String,
 }
@@ -145,9 +152,10 @@ impl Andd {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod)]
+#[derive(Clone, Copy, Debug, Pod, SpecAccessors)]
 struct AnddHeader {
     typ: u16,
+    #[spec_accessor(pub(super))]
     length: u16,
     reserved: [u8; 3],
     acpi_device_num: u8,
@@ -157,16 +165,18 @@ struct AnddHeader {
 ///
 /// The SATC reporting structure identifies devices that have address translation cache (ATC),
 /// as defined by the PCI Express Base Specification.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 pub(in crate::arch) struct Satc {
+    #[spec_accessor(private)]
     header: SatcHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod)]
+#[derive(Clone, Copy, Debug, Pod, SpecAccessors)]
 struct SatcHeader {
     typ: u16,
+    #[spec_accessor(pub(super))]
     length: u16,
     flags: u8,
     reserved: u8,
@@ -178,16 +188,18 @@ struct SatcHeader {
 /// The (SIDP) reporting structure identifies devices that have special
 /// properties and that may put restrictions on how system software must configure remapping
 /// structures that govern such devices in a platform where remapping hardware is enabled.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 pub(in crate::arch) struct Sidp {
+    #[spec_accessor(private)]
     header: SidpHeader,
     device_scopes: Vec<DeviceScope>,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod)]
+#[derive(Clone, Copy, Debug, Pod, SpecAccessors)]
 struct SidpHeader {
     typ: u16,
+    #[spec_accessor(pub(super))]
     length: u16,
     reserved: u16,
     segment_num: u16,
@@ -195,8 +207,9 @@ struct SidpHeader {
 
 /// The Device Scope Structure is made up of Device Scope Entries. Each Device Scope Entry may be
 /// used to indicate a PCI endpoint device
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 struct DeviceScope {
+    #[spec_accessor(private)]
     header: DeviceScopeHeader,
     path: Vec<(u8, u8)>,
 }
@@ -209,9 +222,10 @@ impl DeviceScope {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod)]
+#[derive(Clone, Copy, Debug, Pod, SpecAccessors)]
 struct DeviceScopeHeader {
     typ: u8,
+    #[spec_accessor(pub(super))]
     length: u8,
     flags: u8,
     reserved: u8,
@@ -240,51 +254,6 @@ spec fn valid_device_scopes(bytes: Seq<u8>) -> bool
 }
 
 } // verus!
-macro_rules! impl_header_spec {
-    ($(($struct:ident, $header:ident),)*) => {
-        verus! {
-            $(impl $struct {
-                #[doc = concat!("The header of [`", stringify!($struct), "`].")]
-                closed spec fn header_spec(self) -> $header {
-                    self.header
-                }
-            })*
-        }
-    };
-}
-
-impl_header_spec!(
-    (Drhd, DrhdHeader),
-    (Rmrr, RmrrHeader),
-    (Atsr, AtsrHeader),
-    (Andd, AnddHeader),
-    (Satc, SatcHeader),
-    (Sidp, SidpHeader),
-    (DeviceScope, DeviceScopeHeader),
-);
-macro_rules! impl_length_spec {
-    ($(($struct:ident, $len:ty),)*) => {
-        verus! {
-            $(impl $struct {
-                #[doc = concat!("The total length of the [`", stringify!($struct), "`], in bytes.")]
-                pub(super) closed spec fn length_spec(self) -> $len {
-                    self.length
-                }
-            })*
-        }
-    };
-}
-
-impl_length_spec!(
-    (DrhdHeader, u16),
-    (RmrrHeader, u16),
-    (AtsrHeader, u16),
-    (Rhsa, u16),
-    (AnddHeader, u16),
-    (SatcHeader, u16),
-    (SidpHeader, u16),
-    (DeviceScopeHeader, u8),
-);
 macro_rules! impl_from_bytes {
     ($(($struct:tt, $header_struct:tt),)*) => {
         $(verus! {

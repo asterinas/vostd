@@ -3,9 +3,9 @@
 #![verifier::allow(unknown_automatic_derive)]
 #![expect(dead_code)]
 
-/*pub mod boot;
+/*pub mod boot;*/
 pub mod cpu;
-pub mod device;
+/*pub mod device;
 pub(crate) mod io;
 pub(crate) mod iommu;*/
 pub mod irq;
@@ -14,7 +14,7 @@ pub(crate) mod mm;
 pub(crate) mod serial;
 pub(crate) mod task;
 mod timer;
-/*pub mod trap;*/
+pub mod trap;
 
 /*#[cfg(feature = "cvm_guest")]
 pub(crate) fn init_cvm_guest() {
