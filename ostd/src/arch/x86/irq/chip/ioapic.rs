@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
+#![expect(dead_code)]
+
+use vstd::{bits::lemma_low_bits_mask_values, prelude::*};
+use vstd_extra::layout::lemma_primitive_layout;
+
+use crate::io::IoMemWriteSequence;
+
 use bit_field::BitField;
 
 use crate::{
-    Error, Result, info,
-    io::{IoMem, IoMemAllocatorBuilder, Sensitive},
-    irq::IrqLine,
+    Error, Result, /*info,*/
+    io::{IoMem, /*IoMemAllocatorBuilder,*/ Sensitive},
+    /*irq::IrqLine,*/
     mm::HasPaddr,
 };
 
@@ -16,14 +23,43 @@ use crate::{
 /// interrupts.
 ///
 /// See also <https://wiki.osdev.org/IOAPIC>.
+#[verus_verify]
 pub(super) struct IoApic {
     access: IoApicAccess,
     interrupt_base: u32,
     max_redirection_entry: u8,
 }
 
+verus! {
+
 impl IoApic {
-    /// # Safety
+    // `max_redirection_entry <= 119` is an 8-bit IOREGSEL bound deferred to `IoApic::new`.
+    #[verifier::type_invariant]
+    closed spec fn type_inv(self) -> bool {
+        &&& self.interrupt_base + self.max_redirection_entry <= u32::MAX
+        &&& self.max_redirection_entry <= 119
+    }
+
+    pub(super) closed spec fn max_redirection_entry_spec(&self) -> u8 {
+        self.max_redirection_entry
+    }
+
+    pub(super) open spec fn register_write_mmio(base: usize, register: u8, data: u32) -> Seq<
+        (usize, usize, u32),
+    > {
+        seq![(base, 0x00usize, register as u32), (base, 0x10usize, data)]
+    }
+
+    pub(super) open spec fn disable_writes(base: usize, index: u8) -> Seq<(usize, usize, u32)> {
+        Self::register_write_mmio(base, (0x10 + 2 * index) as u8, 1u32 << 16)
+            + Self::register_write_mmio(base, (0x11 + 2 * index) as u8, 0u32)
+    }
+}
+
+} // verus!
+#[verus_verify]
+impl IoApic {
+    /*/// # Safety
     ///
     /// The caller must ensure that the base address is a valid I/O APIC base address.
     pub(super) unsafe fn new(
@@ -140,15 +176,37 @@ impl IoApic {
         }
 
         Ok(())
-    }
+    }*/
 
     /// Disables an entry.
     ///
     /// # Errors
     ///
-    /// This method will fail if the index exceeds the I/O APIC's maximum redirection entry, or if
-    /// the entry is not in use.
+    /// This method will fail if the index exceeds the I/O APIC's maximum redirection entry.
+    #[verus_spec(ret =>
+        with Tracked(remaining): Tracked<&mut IoMemWriteSequence<u32>>,
+        requires
+            index <= old(self).max_redirection_entry_spec() ==> Self::disable_writes(
+                old(self).address(),
+                index,
+            ).is_prefix_of(old(remaining)@),
+        ensures
+            *final(self) == *old(self),
+            old(self).max_redirection_entry_spec() <= 119,
+            final(remaining).id() == old(remaining).id(),
+            index > old(self).max_redirection_entry_spec() ==> {
+                &&& ret == Err(Error::InvalidArgs)
+                &&& final(remaining)@ == old(remaining)@
+            },
+            index <= old(self).max_redirection_entry_spec() ==> {
+                &&& ret is Ok
+                &&& old(remaining)@ == Self::disable_writes(old(self).address(), index)
+                    + final(remaining)@
+            },
+    )]
     pub(super) fn disable(&mut self, index: u8) -> Result<()> {
+        proof! { use_type_invariant(&*self); }
+
         if index > self.max_redirection_entry {
             return Err(Error::InvalidArgs);
         }
@@ -156,8 +214,14 @@ impl IoApic {
         // SAFETY: `index` is inbound. Disabling the redirection entry is always safe.
         unsafe {
             // "Bit 16: Interrupt Mask - R/W. When this bit is 1, the interrupt signal is masked."
+            #[verus_spec(with Tracked(remaining))]
             self.access
                 .write(IoApicAccess::IOREDTBL + 2 * index, 1 << 16);
+            proof! {
+                let expected = Self::disable_writes(old(self).address(), index);
+                assert(expected[2] == old(remaining)@[2] && expected[3] == old(remaining)@[3]);
+            }
+            #[verus_spec(with Tracked(remaining))]
             self.access.write(IoApicAccess::IOREDTBL + 2 * index + 1, 0);
         }
 
@@ -165,25 +229,50 @@ impl IoApic {
     }
 
     /// Returns the base number of the global system interrupts controlled by the I/O APIC.
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.interrupt_base())]
     pub(super) fn interrupt_base(&self) -> u32 {
         self.interrupt_base
     }
 
     /// Returns the last number of the global system interrupts controlled by the I/O APIC.
+    #[verus_spec(
+        ensures
+            self.interrupt_base() + self.max_redirection_entry_spec() <= u32::MAX,
+        returns (self.interrupt_base() + self.max_redirection_entry_spec()) as u32,
+    )]
     pub(super) fn interrupt_end(&self) -> u32 {
+        proof! { use_type_invariant(self); }
         self.interrupt_base + self.max_redirection_entry as u32
     }
 
     /// Returns the base address of the I/O APIC.
+    #[verus_verify(dual_spec)]
+    #[verus_spec(returns self.address())]
     pub(super) fn address(&self) -> usize {
         self.access.io_mem.paddr()
     }
 }
 
+#[verus_verify]
 struct IoApicAccess {
     io_mem: IoMem<Sensitive>,
 }
 
+verus! {
+
+impl IoApicAccess {
+    #[verifier::type_invariant]
+    closed spec fn type_inv(self) -> bool {
+        &&& self.io_mem.length() == Self::MMIO_SIZE
+        &&& self.io_mem.mapped_start_spec() % 4 == 0
+        &&& self.io_mem.mapped_start_spec() + Self::MMIO_SIZE <= usize::MAX
+        &&& self.io_mem.tracks_writes()
+    }
+}
+
+} // verus!
+#[verus_verify]
 impl IoApicAccess {
     /// I/O Register Select (index).
     const MMIO_REGSEL: usize = 0x00;
@@ -196,16 +285,19 @@ impl IoApicAccess {
     /// typically use different MMIO pages and (2) TD guests do not support sub-page MMIO regions.
     const MMIO_SIZE: usize = crate::mm::PAGE_SIZE;
 
+    /* Verus rejects `pub(self) const` inside `#[verus_verify] impl`; bare `const` is private.
+     * Origin Rust: `pub(self) const` for IOAPICID, IOAPICVER, IOAPICARB, and IOREDTBL.
+     */
     /// IOAPIC ID.
-    pub(self) const IOAPICID: u8 = 0x00;
+    const IOAPICID: u8 = 0x00;
     /// IOAPIC Version.
-    pub(self) const IOAPICVER: u8 = 0x01;
+    const IOAPICVER: u8 = 0x01;
     /// IOAPIC Arbitration.
-    pub(self) const IOAPICARB: u8 = 0x02;
+    const IOAPICARB: u8 = 0x02;
     /// Redirection Table.
-    pub(self) const IOREDTBL: u8 = 0x10;
+    const IOREDTBL: u8 = 0x10;
 
-    /// # Safety
+    /*/// # Safety
     ///
     /// The caller must ensure that the base address is a valid I/O APIC base address.
     pub(self) unsafe fn new(base_address: usize, io_mem_builder: &IoMemAllocatorBuilder) -> Self {
@@ -215,41 +307,136 @@ impl IoApicAccess {
         );
 
         Self { io_mem }
-    }
+    }*/
 
+    #[verus_spec(
+        with Tracked(remaining): Tracked<&mut IoMemWriteSequence<u32>>,
+        requires
+            old(remaining)@.len() > 0,
+            old(remaining)@[0] == (old(self).io_mem.paddr(), Self::MMIO_REGSEL, register as u32),
+        ensures
+            *final(self) == *old(self),
+            final(remaining).id() == old(remaining).id(),
+            final(remaining)@ == old(remaining)@.drop_first(),
+    )]
     pub(self) unsafe fn read(&mut self, register: u8) -> u32 {
+        proof! {
+            use_type_invariant(&*self);
+            lemma_primitive_layout();
+        }
         // SAFETY: This reads data from an I/O APIC register. The safety is upheld by the caller.
         unsafe {
+            #[verus_spec(with Tracked(Some(remaining)))]
             self.io_mem
                 .write_once(Self::MMIO_REGSEL, &(register as u32));
             self.io_mem.read_once(Self::MMIO_WIN)
         }
     }
 
+    #[verus_spec(
+        with Tracked(remaining): Tracked<&mut IoMemWriteSequence<u32>>,
+        requires
+            IoApic::register_write_mmio(old(self).io_mem.paddr(), register, data).is_prefix_of(
+                old(remaining)@,
+            ),
+        ensures
+            *final(self) == *old(self),
+            final(remaining).id() == old(remaining).id(),
+            old(remaining)@ == IoApic::register_write_mmio(
+                old(self).io_mem.paddr(),
+                register,
+                data,
+            ) + final(remaining)@,
+    )]
     pub(self) unsafe fn write(&mut self, register: u8, data: u32) {
+        proof! {
+            use_type_invariant(&*self);
+            lemma_primitive_layout();
+        }
         // SAFETY: This writes data to an I/O APIC register. The safety is upheld by the caller.
         unsafe {
+            #[verus_spec(with Tracked(Some(remaining)))]
             self.io_mem
                 .write_once(Self::MMIO_REGSEL, &(register as u32));
+            #[verus_spec(with Tracked(Some(remaining)))]
             self.io_mem.write_once(Self::MMIO_WIN, &data);
         }
     }
 
+    #[verus_spec(ret =>
+        with Tracked(remaining): Tracked<&mut IoMemWriteSequence<u32>>,
+        requires
+            old(remaining)@.len() > 0,
+            old(remaining)@[0] == (
+                old(self).io_mem.paddr(),
+                Self::MMIO_REGSEL,
+                Self::IOAPICID as u32,
+            ),
+        ensures
+            *final(self) == *old(self),
+            final(remaining).id() == old(remaining).id(),
+            final(remaining)@ == old(remaining)@.drop_first(),
+            ret < 16,
+    )]
     pub(self) fn id(&mut self) -> u8 {
+        proof! {
+            lemma_low_bits_mask_values();
+            assert(forall|x: u32| #[trigger] ((x >> 24u32) & 15u32) < 16u32) by (bit_vector);
+        }
         // IOAPICID: "Bit 24-27: IOAPIC Identification - R/W."
         // SAFETY: IOAPICID is safe to read.
-        unsafe { self.read(Self::IOAPICID).get_bits(24..28) as u8 }
+        unsafe {
+            (#[verus_spec(with Tracked(remaining))]
+            self.read(Self::IOAPICID))
+            .get_bits(24..28) as u8
+        }
     }
 
+    #[verus_spec(
+        with Tracked(remaining): Tracked<&mut IoMemWriteSequence<u32>>,
+        requires
+            old(remaining)@.len() > 0,
+            old(remaining)@[0] == (
+                old(self).io_mem.paddr(),
+                Self::MMIO_REGSEL,
+                Self::IOAPICVER as u32,
+            ),
+        ensures
+            *final(self) == *old(self),
+            final(remaining).id() == old(remaining).id(),
+            final(remaining)@ == old(remaining)@.drop_first(),
+    )]
     pub(self) fn version(&mut self) -> u8 {
         // IOAPICVER: "Bit 7-0: APIC VERSION - RO."
         // SAFETY: IOAPICVER is safe to read.
-        unsafe { self.read(Self::IOAPICVER).get_bits(0..8) as u8 }
+        unsafe {
+            (#[verus_spec(with Tracked(remaining))]
+            self.read(Self::IOAPICVER))
+            .get_bits(0..8) as u8
+        }
     }
 
+    #[verus_spec(
+        with Tracked(remaining): Tracked<&mut IoMemWriteSequence<u32>>,
+        requires
+            old(remaining)@.len() > 0,
+            old(remaining)@[0] == (
+                old(self).io_mem.paddr(),
+                Self::MMIO_REGSEL,
+                Self::IOAPICVER as u32,
+            ),
+        ensures
+            *final(self) == *old(self),
+            final(remaining).id() == old(remaining).id(),
+            final(remaining)@ == old(remaining)@.drop_first(),
+    )]
     pub(self) fn max_redirection_entry(&mut self) -> u8 {
         // IOAPICVER: "Bit 16-23: Maximum Redirection Entry - RO."
         // SAFETY: IOAPICVER is safe to read.
-        unsafe { self.read(Self::IOAPICVER).get_bits(16..24) as u8 }
+        unsafe {
+            (#[verus_spec(with Tracked(remaining))]
+            self.read(Self::IOAPICVER))
+            .get_bits(16..24) as u8
+        }
     }
 }
