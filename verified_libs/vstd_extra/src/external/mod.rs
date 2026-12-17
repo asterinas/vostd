@@ -6,7 +6,9 @@ pub mod acpi;
 #[cfg(target_arch = "x86_64")]
 pub mod bit_field;
 mod bitvec;
+mod bool;
 pub mod btree;
+pub mod c_str;
 pub mod cmp;
 pub mod convert;
 pub mod fmt;
@@ -15,9 +17,15 @@ pub mod int_specs;
 #[cfg(target_arch = "x86_64")]
 pub mod io_port;
 pub mod iter;
+pub mod log;
+#[cfg(target_arch = "loongarch64")]
+pub mod loongarch;
+pub mod maybe_uninit;
 pub mod nonnull;
 pub mod ptr;
 pub mod range;
+#[cfg(target_arch = "riscv64")]
+pub mod riscv;
 pub mod slice;
 pub mod smallvec;
 pub mod smart_ptr;
@@ -26,6 +34,8 @@ pub mod str;
 #[cfg(target_arch = "x86_64")]
 pub mod tdx_guest;
 pub mod time;
+#[cfg(target_arch = "x86_64")]
+pub mod uefi;
 pub mod uefi_raw;
 pub mod vec;
 #[cfg(target_arch = "x86_64")]
@@ -40,6 +50,8 @@ pub use ilog2::*;
 #[cfg(target_arch = "x86_64")]
 pub use io_port::*;
 pub use iter::*;
+#[cfg(target_arch = "loongarch64")]
+pub use loongarch::*;
 pub use nonnull::*;
 pub use ptr::*;
 pub use slice::*;

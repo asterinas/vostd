@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU execution context control.
 use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
+
+use crate::mm::fault::TrapFrameApi;
 
 /*use alloc::boxed::Box;
 use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};*/
@@ -20,13 +23,13 @@ use x86_64::registers::{
 use crate::{
     arch::{
         /* irq::HwIrqLine, */
-        trap::{RawUserContext /*, TrapFrame */},
+        trap::{RawUserContext, TrapFrame},
     },
     /* cpu::PrivilegeLevel,
     debug,
     irq::{DisabledLocalIrqGuard, call_irq_callback_functions}, */
     mm::Vaddr,
-    user::{/* ReturnReason, */ UserContextApi, /* UserContextApiInternal, UserModeHooks, */},
+    user::{/* ReturnReason, */ UserContextApi, UserContextApiInternal, /* UserModeHooks, */},
 };
 
 /*cfg_select! {
@@ -59,10 +62,11 @@ pub const USER_MODIFIABLE_RFLAGS: usize = (RFlags::CARRY_FLAG.bits()
 
 /// Userspace CPU context, including general-purpose registers and exception information.
 #[repr(C)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 #[verus_verify]
 pub struct UserContext {
     user_context: RawUserContext,
+    #[spec_accessor]
     exception: Option<CpuException>,
 }
 
@@ -70,9 +74,7 @@ impl Default for UserContext {
     fn default() -> Self {
         // RFLAGS bit 1 is reserved, and Linux always sets it to 1 on x86.
         // Set the interrupt flag to enable the reception of external interrupts in user mode.
-        // Set the ID flag to indicate that the CPU supports the CPUID instruction.
-        const USER_MODE_INITIAL_RFLAGS: usize =
-            (1 << 1) | (RFlags::INTERRUPT_FLAG.bits() | RFlags::ID.bits()) as usize;
+        const USER_MODE_INITIAL_RFLAGS: usize = (1 << 1) | RFlags::INTERRUPT_FLAG.bits() as usize;
 
         Self {
             user_context: RawUserContext {
@@ -349,8 +351,12 @@ impl UserContext {
         self.user_context.rflags
     }
 
-    pub closed spec fn exception_spec(&self) -> Option<CpuException> {
-        self.exception
+    pub closed spec fn trap_number_spec(&self) -> usize {
+        self.user_context.trap_num
+    }
+
+    pub closed spec fn trap_error_code_spec(&self) -> usize {
+        self.user_context.error_code
     }
 
     pub open spec fn same_state_except_general_regs(&self, other: &Self) -> bool {
@@ -412,8 +418,38 @@ impl UserContext {
     }
 }
 
-/*impl UserContextApiInternal for UserContext {
-    fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
+verus! {
+
+impl UserContextApiInternal for UserContext {
+    open spec fn as_trap_frame_spec(&self) -> TrapFrame {
+        let general = self.general_regs_spec();
+        TrapFrame {
+            rax: general.rax,
+            rbx: general.rbx,
+            rcx: general.rcx,
+            rdx: general.rdx,
+            rsi: general.rsi,
+            rdi: general.rdi,
+            rbp: general.rbp,
+            r8: general.r8,
+            r9: general.r9,
+            r10: general.r10,
+            r11: general.r11,
+            r12: general.r12,
+            r13: general.r13,
+            r14: general.r14,
+            r15: general.r15,
+            trap_num: self.trap_number_spec(),
+            error_code: self.trap_error_code_spec(),
+            rip: general.rip,
+            cs: 0,
+            rflags: self.rflags_spec(),
+            rsp: general.rsp,
+            ss: 0,
+        }
+    }
+
+    /*fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
         const SYSCALL_TRAPNUM: usize = 0x100;
 
         // Return when it is syscall or cpu exception type is Fault or Trap.
@@ -465,8 +501,8 @@ impl UserContext {
                 break ReturnReason::KernelEvent;
             }
         }
-    }
-
+    }*/
+    #[verus_spec(frame => ensures frame.instruction_pointer() == self.instruction_pointer())]
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             rax: self.user_context.general.rax,
@@ -493,8 +529,9 @@ impl UserContext {
             ss: 0,
         }
     }
-}*/
+}
 
+} // verus!
 /// Types of CPU exceptions.
 ///
 /// As defined by Intel, there are three types of x86-64 CPU exceptions:
@@ -578,28 +615,12 @@ bitflags! {
 verus! {
 
 impl UserContextApi for UserContext {
-    closed spec fn trap_number_spec(&self) -> usize {
-        self.user_context.trap_num
-    }
-
-    closed spec fn trap_error_code_spec(&self) -> usize {
-        self.user_context.error_code
-    }
-
     open spec fn instruction_pointer_spec(&self) -> usize {
         self.general_regs_spec().rip
     }
 
     open spec fn stack_pointer_spec(&self) -> usize {
         self.general_regs_spec().rsp
-    }
-
-    fn trap_number(&self) -> usize {
-        self.user_context.trap_num
-    }
-
-    fn trap_error_code(&self) -> usize {
-        self.user_context.error_code
     }
 
     #[verus_spec(ensures

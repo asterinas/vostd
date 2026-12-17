@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The interrupt level.
-use crate::{cpu::PrivilegeLevel, cpu_local_cell};
+use vstd::prelude::*;
+
+use crate::{cpu::PrivilegeLevel /*cpu_local_cell*/};
 
 /// The current interrupt level on a CPU.
 ///
@@ -14,7 +16,8 @@ use crate::{cpu::PrivilegeLevel, cpu_local_cell};
 /// An `InterruptLevel` is specific to a single CPU
 /// and is meaningless when used by or sent to other CPUs,
 /// hence it is `!Send` and `!Sync`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(StructuralEq, Clone, Copy, Debug, Eq, PartialEq)]
+#[verus_verify]
 pub enum InterruptLevel {
     /// Level 0 (the task context).
     L0,
@@ -30,7 +33,7 @@ impl !Send for InterruptLevel {}
 impl !Sync for InterruptLevel {}
 
 impl InterruptLevel {
-    /// Returns the current interrupt level of this CPU.
+    /*/// Returns the current interrupt level of this CPU.
     pub fn current() -> Self {
         // Parameters about the encoding of INTERRUPT_LEVEL
         const LEVEL_VAL_OFFSET: u8 = 1;
@@ -51,9 +54,11 @@ impl InterruptLevel {
             2 => Self::L2,
             _ => unreachable!("level must between 0 and 2 (inclusive)"),
         }
-    }
+    }*/
 
     /// Returns the interrupt level as an integer between 0 and 2 (inclusive).
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns self.as_u8())]
     pub fn as_u8(&self) -> u8 {
         match self {
             Self::L0 => 0,
@@ -63,17 +68,20 @@ impl InterruptLevel {
     }
 
     /// Checks if the CPU is currently in the task context (level 0).
+    #[verus_spec(returns self.as_u8() == 0)]
     pub fn is_task_context(&self) -> bool {
         *self == Self::L0
     }
 
     /// Checks if the CPU is currently in the interrupt context (level 1 or 2).
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns self.is_interrupt_context())]
     pub fn is_interrupt_context(&self) -> bool {
         matches!(self, Self::L1(_) | Self::L2)
     }
 }
 
-/// Enters the scope of interrupt handling,
+/*/// Enters the scope of interrupt handling,
 /// increasing the interrupt level by one.
 ///
 /// The `cpu_priv_at_irq` argument specifies the CPU privilege level of
@@ -115,4 +123,4 @@ cpu_local_cell! {
     /// This compact encoding allows us to update this value
     /// in a single arithmetic operation (see `enter`).
     static INTERRUPT_LEVEL: u8 = 0;
-}
+}*/

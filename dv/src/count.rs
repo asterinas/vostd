@@ -199,6 +199,7 @@ fn available_modules_message(source: &str, resolved: &[&str]) -> String {
 fn target_arch_for(rust_target: &str) -> &'static str {
     match rust_target.split('-').next().unwrap_or_default() {
         "riscv64imac" | "riscv64gc" => "riscv64",
+        "aarch64" => "aarch64",
         "loongarch64" => "loongarch64",
         _ => "x86_64",
     }
