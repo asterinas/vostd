@@ -3589,7 +3589,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
         let tracked mut continuation = owner.continuations.tracked_remove(owner.level - 1);
         let ghost cont0 = continuation;
 
-        let tracked old_child_owner = continuation.tracked_take_child();
+        let tracked mut old_child_owner = continuation.tracked_take_child();
 
         let ghost cont1 = continuation;
         proof {

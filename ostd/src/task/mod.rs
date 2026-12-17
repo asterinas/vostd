@@ -5,9 +5,10 @@ use vstd::prelude::*;
 pub mod atomic_mode;
 mod kernel_stack;
 mod preempt;
-// mod processor;
+/*mod processor;*/
 pub mod scheduler;
-/* mod utils;
+/*
+mod utils;
 
 use core::{
     any::Any,
@@ -15,36 +16,42 @@ use core::{
     cell::{Cell, SyncUnsafeCell},
     ops::Deref,
     ptr::NonNull,
-    sync::atomic::AtomicBool,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use kernel_stack::KernelStack;
-use processor::current_task;*/
+use processor::current_task;
 use spin::Once;
-// use utils::ForceSync;
+use utils::ForceSync;*/
 #[cfg(feature = "irc11")]
 pub use self::preempt::RunningTaskContext;
 pub use self::{
-    preempt::{DisabledPreemptGuard, disable_preempt},
-    /* scheduler::info::{AtomicCpuId, TaskScheduleInfo}, */
+    preempt::{DisabledPreemptGuard, disable_preempt /*, halt_cpu */},
+    /*scheduler::info::{AtomicCpuId, TaskScheduleInfo},*/
 };
-/*
-pub(crate) use crate::arch::task::{context_switch, TaskContext};
-use crate::{cpu::context::UserContext, prelude::*, trap::in_interrupt_context};
+/*use crate::{
+    arch::task::TaskContext,
+    irq::{DisabledLocalIrqGuard, InterruptLevel},
+    prelude::*,
+};
 
-static PRE_SCHEDULE_HANDLER: Once<fn()> = Once::new();
+static PRE_SCHEDULE_HANDLER: Once<fn(&DisabledLocalIrqGuard)> = Once::new();
 
-static POST_SCHEDULE_HANDLER: Once<fn()> = Once::new();
+static POST_SCHEDULE_HANDLER: Once<fn(&DisabledLocalIrqGuard)> = Once::new();
 
 /// Injects a handler to be executed before scheduling.
-pub fn inject_pre_schedule_handler(handler: fn()) {
+pub fn inject_pre_schedule_handler(handler: fn(&DisabledLocalIrqGuard)) {
     PRE_SCHEDULE_HANDLER.call_once(|| handler);
 }
 
 /// Injects a handler to be executed after scheduling.
-pub fn inject_post_schedule_handler(handler: fn()) {
+///
+/// The handler runs with local IRQs disabled and receives a reference to the IRQ guard.
+pub fn inject_post_schedule_handler(handler: fn(&DisabledLocalIrqGuard)) {
     POST_SCHEDULE_HANDLER.call_once(|| handler);
-}*/
+}
+
+*/
 
 /// A task that executes a function to the end.
 ///
@@ -54,13 +61,13 @@ pub fn inject_post_schedule_handler(handler: fn()) {
 #[verus_verify]
 #[derive(Debug)]
 pub struct Task {
-    /*#[expect(clippy::type_complexity)]
+    /*
+    #[expect(clippy::type_complexity)]
     func: ForceSync<Cell<Option<Box<dyn FnOnce() + Send>>>>,
 
     data: Box<dyn Any + Send + Sync>,
     local_data: ForceSync<Box<dyn Any + Send>>,
 
-    user_ctx: Option<Arc<UserContext>>,
     ctx: SyncUnsafeCell<TaskContext>,
     /// kernel stack, note that the top is SyscallFrame/TrapFrame
     kstack: KernelStack,
@@ -70,9 +77,16 @@ pub struct Task {
     /// This is to enforce not context switching to an already running task.
     /// See [`processor::switch_to_task`] for more details.
     switched_to_cpu: AtomicBool,
+    /// Whether [`Task::start`] has already been called on this task.
+    ///
+    /// A task can only be started once: starting an exited task again would switch to its
+    /// stale context, from which `scheduler::exit_current()` would return.
+    started: AtomicBool,
 
-    schedule_info: TaskScheduleInfo,*/
+    schedule_info: TaskScheduleInfo,
+    */
 }
+
 /*
 impl Task {
     /// Gets the current task.
@@ -89,20 +103,14 @@ impl Task {
         &self.ctx
     }
 
-    /// Sets thread-local storage pointer.
-    pub fn set_tls_pointer(&self, tls: usize) {
-        let ctx_ptr = self.ctx.get();
-
-        // SAFETY: it's safe to set user tls pointer in kernel context.
-        unsafe { (*ctx_ptr).set_tls_pointer(tls) }
-    }
-
-    /// Gets thread-local storage pointer.
-    pub fn tls_pointer(&self) -> usize {
-        let ctx_ptr = self.ctx.get();
-
-        // SAFETY: it's safe to get user tls pointer in kernel context.
-        unsafe { (*ctx_ptr).tls_pointer() }
+    /// Returns whether we need to yield execution to another task.
+    ///
+    /// If the scheduler decides to preempt the current task in favor of
+    /// another (for example, if the current task has exhausted its runtime
+    /// budget or if the new task has a higher priority), this method will
+    /// return `true`.
+    pub fn need_yield() -> bool {
+        preempt::cpu_local::need_preempt()
     }
 
     /// Yields execution so that another task may be scheduled.
@@ -114,11 +122,17 @@ impl Task {
         scheduler::yield_now()
     }
 
-    /// Kicks the task scheduler to run the task.
+    /// Starts the task by making it eligible for scheduling.
     ///
-    /// BUG: This method highly depends on the current scheduling policy.
+    /// This method should be called at most once per task.
+    /// Calling it more than once has no effect.
+    ///
+    /// The task is not guaranteed to begin executing immediately.
     #[track_caller]
-    pub fn run(self: &Arc<Self>) {
+    pub fn start(self: &Arc<Self>) {
+        if self.started.swap(true, Ordering::Relaxed) {
+            return;
+        }
         scheduler::run_new_task(self.clone());
     }
 
@@ -131,15 +145,6 @@ impl Task {
     pub fn schedule_info(&self) -> &TaskScheduleInfo {
         &self.schedule_info
     }
-
-    /// Returns the user context of this task, if it has.
-    pub fn user_ctx(&self) -> Option<&Arc<UserContext>> {
-        if self.user_ctx.is_some() {
-            Some(self.user_ctx.as_ref().unwrap())
-        } else {
-            None
-        }
-    }
 }
 
 /// Options to create or spawn a new task.
@@ -147,7 +152,6 @@ pub struct TaskOptions {
     func: Option<Box<dyn FnOnce() + Send>>,
     data: Option<Box<dyn Any + Send + Sync>>,
     local_data: Option<Box<dyn Any + Send>>,
-    user_ctx: Option<Arc<UserContext>>,
 }
 
 impl TaskOptions {
@@ -160,7 +164,6 @@ impl TaskOptions {
             func: Some(Box::new(func)),
             data: None,
             local_data: None,
-            user_ctx: None,
         }
     }
 
@@ -191,17 +194,19 @@ impl TaskOptions {
         self
     }
 
-    /// Sets the user context associated with the task.
-    pub fn user_ctx(mut self, user_ctx: Option<Arc<UserContext>>) -> Self {
-        self.user_ctx = user_ctx;
-        self
-    }
-
     /// Builds a new task without running it immediately.
     pub fn build(self) -> Result<Task> {
-        /// all task will entering this function
-        /// this function is mean to executing the task_fn in Task
-        extern "C" fn kernel_task_entry() -> ! {
+        // All tasks will enter this function. It is meant to execute the `task_fn` in `Task`.
+        //
+        // We provide an assembly wrapper for this function as the end of call stack so we
+        // have to disable name mangling for it.
+        //
+        // # Safety
+        //
+        // This function must be called from `switch.S` when the context is prepared correctly.
+        // SAFETY: The name does not collide with other symbols.
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn kernel_task_entry() -> ! {
             // SAFETY: The new task is switched on a CPU for the first time, `after_switching_to`
             // hasn't been called yet.
             unsafe { processor::after_switching_to() };
@@ -228,33 +233,32 @@ impl TaskOptions {
 
         let kstack = KernelStack::new_with_guard_page()?;
 
-        let mut ctx = SyncUnsafeCell::new(TaskContext::default());
-        if let Some(user_ctx) = self.user_ctx.as_ref() {
-            ctx.get_mut().set_tls_pointer(user_ctx.tls_pointer());
-        };
-        ctx.get_mut()
-            .set_instruction_pointer(kernel_task_entry as usize);
+        let mut ctx = TaskContext::new();
+        ctx.set_instruction_pointer(
+            crate::arch::task::kernel_task_entry_wrapper as *const () as usize,
+        );
         // We should reserve space for the return address in the stack, otherwise
         // we will write across the page boundary due to the implementation of
         // the context switch.
         //
         // According to the System V AMD64 ABI, the stack pointer should be aligned
-        // to at least 16 bytes. And a larger alignment is needed if larger arguments
-        // are passed to the function. The `kernel_task_entry` function does not
-        // have any arguments, so we only need to align the stack pointer to 16 bytes.
-        ctx.get_mut().set_stack_pointer(kstack.end_vaddr() - 16);
+        // to at least 16 bytes. A larger alignment is needed if larger arguments
+        // are passed to the function, which is not the case for the
+        // `kernel_task_entry` function because it does not have any arguments. So
+        // we only need to align the stack pointer to 16 bytes.
+        ctx.set_stack_pointer(kstack.end_vaddr() - 16);
 
         let new_task = Task {
             func: ForceSync::new(Cell::new(self.func)),
             data: self.data.unwrap_or_else(|| Box::new(())),
             local_data: ForceSync::new(self.local_data.unwrap_or_else(|| Box::new(()))),
-            user_ctx: self.user_ctx,
-            ctx,
+            ctx: SyncUnsafeCell::new(ctx),
             kstack,
+            switched_to_cpu: AtomicBool::new(false),
+            started: AtomicBool::new(false),
             schedule_info: TaskScheduleInfo {
                 cpu: AtomicCpuId::default(),
             },
-            switched_to_cpu: AtomicBool::new(false),
         };
 
         Ok(new_task)
@@ -264,7 +268,7 @@ impl TaskOptions {
     #[track_caller]
     pub fn spawn(self) -> Result<Arc<Task>> {
         let task = Arc::new(self.build()?);
-        task.run();
+        task.start();
         Ok(task)
     }
 }
@@ -301,7 +305,7 @@ impl CurrentTask {
     ///
     /// This method will panic if called in a non-task context.
     pub fn local_data(&self) -> &(dyn Any + Send) {
-        assert!(!in_interrupt_context());
+        assert!(InterruptLevel::current().is_task_context());
 
         let local_data = &self.local_data;
 
@@ -344,23 +348,17 @@ impl Borrow<Task> for CurrentTask {
 }
 
 */
-/// Trait for manipulating the task context.
-pub trait TaskContextApi {
-    /// Sets instruction pointer
+
+/// A trait that provides methods to manipulate the task context.
+pub(crate) trait TaskContextApi {
+    /// Sets the instruction pointer.
     fn set_instruction_pointer(&mut self, ip: usize);
 
-    /// Gets instruction pointer
-    fn instruction_pointer(&self) -> usize;
-
-    /// Sets stack pointer
+    /// Sets the stack pointer.
     fn set_stack_pointer(&mut self, sp: usize);
-
-    /// Gets stack pointer
-    fn stack_pointer(&self) -> usize;
 }
 
 /*
-
 #[cfg(ktest)]
 mod test {
     use crate::prelude::*;
@@ -377,7 +375,7 @@ mod test {
                 .build()
                 .unwrap(),
         );
-        task.run();
+        task.start();
     }
 
     #[ktest]

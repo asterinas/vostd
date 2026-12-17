@@ -1,72 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Specifications for iterator operations not yet modeled by `vstd`.
-use core::{
-    cmp::Ordering,
-    iter::{Map, Sum},
-    slice::Iter,
-};
 use vstd::{
     laws_cmp::obeys_cmp,
     prelude::*,
-    std_specs::{
-        cmp::OrdSpec,
-        iter::{IteratorSpec, map_fun, map_iter},
-    },
+    std_specs::{cmp::OrdSpec, iter::IteratorSpec},
+};
+
+use core::{
+    cmp::Ordering,
+    iter::{Skip, StepBy},
+    slice::Iter,
 };
 
 verus! {
-
-#[verifier::external_trait_specification]
-pub trait ExSum<A>: Sized {
-    type ExternalTraitSpecificationFor: Sum<A>;
-}
-
-#[verifier::external_trait_specification]
-pub trait ExIteratorSum {
-    type ExternalTraitSpecificationFor: Iterator;
-
-    type Item;
-
-    fn sum<S>(self) -> (ret: S) where Self: Sized, S: Sum<Self::Item>
-        requires
-            iterator_sum_requires::<Self, S>(self),
-        ensures
-            iterator_sum_post(self, ret),
-    ;
-}
-
-pub uninterp spec fn iterator_sum_requires<I, S>(iter: I) -> bool;
-
-pub uninterp spec fn iterator_sum_post<I, S>(iter: I, ret: S) -> bool;
-
-/// Rust 1.100.0 (`0ef1bc386`): `Iterator::sum` delegates to `usize::sum`.
-/// The latter folds from zero in `iter/traits/accum.rs`; `Map::fold` applies the
-/// closure once per slice element in order (`iter/adapters/map.rs`). For a
-/// nonoverflowing sum the result is identical with or without overflow checks.
-/// Every mapped value is a `usize`, so bounding the total bounds every prefix.
-pub axiom fn axiom_sum_mapped_slice<'a, T, F: FnMut(&'a T) -> usize>(
-    iter: Map<Iter<'a, T>, F>,
-    value: spec_fn(&'a T) -> usize,
-)
-    requires
-        map_iter(iter).obeys_prophetic_iter_laws(),
-        map_iter(iter).remaining().all(
-            |item: &'a T|
-                map_fun(iter).requires((item,)) && forall|result: usize| #[trigger]
-                    map_fun(iter).ensures((item,), result) ==> result == value(item),
-        ),
-        sum_usize_seq(map_iter(iter).remaining().map_values(value)) <= usize::MAX,
-    ensures
-        iterator_sum_requires::<Map<Iter<'a, T>, F>, usize>(iter),
-        forall|ret: usize| #[trigger]
-            iterator_sum_post(iter, ret) ==> ret == sum_usize_seq(
-                map_iter(iter).remaining().map_values(value),
-            ),
-;
-
-pub open spec fn sum_usize_seq(values: Seq<usize>) -> int {
-    values.fold_left(0int, |sum: int, value: usize| sum + value)
-}
 
 /// Consumes the iterator, returning its first minimum or `None` if empty.
 ///
@@ -162,22 +108,48 @@ pub broadcast axiom fn axiom_iterator_max_postcondition<
         }),
 ;
 
-/// Verus proxy for the standard library's array `IntoIter`.
 #[verifier::external_type_specification]
 #[verifier::external_body]
-#[verifier::reject_recursive_types(T)]
-pub struct ExArrayIntoIter<T, const N: usize>(core::array::IntoIter<T, N>);
+#[verifier::reject_recursive_types(I)]
+pub struct ExStepBy<I>(StepBy<I>);
 
-/// The array iterator yields the array view from left to right and terminates.
-/// See [`array::into_iter`](https://doc.rust-lang.org/std/primitive.array.html#method.into_iter).
-pub assume_specification<T, const N: usize>[ <[T; N] as IntoIterator>::into_iter ](
-    array: [T; N],
-) -> (iter: <[T; N] as IntoIterator>::IntoIter)
+/// Marks construction of a stride adaptor with a nonzero step.
+/// See <https://doc.rust-lang.org/1.100.0/core/iter/trait.Iterator.html#method.step_by>.
+///
+/// TODO: Upstream this model; remove it when equivalent vstd support is available.
+#[verifier::external_trait_specification]
+pub trait ExIteratorStepBy {
+    type ExternalTraitSpecificationFor: Iterator;
+
+    fn step_by(self, step: usize) -> (ret: StepBy<Self>) where Self: Sized
+        requires
+            step > 0,
+        ensures
+            step_by_post(self, step, ret),
+    ;
+}
+
+pub uninterp spec fn step_by_post<I>(iter: I, step: usize, ret: StepBy<I>) -> bool;
+
+/// Rust 1.100.0 `library/core/src/iter/adapters/step_by.rs` yields the first item and
+/// then every second item of this skipped byte slice.
+/// See <https://doc.rust-lang.org/1.100.0/core/iter/struct.StepBy.html>.
+///
+/// TODO: Upstream this model; remove it when equivalent vstd support is available.
+pub broadcast axiom fn axiom_step_by_byte_pairs<'a>(
+    iter: Skip<Iter<'a, u8>>,
+    ret: StepBy<Skip<Iter<'a, u8>>>,
+)
+    requires
+        #[trigger] step_by_post(iter, 2, ret),
+        iter.obeys_prophetic_iter_laws(),
     ensures
-        IteratorSpec::obeys_prophetic_iter_laws(&iter),
-        IteratorSpec::produces(&iter) == Seq::new(N as nat, |i: int| true),
-        IteratorSpec::remaining(&iter) == array@,
-        IteratorSpec::decrease(&iter) == Some(N as nat),
+        ret.obeys_prophetic_iter_laws(),
+        ret.remaining().len() == (iter.remaining().len() + 1) / 2,
+        ret.produces() == Seq::new(ret.remaining().len(), |i: int| true),
+        forall|i: int|
+            0 <= i < ret.remaining().len() ==> (#[trigger] ret.remaining()[i]) == iter.remaining()[i
+                * 2],
 ;
 
 } // verus!

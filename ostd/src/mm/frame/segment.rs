@@ -933,7 +933,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage>> From<Frame<M>> for Segment<M> {
                     slot_perm: *frame.tracked_slot_perm.borrow(),
                     metadata_perm: frame.tracked_metadata_perm.tracked_take()
                 };
-            let tracked perms = Seq::tracked_empty();
+            let tracked mut perms = Seq::tracked_empty();
             perms.tracked_push(frame_perm);
         }
         let _ = ManuallyDrop::new(frame);

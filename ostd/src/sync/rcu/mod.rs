@@ -511,7 +511,7 @@ impl<P: NonNullPtr + Send> RcuInner<P> {
             let ptr = ptr.as_ptr();
             (ptr, Tracked(Some(perm)))
         } else {
-            (core::ptr::null_mut(), Tracked(None))
+            (core::ptr::null_mut(), Tracked::<Option<P::Permission>>(None))
         };
 
         proof {
@@ -724,7 +724,7 @@ impl<'a, P: NonNullPtr + Send> RcuReadGuardInner<'a, P> {
             let (ptr, Tracked(perm)) = <P as NonNullPtr>::into_raw(new_ptr);
             (ptr.as_ptr(), Tracked(Some(perm)))
         } else {
-            (core::ptr::null_mut(), Tracked(None))
+            (core::ptr::null_mut(), Tracked::<Option<P::Permission>>(None))
         };
         let res =
             atomic_with_ghost! {

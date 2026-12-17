@@ -270,8 +270,7 @@ pub assume_specification<A: Array>[ <SmallVec<A> as DerefMut>::deref_mut ](
         },
 ;
 
-/// Verus proxy for the owned `SmallVec` iterator `smallvec::IntoIter`
-/// (mirrors the array-IntoIter precedent in `crate::external::iter`).
+/// Verus proxy for the owned `SmallVec` iterator `smallvec::IntoIter`.
 #[verifier::external_type_specification]
 #[verifier::external_body]
 #[verifier::reject_recursive_types(A)]

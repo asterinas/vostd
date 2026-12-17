@@ -12,13 +12,15 @@ pub(crate) mod io_mem;
 use cfg_if::cfg_if;
 
 pub use self::io_mem::IoMem;
-pub(crate) use self::io_mem::IoMemAllocatorBuilder;
+#[cfg_attr(target_arch = "loongarch64", expect(unused_imports))]
+pub(crate) use self::io_mem::{IoMemAllocatorBuilder, Sensitive};
 
 cfg_if!(
     if #[cfg(target_arch = "x86_64")] {
         mod io_port;
 
         pub use self::io_port::IoPort;
+        pub(crate) use self::io_port::{needs_write_sequence, PortWriteSequence};
         pub(crate) use self::io_port::{reserve_io_port_range, sensitive_io_port, RawIoPortRange};
     }
 );

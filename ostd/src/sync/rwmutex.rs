@@ -930,7 +930,7 @@ impl<'a, T> RwMutexUpgradeableGuard<'a, T> {
             lemma_consts_properties();
         }
         proof_decl! {
-            let tracked upread_guard_token = self.tracked_token.get();
+            let tracked mut upread_guard_token = self.tracked_token.get();
             let tracked mut write_perm: Option<PointsTo<T>> = None;
             let tracked mut err_upread_guard_token: Option<OneLeftOwner<HalfPerm<T>, NoPerm<T>, 3>> = None;
             let tracked mut retract_upgrade_token: Option<UniqueToken> = None;
@@ -1008,7 +1008,7 @@ impl<'a, T> RwMutexUpgradeableGuard<'a, T> {
             lemma_consts_properties();
         }
         proof_decl! {
-            let tracked guard_token = self.tracked_token.get();
+            let tracked mut guard_token = self.tracked_token.get();
         }
         let res =
             atomic_with_ghost!(

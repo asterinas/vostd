@@ -879,10 +879,22 @@ macro_rules! bitflags {
             }
         }
 
-        impl ::core::ops::BitOrAssign for $name {
-            #[inline]
-            fn bitor_assign(&mut self, other: Self) {
-                self.insert(other);
+        ::vstd::prelude::verus! {
+            impl ::vstd::std_specs::ops::BitOrAssignSpecImpl for $name {
+                open spec fn obeys_bitor_assign_spec() -> bool { true }
+                open spec fn bitor_assign_req(&self, rhs: Self) -> bool { true }
+                open spec fn bitor_assign_spec(&self, rhs: Self) -> &Self {
+                    &self.union(rhs)
+                }
+            }
+            impl ::core::ops::BitOrAssign for $name {
+                #[inline]
+                fn bitor_assign(&mut self, other: Self)
+                    ensures final(self).bits() == (old(self).bits() | other.bits()),
+                {
+                    self.insert(other);
+                    proof { $name::lemma_eq_from_bits(*self, old(self).union(other)); }
+                }
             }
         }
 
