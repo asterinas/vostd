@@ -8,7 +8,6 @@ use vstd_extra::{cast_ptr::*, ownership::*};
 
 use crate::specs::{
     arch::*,
-    mm::embedding::list_store::list_registry_ok,
     mm::frame::{
         linked_list::linked_list_owners::*, mapping::*, meta_owners::*,
         meta_region_owners::MetaRegionOwners, unique::UniqueFrameOwner,
@@ -509,6 +508,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
             old(self).wf(*owner),
             owner.relate_region(*regions),
         ensures
+            old(self).list_id != 0 ==> *final(self) == *old(self),
             (valid_frame_paddr(frame) && exists|i: int| 0 <= i < owner.list.len()
                 && #[trigger] meta_to_index(owner.list[i].slot_vaddr) == frame_to_index(frame))
                 ==> r,
@@ -555,8 +555,8 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
     /// ## Preconditions
     /// - The list must be well-formed, with the pointers to its links' metadata slots
     /// matching the tracked permission objects.
-    /// - The list owner must match the list and region permissions, and its
-    /// membership registry must be consistent with the region's `in_list` tags.
+    /// - The list owner must match the list and region permissions, and a matching
+    /// `in_list` tag at the queried address must identify a member.
     /// - The list must already have a non-zero ID: `lazy_get_id` does not yet
     /// model freshness against the region's `in_list` tags for a fresh list.
     /// ## Postconditions
@@ -575,7 +575,10 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
             regions.inv(),
             old(self).wf_region(*old(owner), *regions),
             old(owner).relate_region(*regions),
-            list_registry_ok(*regions, *old(owner)),
+            valid_frame_paddr(frame)
+                && regions.slot_owners[frame_to_index(frame)].in_list_perm.value() == old(owner).list_id
+                ==> exists|i: int| 0 <= i < old(owner).list.len()
+                    && #[trigger] meta_to_index(old(owner).list[i].slot_vaddr) == frame_to_index(frame),
             old(owner).list_id != 0,
         ensures
             !valid_frame_paddr(frame) ==> r is None,
@@ -609,6 +612,13 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
                 regions.lemma_contains_valid_frame_paddr(frame);
             }
 
+            if valid_frame_paddr(frame) && exists|i: int| 0 <= i < owner.list.len()
+                && #[trigger] meta_to_index(owner.list[i].slot_vaddr) == idx {
+                let i = choose|i: int| 0 <= i < owner.list.len()
+                    && #[trigger] meta_to_index(owner.list[i].slot_vaddr) == idx;
+                owner.lemma_relate_region_at_index(*regions, i);
+                owner.lemma_relate_region_at_facts(*regions, i);
+            }
             let tracked slot_perm = if valid_frame_paddr(frame) {
                 Some(*regions.slots.tracked_borrow(idx))
             } else {

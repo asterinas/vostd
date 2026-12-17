@@ -66,6 +66,8 @@ use crate::{
 
 verus! {
 
+broadcast use crate::mm::frame::lemma_frame_without_metadata;
+
 /// The metadata of any kinds of page table pages.
 /// Make sure the the generic parameters don't effect the memory layout.
 pub struct PageTablePageMeta<C: PageTableConfig> {
@@ -241,7 +243,7 @@ impl<C: PageTableConfig> PageTableNode<C> {
             owner@.value().node_permission is None,
             owner@.value().node().matches_permission(res.frac_metadata_perm()),
             typed_meta_wf::<PageTablePageMeta<C>>(res.slot_perm(), res.metadata_perm()),
-            res.tracked_slot_perm@ == final(regions).slots[owner@.value().node().slot_index],
+            res.slot_perm_ref() == final(regions).slots[owner@.value().node().slot_index],
             guards.unlocked(owner@.value().node().slot_vaddr()),
             MetaSlot::claim_unused_slot_region_spec(
                 meta_to_frame(owner@.value().node().slot_vaddr()),
@@ -357,7 +359,7 @@ impl<'a, C: PageTableConfig> PageTableNodeRef<'a, C> {
             Tracked(metadata_perm): Tracked<&MetadataPerm>,
         requires
             self.external_meta_wf(*metadata_perm),
-            self@.tracked_metadata_perm@ is Some ==> self.inv(),
+            self@.metadata_perm_option() is Some ==> self.inv(),
             old(guards).unlocked(self.slot_vaddr()),
         ensures
             final(guards).lock_held(self.slot_vaddr()),
@@ -382,7 +384,7 @@ impl<'a, C: PageTableConfig> PageTableNodeRef<'a, C> {
         with Tracked(guards): Tracked<&mut Guards>,
         requires
             self@.ptr_inv(),
-            self@.tracked_metadata_perm@ is Some ==> self.inv(),
+            self@.metadata_perm_option() is Some ==> self.inv(),
             old(guards).unlocked(self.slot_vaddr()),
         ensures
             final(guards).lock_held(self.slot_vaddr()),

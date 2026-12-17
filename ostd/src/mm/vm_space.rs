@@ -59,6 +59,8 @@ use vm_space_specs::*;
 
 verus! {
 
+broadcast use crate::mm::frame::lemma_frame_from_perms;
+
 /// A virtual address space for user-mode tasks, enabling safe manipulation of user-space memory.
 ///
 /// The [`VmSpace`] type provides memory isolation guarantees between user-space and
@@ -1618,8 +1620,8 @@ unsafe impl PageTableConfig for UserPtConfig {
             Tracked(
                 Some(
                     FrameRawPerms {
-                        slot_perm: item.frame.tracked_slot_perm@,
-                        metadata_perm: item.frame.tracked_metadata_perm@->0,
+                        slot_perm: item.frame.slot_perm_ref(),
+                        metadata_perm: item.frame.frac_metadata_perm(),
                     },
                 ),
             ),
@@ -1650,14 +1652,7 @@ unsafe impl PageTableConfig for UserPtConfig {
         perm: Tracked<Option<Self::Perm>>,
     ) -> Self::Item {
         MappedItem {
-            frame: UFrame {
-                ptr: (perm@->0).slot_perm.ptr(),
-                _marker: PhantomData,
-                #[cfg(verus_keep_ghost_body)]
-                tracked_slot_perm: Tracked((perm@->0).slot_perm),
-                #[cfg(verus_keep_ghost_body)]
-                tracked_metadata_perm: Tracked(Some((perm@->0).metadata_perm)),
-            },
+            frame: UFrame::from_perms_spec((perm@->0).slot_perm, Some((perm@->0).metadata_perm)),
             prop,
         }
     }
@@ -1698,6 +1693,8 @@ unsafe impl PageTableConfig for UserPtConfig {
         perm: Tracked<Option<Self::Perm>>,
     ) {
         broadcast use group_page_meta;
+
+        item.frame.lemma_from_own_perms();
 
         assert(Self::item_well_formed(item));
         lemma_meta_to_paddr_biinjective(item.frame.slot_vaddr());
