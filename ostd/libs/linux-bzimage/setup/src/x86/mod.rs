@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::prelude::{View, verus};
+
 use core::arch::global_asm;
 
 cfg_select! {
@@ -6,6 +8,8 @@ cfg_select! {
         mod amd64_efi;
 
         pub(crate) use amd64_efi::alloc::alloc_at;
+        #[cfg(verus_keep_ghost)]
+        pub(crate) use amd64_efi::alloc::{AllocationState, _VERUS_VERIFIED_alloc_at};
 
         const CFG_TARGET_ARCH_X86_64: usize = 1;
     }
@@ -13,6 +17,8 @@ cfg_select! {
         mod legacy_i386;
 
         pub(crate) use legacy_i386::alloc::alloc_at;
+        #[cfg(verus_keep_ghost)]
+        pub(crate) use legacy_i386::alloc::{AllocationState, _VERUS_VERIFIED_alloc_at};
 
         const CFG_TARGET_ARCH_X86_64: usize = 0;
     }
@@ -21,6 +27,22 @@ cfg_select! {
     }
 }
 
+verus! {
+
+/// Exclusive model of the initialized boot allocator supplied at the startup boundary.
+pub tracked struct BootAllocator {
+    ghost state: AllocationState,
+}
+
+impl View for BootAllocator {
+    type V = AllocationState;
+
+    closed spec fn view(&self) -> Self::V {
+        self.state
+    }
+}
+
+} // verus!
 global_asm!(
     include_str!("header.S"),
     CFG_TARGET_ARCH_X86_64 = const CFG_TARGET_ARCH_X86_64,

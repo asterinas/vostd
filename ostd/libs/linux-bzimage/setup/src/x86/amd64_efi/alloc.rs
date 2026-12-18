@@ -2,10 +2,46 @@
 use vstd::prelude::*;
 use vstd_extra::external::uefi::UefiBootServicesAuth;
 
+use crate::x86::BootAllocator;
+
 use core::mem::MaybeUninit;
 
 use uefi::boot::AllocateType;
 
+verus! {
+
+/// Fixed-address requests that active firmware can satisfy in order during this boot.
+/// Supplying this schedule is an obligation of the unverified EFI entry point.
+pub ghost struct AllocationState {
+    pub grants: Seq<(usize, usize)>,
+}
+
+impl AllocationState {
+    pub open spec fn permits(self, addr: usize, size: usize) -> bool {
+        &&& addr % uefi::boot::PAGE_SIZE == 0
+        &&& self.grants.len() > 0
+        &&& self.grants[0] == (addr, size)
+    }
+
+    pub open spec fn after_allocation(self, addr: usize, size: usize) -> Self {
+        Self { grants: self.grants[1..] }
+    }
+}
+
+} // verus!
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+#[verus_spec(dst =>
+    with Tracked(allocator): Tracked<&mut BootAllocator>,
+    requires
+        old(allocator)@.permits(addr, size),
+        addr != 0,
+        addr + size <= usize::MAX,
+        size <= isize::MAX,
+    ensures
+        dst.as_ptr().addr() == addr,
+        dst@.len() == size,
+        final(allocator)@ == old(allocator)@.after_allocation(addr, size),
+)]
 pub(crate) fn alloc_at(addr: usize, size: usize) -> &'static mut [MaybeUninit<u8>] {
     assert_ne!(addr, 0, "the address to allocate is zero");
     assert!(

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! External specifications and linear authority wrappers for `uefi` 0.37.0 boot services (x86_64).
+//! External specifications and linear authority wrappers for `uefi` 0.41.0 boot services (x86_64).
 //!
 //! Boot-service wrappers require a caller-supplied [`UefiBootServicesAuth`] authority carrying
 //! lifecycle readiness (`boot_services_active`, `image_handle`) and a monotonic firmware-state
@@ -25,7 +25,7 @@ verus! {
 #[verifier::external_type_specification]
 pub struct ExAllocateType(AllocateType);
 
-/// See <https://docs.rs/uefi/0.37.0/uefi/struct.Error.html>.
+/// See <https://docs.rs/uefi/0.41.0/uefi/struct.Error.html>.
 #[verifier::external_type_specification]
 #[verifier::external_body]
 #[verifier::reject_recursive_types(D)]
@@ -166,7 +166,7 @@ pub broadcast axiom fn axiom_loaded_image_protocol_options(
         loaded_image_options(image) == handle_loaded_image_options(handle),
 ;
 
-/// See <https://docs.rs/uefi/0.37.0/uefi/boot/struct.ScopedProtocol.html#impl-Deref-for-ScopedProtocol%3CP%3E>.
+/// See <https://docs.rs/uefi/0.41.0/uefi/boot/struct.ScopedProtocol.html#impl-Deref-for-ScopedProtocol%3CP%3E>.
 ///
 /// Note: `ScopedProtocol::deref` panics if the protocol's interface pointer is null,
 /// and `Deref::deref` cannot carry an extra `requires` in Verus, so `no_unwind` is omitted here.
@@ -177,7 +177,7 @@ pub assume_specification<'a, P: Protocol + ?Sized>[ <ScopedProtocol<P> as Deref>
         scoped_protocol_target(scope, ret),
 ;
 
-/// See <https://docs.rs/uefi/0.37.0/uefi/proto/loaded_image/struct.LoadedImage.html#method.load_options_as_bytes>.
+/// See <https://docs.rs/uefi/0.41.0/uefi/proto/loaded_image/struct.LoadedImage.html#method.load_options_as_bytes>.
 /// On x86_64 (`u32::MAX <= isize::MAX`), `load_options_size` fits in both `u32` and `isize`
 /// (stated explicitly because `usize` bit-width is abstract in Verus without a `global` layout).
 pub assume_specification<'a>[ LoadedImage::load_options_as_bytes ](image: &'a LoadedImage) -> (ret:
@@ -193,13 +193,13 @@ pub assume_specification<'a>[ LoadedImage::load_options_as_bytes ](image: &'a Lo
     no_unwind
 ;
 
-/// See the print helper in <https://docs.rs/uefi/0.37.0/src/uefi/helpers/println.rs.html#8>.
+/// See the print helper in <https://docs.rs/uefi/0.41.0/src/uefi/helpers/println.rs.html#8>.
 /// Invoked through `uefi::println!`; console stdout panics and firmware output effects
 /// are deferred to the logging boundary (`no_unwind` and `opens_invariants none` omitted).
 pub assume_specification[ helpers::_print ](args: Arguments<'_>)
 ;
 
-/// See <https://docs.rs/uefi/0.37.0/uefi/boot/constant.PAGE_SIZE.html>.
+/// See <https://docs.rs/uefi/0.41.0/uefi/boot/constant.PAGE_SIZE.html>.
 pub assume_specification[ boot::PAGE_SIZE ] -> usize
     returns
         4096usize,
@@ -211,7 +211,7 @@ pub assume_specification[ boot::PAGE_SIZE ] -> usize
  * Origin Rust: <none; new executable wrappers>
  */
 /// Returns the handle of the currently-executing UEFI image.
-/// See <https://docs.rs/uefi/0.37.0/uefi/boot/fn.image_handle.html>.
+/// See <https://docs.rs/uefi/0.41.0/uefi/boot/fn.image_handle.html>.
 #[verifier::external_body]
 #[verus_spec(
     with Tracked(boot): Tracked<&UefiBootServicesAuth>,
@@ -227,7 +227,7 @@ pub fn image_handle() -> Handle {
 }
 
 /// Opens a protocol interface on `handle` in exclusive mode.
-/// See <https://docs.rs/uefi/0.37.0/uefi/boot/fn.open_protocol_exclusive.html>.
+/// See <https://docs.rs/uefi/0.41.0/uefi/boot/fn.open_protocol_exclusive.html>.
 #[verifier::external_body]
 #[verus_spec(ret =>
     with Tracked(boot): Tracked<&mut UefiBootServicesAuth>,
@@ -246,7 +246,7 @@ pub fn open_protocol_exclusive<P: ProtocolPointer + ?Sized>(
 }
 
 /// Allocates pages of UEFI LoaderData memory.
-/// See <https://docs.rs/uefi/0.37.0/uefi/boot/fn.allocate_pages.html>.
+/// See <https://docs.rs/uefi/0.41.0/uefi/boot/fn.allocate_pages.html>.
 #[verifier::external_body]
 #[verus_spec(ret =>
     with Tracked(boot): Tracked<&mut UefiBootServicesAuth>,

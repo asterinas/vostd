@@ -26,5 +26,21 @@ mod console;
 mod loader;
 mod sync;
 
+// Legacy32 uses the loader contracts with an allocation-free vstd.
+#[cfg(verus_keep_ghost)]
+cfg_select! {
+    target_arch = "x86" => {
+        #[path = "../../../../../verified_libs/vstd_extra/src/external"]
+        mod loader_specs {
+            mod maybe_uninit;
+            mod slice;
+            pub(super) mod xmas_elf;
+        }
+    }
+    _ => {
+        use vstd_extra::external as loader_specs;
+    }
+}
+
 // The entry points are defined in `x86/*/setup.S`.
 mod x86;
