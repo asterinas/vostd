@@ -52,7 +52,7 @@ cfg-if = "1.0"
 acpi.workspace = true
 bit_field.workspace = true
 # int-to-c-enum.workspace = true
-# linux-boot-params.workspace = true
+linux-boot-params.workspace = true
 # multiboot2.workspace = true
 tdx-guest = { workspace = true, optional = true }
 # unwinding = { workspace = true, features = ["fde-gnu-eh-frame-hdr"] }

@@ -17,8 +17,8 @@
 //! `crate::boot` will be called. Thus the initialization of
 //! boot information is transparent for the upper level kernel.
 //!
-/*
 mod linux_boot;
+/*
 mod multiboot;
 mod multiboot2;
 */
