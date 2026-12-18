@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Registers and their definition used by IOMMU.
-mod capability;
-mod command;
+/*mod capability;
+mod command;*/
 mod extended_cap;
-mod invalidation;
+/*mod invalidation;
 mod status;
 
 use core::ptr::NonNull;
@@ -330,4 +330,4 @@ pub(super) fn init(io_mem_builder: &IoMemAllocatorBuilder) -> Result<(), IommuEr
     let iommu_regs = IommuRegisters::new(io_mem_builder).ok_or(IommuError::NoIommu)?;
     IOMMU_REGS.call_once(|| SpinLock::new(iommu_regs));
     Ok(())
-}
+}*/
