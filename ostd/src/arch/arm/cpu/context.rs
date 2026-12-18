@@ -6,7 +6,7 @@ use vstd_extra::SpecAccessors;
 use crate::mm::fault::TrapFrameApi;
 
 /*use alloc::boxed::Box;*/
-use core::{/*arch::asm,*/ fmt::Debug};
+use core::{arch::asm, fmt::Debug};
 
 /*use zerocopy::IntoBytes;*/
 
@@ -124,7 +124,8 @@ pub enum CpuException {
     BrkInstruction,
 }
 
-/*#[derive(Clone, Debug)]
+#[derive(Clone, Debug)]
+#[verus_verify]
 pub(in crate::arch) enum CpuTrap {
     Exception(CpuException),
     Interrupt,
@@ -132,34 +133,142 @@ pub(in crate::arch) enum CpuTrap {
     SError,
 }
 
+verus! {
+
+pub(in crate::arch) ghost struct CpuTrapRegs {
+    pub esr_el1: Option<usize>,
+    pub far_el1: Option<usize>,
+}
+
 impl CpuTrap {
+    pub(in crate::arch) open spec fn decode_spec(trap_num: usize, regs: CpuTrapRegs) -> Option<
+        Self,
+    > {
+        match trap_num >> 16 {
+            0 => match regs.esr_el1 {
+                Some(esr_el1) => match esr_el1 >> 26 {
+                    0b000001 => Some(Self::Exception(CpuException::WfiInstruction)),
+                    0b000111 => Some(Self::Exception(CpuException::FpuInstruction)),
+                    0b001110 => Some(Self::Exception(CpuException::IllegalState)),
+                    0b010101 => Some(Self::Exception(CpuException::SvcInstruction)),
+                    0b011000 => Some(Self::Exception(CpuException::SystemInstruction)),
+                    0b100000 | 0b100001 => match regs.far_el1 {
+                        Some(address) => Some(
+                            Self::Exception(CpuException::InstructionAbort { address }),
+                        ),
+                        None => None,
+                    },
+                    0b100010 => Some(Self::Exception(CpuException::PcAlignmentFault)),
+                    0b100100 | 0b100101 => match regs.far_el1 {
+                        Some(address) => Some(
+                            Self::Exception(
+                                CpuException::DataAbort {
+                                    is_write: esr_el1 & (1usize << 6) != 0,
+                                    address,
+                                },
+                            ),
+                        ),
+                        None => None,
+                    },
+                    0b100110 => Some(Self::Exception(CpuException::SpAlignmentFault)),
+                    0b101100 => Some(Self::Exception(CpuException::FpuException)),
+                    0b101111 => Some(Self::Exception(CpuException::SErrorInterrupt)),
+                    0b110000 | 0b110001 => Some(Self::Exception(CpuException::Breakpoint)),
+                    0b110010 | 0b110011 => Some(Self::Exception(CpuException::SoftwareStep)),
+                    0b110100 | 0b110101 => Some(Self::Exception(CpuException::Watchpoint)),
+                    0b111100 => Some(Self::Exception(CpuException::BrkInstruction)),
+                    _ => Some(Self::Exception(CpuException::Unknown)),
+                },
+                None => None,
+            },
+            1 => Some(Self::Interrupt),
+            2 => Some(Self::FastInterrupt),
+            3 => Some(Self::SError),
+            _ => None,
+        }
+    }
+}
+
+} // verus!
+#[verus_verify]
+impl CpuTrap {
+    #[verus_spec(ret =>
+        with -> snapshot: Ghost<CpuTrapRegs>,
+        ensures
+            snapshot@.esr_el1 is Some <==> trap_num >> 16 == 0,
+            snapshot@.far_el1 is Some <==> (snapshot@.esr_el1 matches Some(esr_el1) && (
+                esr_el1 >> 26 == 0b100000 || esr_el1 >> 26 == 0b100001
+                    || esr_el1 >> 26 == 0b100100 || esr_el1 >> 26 == 0b100101
+            )),
+            ret == Self::decode_spec(trap_num, snapshot@),
+        opens_invariants none
+        no_unwind
+    )]
     pub(in crate::arch) fn new(trap_num: usize) -> Option<Self> {
         match trap_num >> 16 {
             // 0: Synchronous
             0 => (),
             // 1: IRQ or vIRQ
-            1 => return Some(Self::Interrupt),
+            1 => {
+                return #[verus_spec(with |= Ghost(CpuTrapRegs { esr_el1: None, far_el1: None }))]
+                Some(Self::Interrupt);
+            }
             // 2: FIQ or vFIQ
-            2 => return Some(Self::FastInterrupt),
+            2 => {
+                return #[verus_spec(with |= Ghost(CpuTrapRegs { esr_el1: None, far_el1: None }))]
+                Some(Self::FastInterrupt);
+            }
             // 3: SError or vSError
-            3 => return Some(Self::SError),
+            3 => {
+                return #[verus_spec(with |= Ghost(CpuTrapRegs { esr_el1: None, far_el1: None }))]
+                Some(Self::SError);
+            }
 
-            _ => return None,
+            _ => {
+                return #[verus_spec(with |= Ghost(CpuTrapRegs { esr_el1: None, far_el1: None }))]
+                None;
+            }
         }
 
-        let esr_el1: usize;
-        // SAFETY: It is safe to read the Exception Syndrome Register (ESR).
-        unsafe { asm!("mrs {}, esr_el1", out(reg) esr_el1) };
+        /* Isolate the `esr_el1` inline assembly read for Verus; hardware value is unconstrained.
+         * Origin Rust:
+         * let esr_el1: usize;
+         * // SAFETY: It is safe to read the Exception Syndrome Register (ESR).
+         * unsafe { asm!("mrs {}, esr_el1", out(reg) esr_el1) };
+         */
+        #[verifier::external_body]
+        #[verus_spec(opens_invariants none no_unwind)]
+        fn exception_syndrome() -> usize {
+            let esr_el1: usize;
+            // SAFETY: It is safe to read the Exception Syndrome Register (ESR).
+            unsafe { asm!("mrs {}, esr_el1", out(reg) esr_el1) };
+            esr_el1
+        }
+        let esr_el1 = exception_syndrome();
 
+        // Verus cannot verify the `far_el1` read; its return value is left unconstrained.
+        #[verifier::external_body]
+        #[verus_spec(ret =>
+            with -> far: Ghost<Option<usize>>,
+            ensures
+                far@ == Some(ret),
+            opens_invariants none
+            no_unwind
+        )]
         fn fault_address() -> usize {
             let far_el1;
             // SAFETY: It is safe to read the Fault Address Register (FAR).
             unsafe { asm!("mrs {}, far_el1", out(reg) far_el1) };
+            #[verus_spec(with |= Ghost(Some(far_el1)))]
             far_el1
         }
 
         // WnR, bit [6]: Write not Read.
         const ESR_WNR: usize = 1 << 6;
+
+        proof_decl! {
+            let ghost mut far_el1: Option<usize> = None;
+        }
 
         // EC, bits[31:26]: The Exception class field.
         let exception = match esr_el1 >> 26 {
@@ -169,12 +278,14 @@ impl CpuTrap {
             0b010101 => CpuException::SvcInstruction,
             0b011000 => CpuException::SystemInstruction,
             0b100000 | 0b100001 => CpuException::InstructionAbort {
-                address: fault_address(),
+                address: #[verus_spec(with => Ghost(far_el1))]
+                fault_address(),
             },
             0b100010 => CpuException::PcAlignmentFault,
             0b100100 | 0b100101 => CpuException::DataAbort {
                 is_write: esr_el1 & ESR_WNR != 0,
-                address: fault_address(),
+                address: #[verus_spec(with => Ghost(far_el1))]
+                fault_address(),
             },
             0b100110 => CpuException::SpAlignmentFault,
             0b101100 => CpuException::FpuException,
@@ -187,11 +298,11 @@ impl CpuTrap {
             0b000000 => CpuException::Unknown,
             _ => CpuException::Unknown,
         };
+        #[verus_spec(with |= Ghost(CpuTrapRegs { esr_el1: Some(esr_el1), far_el1 }))]
         Some(Self::Exception(exception))
     }
 }
 
-*/
 #[verus_verify]
 impl UserContext {
     // Methods shared across all architectures (i.e., general registers and exceptions).
