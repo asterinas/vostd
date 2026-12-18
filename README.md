@@ -64,7 +64,8 @@ Verus is cloned and built under `tools/verus`. If the download fails, clone it m
 ### Verify
 
 ```bash
-make                                                               # verify OSTD and its dependencies (or: cargo dv verify)
+make                                                                # verify OSTD and its dependencies for x86_64 (same as make verify-x86)
+make all                                                            # verify OSTD for x86_64, RISC-V, LoongArch and AArch64
 make verify-riscv                                                   # verify the RISC-V arch code of OSTD (or: cargo dv verify --target riscv64imac-unknown-none-elf)
 make verify-loongarch                                               # verify the LoongArch arch code of OSTD (or: cargo dv verify --target loongarch64-unknown-none-softfloat)
 make verify-arm                                                     # verify OSTD for AArch64 (or: cargo dv verify --target aarch64-unknown-none-softfloat)
