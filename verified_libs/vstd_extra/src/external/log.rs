@@ -47,9 +47,9 @@ pub uninterp spec fn record_args<'a>(record: &::log::Record<'a>) -> core::fmt::A
 
 pub assume_specification<'a, 'r>[ ::log::Record::<'a>::args ](
     record: &'r ::log::Record<'a>,
-) -> (ret: &'r core::fmt::Arguments<'a>)
-    ensures
-        *ret == record_args(record),
+) -> &'r core::fmt::Arguments<'a>
+    returns
+        record_args(record),
     no_unwind
 ;
 

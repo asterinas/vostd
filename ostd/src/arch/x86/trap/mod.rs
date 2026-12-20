@@ -21,17 +21,17 @@ pub(super) mod idt;
 pub(super) mod syscall;*/
 
 use super::cpu::context::GeneralRegs;
-/*use crate::{
-    arch::{
+use crate::{
+    /*arch::{
         cpu::context::CpuException,
         irq::{HwIrqLine, disable_local, enable_local},
     },
     cpu::PrivilegeLevel,
-    irq::call_irq_callback_functions,
+    irq::call_irq_callback_functions,*/
     mm::fault::TrapFrameApi,
 };
 
-cfg_select! {
+/*cfg_select! {
     feature = "cvm_guest" => {
         use tdx_guest::{handle_virtual_exception, tdcall};
 
@@ -100,7 +100,14 @@ pub struct TrapFrame {
 // ensure the size of a `TrapFrame` is also aligned.
 crate::const_assert!(size_of::<TrapFrame>().is_multiple_of(16));
 
-/*impl TrapFrameApi for TrapFrame {
+verus! {
+
+impl TrapFrameApi for TrapFrame {
+    open spec fn instruction_pointer_spec(&self) -> usize {
+        self.rip
+    }
+
+    #[verus_spec(ensures *final(self) == (TrapFrame { rip: ip, ..*old(self) }))]
     fn set_instruction_pointer(&mut self, ip: usize) {
         self.rip = ip;
     }
@@ -110,7 +117,8 @@ crate::const_assert!(size_of::<TrapFrame>().is_multiple_of(16));
     }
 }
 
-/// Initializes interrupt handling on x86_64.
+} // verus!
+/*/// Initializes interrupt handling on x86_64.
 ///
 /// This function will:
 /// - Switch to a new, CPU-local [GDT].
@@ -139,7 +147,6 @@ pub(crate) unsafe fn init_on_cpu() {
     // 2. `gdt::init_on_cpu` has been called before.
     unsafe { syscall::init_on_cpu() };
 }*/
-
 /// Userspace context.
 #[verus_verify]
 #[repr(C)]

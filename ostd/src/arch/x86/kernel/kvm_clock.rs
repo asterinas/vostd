@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-use core::{
+use vstd::prelude::*;
+
+/*use core::{
     sync::atomic::{Ordering, fence},
     time::Duration,
 };
@@ -176,7 +178,9 @@ impl PvclockVersion for PvclockPage {
         // SAFETY: `self.as_ptr()` points to a live KVM pvclock page.
         unsafe { read_once(core::ptr::addr_of!((*self.as_ptr()).version)) }
     }
-}
+}*/
+
+verus! {
 
 /// A consistent snapshot read from the KVM pvclock page.
 #[derive(Clone, Copy, Debug)]
@@ -192,13 +196,36 @@ pub struct PvclockTimeSnapshot {
 }
 
 impl PvclockTimeSnapshot {
+    spec fn tsc_freq_hz_spec(&self) -> Option<u64> {
+        let shift = self.tsc_shift;
+        if self.tsc_to_system_mul != 0 && -64 < shift < 64 {
+            let base_khz = (1_000_000u64 << 32) / (self.tsc_to_system_mul as u64);
+            let tsc_khz = if shift < 0 {
+                base_khz << (-shift)
+            } else {
+                base_khz >> shift
+            };
+            let hz = tsc_khz * 1000;
+            if 0 < hz <= u64::MAX {
+                Some(hz as u64)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+
     /// Returns the TSC frequency in Hz derived from this snapshot.
-    fn tsc_freq_hz(&self) -> Option<u64> {
+    #[verifier::when_used_as_spec(tsc_freq_hz_spec)]
+    fn tsc_freq_hz(&self) -> Option<u64>
+        returns
+            self.tsc_freq_hz_spec(),
+    {
         // The pvclock ABI encodes the TSC frequency using a scale factor
         // (`tsc_to_system_mul`) and a shift (`tsc_shift`) instead of a direct
         // frequency.
         // Reference: <https://elixir.bootlin.com/linux/v7.0/source/arch/x86/kernel/pvclock.c#L27>.
-
         let base_khz = (1_000_000u64 << 32).checked_div(u64::from(self.tsc_to_system_mul))?;
 
         let tsc_khz = if self.tsc_shift < 0 {
@@ -212,6 +239,8 @@ impl PvclockTimeSnapshot {
     }
 }
 
+} // verus!
+/*
 /// A handle to the KVM wall clock page shared with the hypervisor.
 struct WallClockPage(Frame<WallClockPageMeta>);
 
@@ -330,4 +359,4 @@ impl_frame_meta_for!(PvclockPageMeta);
 /// [`VmReader`]: crate::mm::VmReader
 /// [`VmWriter`]: crate::mm::VmWriter
 struct WallClockPageMeta;
-impl_frame_meta_for!(WallClockPageMeta);
+impl_frame_meta_for!(WallClockPageMeta);*/
