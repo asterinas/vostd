@@ -20,6 +20,7 @@ pub mod log;
 pub mod loongarch;
 pub mod maybe_uninit;
 pub mod nonnull;
+pub mod option;
 pub mod ptr;
 pub mod range;
 #[cfg(target_arch = "riscv64")]
