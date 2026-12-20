@@ -38,7 +38,7 @@ use vstd::{
 use vstd_extra::{
     bits::{group_u64_bit_algebra, lemma_u64_and_zero, u64_bit_is_set},
     external::{
-        bitslice_view, group_bitvec_models,
+        BitmapSliceU64, bitslice_u64_view,
         smallvec::{
             axiom_smallvec_array_size_of_array, axiom_smallvec_from_iter_ensures,
             group_smallvec_models, obeys_smallvec_array, smallvec_view,
@@ -54,7 +54,7 @@ use core::{
     //sync::atomic::{AtomicU64, Ordering},
 };
 
-use bitvec::{order::Lsb0, view::BitView};
+// use bitvec::{order::Lsb0, view::BitView};
 use smallvec::SmallVec;
 
 use crate::const_assert;
@@ -236,7 +236,6 @@ broadcast use {
     axiom_u64_count_ones,
     axiom_smallvec_array_size_of_array,
     axiom_smallvec_from_iter_ensures,
-    group_bitvec_models,
     group_smallvec_models,
     group_u64_bit_algebra,
     vstd::layout::layout_of_primitives,
@@ -270,6 +269,27 @@ impl<I: Id> Inv for IdSet<I> {
                 smallvec_view(&self.bits),
                 i,
             )
+    }
+}
+
+/// The strictly ascending sequence of all integers in `s` within `[start, end)`.
+pub open spec fn sorted_ids_in_range(s: Set<int>, start: int, end: int) -> Seq<int>
+    decreases
+            (if end > start {
+                end - start
+            } else {
+                0
+            }),
+{
+    if start >= end {
+        Seq::empty()
+    } else {
+        let prev = sorted_ids_in_range(s, start, end - 1);
+        if s.contains(end - 1) {
+            prev.push(end - 1)
+        } else {
+            prev
+        }
     }
 }
 
@@ -531,19 +551,21 @@ impl<I: Id> IdSet<I> {
         ensures
             ret.obeys_prophetic_iter_laws(),
             ret.decrease() is Some,
-            ret.remaining().len() <= I::cardinality(),
-            ret.produces().len() == ret.remaining().len(),
-            forall|k: int|
-                0 <= k < ret.remaining().len() && ret.produces()[k] ==>
-                    self@.contains(#[trigger] ret.remaining()[k].into_spec() as int),
-            forall|i: int, j: int|
-                0 <= i < j < ret.remaining().len() && ret.produces()[i] && ret.produces()[j] ==>
-                    (#[trigger] ret.remaining()[i]).into_spec()
-                        < (#[trigger] ret.remaining()[j]).into_spec(),
-            ret.produces().all(|p: bool| p) ==> forall|x: int|
-                #[trigger] self@.contains(x) ==> exists|k: int|
-                    0 <= k < ret.remaining().len()
-                        && #[trigger] ret.remaining()[k].into_spec() == x,
+            ({
+                let expected = sorted_ids_in_range(self@, 0, I::cardinality() as int);
+                &&& ret.remaining().len() == expected.len()
+                &&& ret.produces().len() == ret.remaining().len()
+                &&& expected.len() <= I::cardinality()
+                &&& forall|k: int|
+                    0 <= k < ret.remaining().len() && ret.produces()[k] ==>
+                        (#[trigger] ret.remaining()[k]).into_spec() == expected[k]
+                &&& expected.all(|id: int| 0 <= id < I::cardinality() && self@.contains(id))
+                &&& forall|i: int, j: int|
+                    0 <= i < j < expected.len() ==>
+                        #[trigger] expected[i] < #[trigger] expected[j]
+                &&& forall|x: int|
+                    #[trigger] self@.contains(x) ==> expected.contains(x)
+            }),
     )]
     #[inline]
     pub fn iter(&self) -> impl Iterator<Item = I> + '_ {
@@ -561,32 +583,32 @@ impl<I: Id> IdSet<I> {
         ensures
             ret.obeys_prophetic_iter_laws(),
             ret.decrease() is Some,
-            ret.remaining().len() <= slicer.to_range_bounds().1 - slicer.to_range_bounds().0,
-            ret.produces().len() == ret.remaining().len(),
-            forall|k: int|
-                0 <= k < ret.remaining().len() && ret.produces()[k] ==> {
-                    let id = #[trigger] ret.remaining()[k].into_spec() as int;
-                    &&& slicer.to_range_bounds().0 <= id < slicer.to_range_bounds().1
-                    &&& self@.contains(id)
-                },
-            forall|i: int, j: int|
-                0 <= i < j < ret.remaining().len() && ret.produces()[i] && ret.produces()[j] ==>
-                    (#[trigger] ret.remaining()[i]).into_spec()
-                        < (#[trigger] ret.remaining()[j]).into_spec(),
-            ret.produces().all(|p: bool| p) ==> forall|x: int|
-                slicer.to_range_bounds().0 <= x < slicer.to_range_bounds().1
-                    && #[trigger] self@.contains(x) ==> exists|k: int|
-                    0 <= k < ret.remaining().len()
-                        && #[trigger] ret.remaining()[k].into_spec() == x,
+            ({
+                let (start, end) = slicer.to_range_bounds();
+                let expected = sorted_ids_in_range(self@, start as int, end as int);
+                &&& ret.remaining().len() == expected.len()
+                &&& ret.produces().len() == ret.remaining().len()
+                &&& expected.len() <= end - start
+                &&& forall|k: int|
+                    0 <= k < ret.remaining().len() && ret.produces()[k] ==>
+                        (#[trigger] ret.remaining()[k]).into_spec() == expected[k]
+                &&& expected.all(|id: int| start <= id < end && self@.contains(id))
+                &&& forall|i: int, j: int|
+                    0 <= i < j < expected.len() ==>
+                        #[trigger] expected[i] < #[trigger] expected[j]
+                &&& forall|x: int|
+                    start <= x < end && #[trigger] self@.contains(x) ==> expected.contains(x)
+            }),
     )]
     pub fn iter_in<S: IdSetSlicer<I>>(&self, slicer: S) -> impl Iterator<Item = I> + '_ {
         let (start, end) = slicer.to_range_bounds();
 
-        /* Name intermediate values so the proof can relate `view_bits`, slicing, and `map`.
+        /* Use `BitmapSliceU64` wrapper to avoid Verus cycle checking on bitvec's
+         * `BitStore`/`BitOrder` traits, and bind intermediate values for the proof.
          * Origin Rust: self.bits.view_bits::<Lsb0>()[start..end].iter_ones().map(move |offset| ...)
          */
-        let full_bits = self.bits.view_bits::<Lsb0>();
-        let sub_bits = &full_bits[start..end];
+        let full_bits = BitmapSliceU64::from_slice(&self.bits);
+        let sub_bits = full_bits.subslice(start..end);
         let ones = sub_bits.iter_ones();
         let to_id = #[verus_spec(ret: I =>
             requires start + offset < I::cardinality(),
@@ -603,18 +625,18 @@ impl<I: Id> IdSet<I> {
         proof! {
             map_postcondition(ones, to_id, mapped);
             lemma_mapped_iterator_laws(mapped);
-            if mapped.produces().all(|p: bool| p) {
-                assert forall|x: int|
-                    start <= x < end && #[trigger] self@.contains(x) implies exists|k: int|
-                    0 <= k < mapped.remaining().len()
-                        && #[trigger] mapped.remaining()[k].into_spec() == x by {
-                    assert(bitslice_view(sub_bits)[x - start]);
-                    let off = (x - start) as usize;
-                    let k = choose|k: int|
-                        0 <= k < ones.remaining().len() && ones.remaining()[k] == off;
-                    assert(mapped.remaining()[k].into_spec() == x);
-                }
+            lemma_sorted_ids_in_range_properties(self@, start as int, end as int);
+            let shifted = ones.remaining().map_values(|off: usize| start + off);
+            let expected = sorted_ids_in_range(self@, start as int, end as int);
+            assert forall|x: int|
+                start <= x < end && #[trigger] self@.contains(x) implies shifted.contains(x) by {
+                assert(bitslice_u64_view(sub_bits)[x - start]);
+                let off = (x - start) as usize;
+                let k = choose|k: int|
+                    0 <= k < ones.remaining().len() && ones.remaining()[k] == off;
+                assert(shifted[k] == x);
             }
+            lemma_sorted_seq_unique(shifted, expected, self@, start as int, end as int);
         }
         mapped
     }
@@ -1092,68 +1114,6 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
 
     closed spec fn eq_spec(&self, other: &Self) -> bool {
         self == other
-    }
-}
-
-proof fn lemma_mock_id_seq_eq<const C: u32>(
-    actual: Seq<MockId<C>>,
-    expected: Seq<MockId<C>>,
-    set_view: Set<int>,
-    start: int,
-    end: int,
-)
-    requires
-        forall|i: int, j: int|
-            0 <= i < j < actual.len() ==> IntoSpec::<u32>::into_spec(#[trigger] actual[i])
-                < IntoSpec::<u32>::into_spec(#[trigger] actual[j]),
-        forall|k: int|
-            0 <= k < actual.len() ==> {
-                let id = IntoSpec::<u32>::into_spec(#[trigger] actual[k]) as int;
-                start <= id < end && set_view.contains(id)
-            },
-        forall|x: int|
-            start <= x < end && #[trigger] set_view.contains(x) ==> exists|k: int|
-                0 <= k < actual.len() && IntoSpec::<u32>::into_spec(#[trigger] actual[k]) == x,
-        forall|i: int, j: int|
-            0 <= i < j < expected.len() ==> (#[trigger] expected[i]).0 < (#[trigger] expected[j]).0,
-        forall|k: int|
-            0 <= k < expected.len() ==> start <= (#[trigger] expected[k]).0 < end
-                && set_view.contains(expected[k].0 as int),
-        forall|x: int|
-            start <= x < end && #[trigger] set_view.contains(x) ==> exists|k: int|
-                0 <= k < expected.len() && (#[trigger] expected[k]).0 == x,
-    ensures
-        actual == expected,
-    decreases actual.len(),
-{
-    if actual.len() == 0 {
-    } else {
-        let a_last = IntoSpec::<u32>::into_spec(actual.last());
-        let e_last = expected.last().0;
-        let a_pre = actual.drop_last();
-        let e_pre = expected.drop_last();
-        assert forall|k: int| 0 <= k < a_pre.len() implies {
-            let id = IntoSpec::<u32>::into_spec(#[trigger] a_pre[k]) as int;
-            start <= id < e_last && set_view.contains(id)
-        } by {}
-        assert forall|x: int| start <= x < e_last && #[trigger] set_view.contains(x) implies exists|
-            k: int,
-        |
-            0 <= k < a_pre.len() && IntoSpec::<u32>::into_spec(#[trigger] a_pre[k]) == x by {
-            let k = choose|k: int|
-                0 <= k < actual.len() && IntoSpec::<u32>::into_spec(#[trigger] actual[k]) == x;
-            assert(a_pre[k] == actual[k]);
-        }
-        assert forall|k: int| 0 <= k < e_pre.len() implies start <= (#[trigger] e_pre[k]).0 < e_last
-            && set_view.contains(e_pre[k].0 as int) by {}
-        assert forall|x: int| start <= x < e_last && #[trigger] set_view.contains(x) implies exists|
-            k: int,
-        |
-            0 <= k < e_pre.len() && (#[trigger] e_pre[k]).0 == x by {
-            let k = choose|k: int| 0 <= k < expected.len() && (#[trigger] expected[k]).0 == x;
-            assert(e_pre[k] == expected[k]);
-        }
-        lemma_mock_id_seq_eq(a_pre, e_pre, set_view, start, e_last as int);
     }
 }
 
@@ -1841,6 +1801,46 @@ proof fn lemma_mock_id_seq_eq<const C: u32>(
             .collect();
         assert_eq!(collected_ids, vec![],);
     }
+
+    verus! {
+
+proof fn lemma_mock_id_seq_eq<const C: u32>(
+    actual: Seq<MockId<C>>,
+    expected: Seq<MockId<C>>,
+    set_view: Set<int>,
+    start: int,
+    end: int,
+)
+    requires
+        actual.len() == sorted_ids_in_range(set_view, start, end).len(),
+        forall|k: int|
+            0 <= k < actual.len() ==> IntoSpec::<u32>::into_spec(#[trigger] actual[k])
+                == sorted_ids_in_range(set_view, start, end)[k],
+        forall|i: int, j: int|
+            0 <= i < j < expected.len() ==> (#[trigger] expected[i]).0 < (#[trigger] expected[j]).0,
+        expected.all(|id: MockId<C>| start <= id.0 < end && set_view.contains(id.0 as int)),
+        forall|x: int|
+            start <= x < end && #[trigger] set_view.contains(x) ==> exists|k: int|
+                0 <= k < expected.len() && (#[trigger] expected[k]).0 == x,
+    ensures
+        actual == expected,
+{
+    let target = sorted_ids_in_range(set_view, start, end);
+    let exp_ints = expected.map_values(|id: MockId<C>| id.0 as int);
+    if start <= end {
+        lemma_sorted_ids_in_range_properties(set_view, start, end);
+        assert forall|x: int|
+            start <= x < end && #[trigger] set_view.contains(x) implies exp_ints.contains(x) by {
+            let k = choose|k: int| 0 <= k < expected.len() && (#[trigger] expected[k]).0 == x;
+            assert(exp_ints[k] == x);
+        }
+        lemma_sorted_seq_unique(target, exp_ints, set_view, start, end);
+    } else if expected.len() > 0 {
+        assert(start <= expected[0].0 < end);
+    }
+}
+
+} // verus!
 }
 
 verus! {
@@ -2040,6 +2040,79 @@ proof fn lemma_collected_words<A: smallvec::Array, I: Iterator<Item = A::Item>>(
         iter.produces().len() == iter.remaining().len(),
         iter.produces().all(|produced: bool| produced),
 {
+}
+
+proof fn lemma_sorted_ids_in_range_properties(s: Set<int>, start: int, end: int)
+    requires
+        start <= end,
+    ensures
+        ({
+            let seq = sorted_ids_in_range(s, start, end);
+            &&& seq.len() <= end - start
+            &&& seq.all(|id: int| start <= id < end && s.contains(id))
+            &&& forall|i: int, j: int|
+                0 <= i < j < seq.len() ==> #[trigger] seq[i] < #[trigger] seq[j]
+            &&& forall|x: int| start <= x < end && #[trigger] s.contains(x) ==> seq.contains(x)
+        }),
+    decreases end - start,
+{
+    if start < end {
+        lemma_sorted_ids_in_range_properties(s, start, end - 1);
+        let prev = sorted_ids_in_range(s, start, end - 1);
+        let seq = sorted_ids_in_range(s, start, end);
+        assert forall|x: int| start <= x < end && #[trigger] s.contains(x) implies seq.contains(
+            x,
+        ) by {
+            if x == end - 1 {
+                assert(seq[prev.len() as int] == x);
+            } else {
+                let k = choose|k: int| 0 <= k < prev.len() && #[trigger] prev[k] == x;
+                assert(seq[k] == prev[k]);
+            }
+        }
+    }
+}
+
+proof fn lemma_sorted_seq_unique(a: Seq<int>, b: Seq<int>, s: Set<int>, start: int, end: int)
+    requires
+        forall|i: int, j: int| 0 <= i < j < a.len() ==> #[trigger] a[i] < #[trigger] a[j],
+        a.all(|id: int| start <= id < end && s.contains(id)),
+        forall|x: int| start <= x < end && #[trigger] s.contains(x) ==> a.contains(x),
+        forall|i: int, j: int| 0 <= i < j < b.len() ==> #[trigger] b[i] < #[trigger] b[j],
+        b.all(|id: int| start <= id < end && s.contains(id)),
+        forall|x: int| start <= x < end && #[trigger] s.contains(x) ==> b.contains(x),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        if b.len() > 0 {
+            assert(a.contains(b[0]));
+        }
+    } else {
+        let a_last = a.last();
+        let b_last = b.last();
+        if a_last < b_last {
+            assert(a.contains(b_last));
+        }
+        if b_last < a_last {
+            let k = choose|k: int| 0 <= k < b.len() && #[trigger] b[k] == a_last;
+            assert(b[k] <= b_last);
+        }
+        let a_pre = a.drop_last();
+        let b_pre = b.drop_last();
+        assert forall|x: int|
+            start <= x < a_last && #[trigger] s.contains(x) implies a_pre.contains(x) by {
+            let k = choose|k: int| 0 <= k < a.len() && #[trigger] a[k] == x;
+            assert(a_pre[k] == a[k]);
+        }
+        assert forall|x: int|
+            start <= x < a_last && #[trigger] s.contains(x) implies b_pre.contains(x) by {
+            let k = choose|k: int| 0 <= k < b.len() && #[trigger] b[k] == x;
+            assert(b_pre[k] == b[k]);
+        }
+        lemma_sorted_seq_unique(a_pre, b_pre, s, start, a_last);
+    }
 }
 
 proof fn lemma_id_word_padding<I: Id>(set: &IdSet<I>, index: int)

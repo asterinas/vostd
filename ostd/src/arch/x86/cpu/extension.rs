@@ -121,6 +121,10 @@ macro_rules! define_isa_extensions {
                         if i == ${index(1)} && j == ${index()} {
                             let index = IsaExtensions::[<$name _INDEX>];
                             lemma_insert_bit(before.bits(), index, IsaExtensions::RDRAND_INDEX);
+                            lemma_insert_bit(before.bits(), index, IsaExtensions::VMX_INDEX);
+                            lemma_insert_bit(before.bits(), index, IsaExtensions::TSC_DEADLINE_INDEX);
+                            lemma_insert_bit(before.bits(), index, IsaExtensions::XSAVE_INDEX);
+                            lemma_insert_bit(before.bits(), index, IsaExtensions::FSGSBASE_INDEX);
                             lemma_insert_bit(before.bits(), index, IsaExtensions::AVX_INDEX);
                             lemma_insert_bit(before.bits(), index, IsaExtensions::AVX512F_INDEX);
                             lemma_insert_bit(before.bits(), index, IsaExtensions::XAPIC_INDEX);
@@ -220,6 +224,30 @@ spec fn correct_prefix(flags: IsaExtensions, i: int, j: int) -> bool {
         IsaExtensions::X2APIC_ROW,
         IsaExtensions::X2APIC_COL,
     ) && cpu_feature_model().supports_x2apic)
+    &&& flags.contains(IsaExtensions::VMX) == (passed(
+        i,
+        j,
+        IsaExtensions::VMX_ROW,
+        IsaExtensions::VMX_COL,
+    ) && cpu_feature_model().supports_vmx)
+    &&& flags.contains(IsaExtensions::TSC_DEADLINE) == (passed(
+        i,
+        j,
+        IsaExtensions::TSC_DEADLINE_ROW,
+        IsaExtensions::TSC_DEADLINE_COL,
+    ) && cpu_feature_model().supports_tsc_deadline)
+    &&& flags.contains(IsaExtensions::XSAVE) == (passed(
+        i,
+        j,
+        IsaExtensions::XSAVE_ROW,
+        IsaExtensions::XSAVE_COL,
+    ) && cpu_feature_model().supports_xsave)
+    &&& flags.contains(IsaExtensions::FSGSBASE) == (passed(
+        i,
+        j,
+        IsaExtensions::FSGSBASE_ROW,
+        IsaExtensions::FSGSBASE_COL,
+    ) && cpu_feature_model().supports_fsgsbase)
     &&& flags.contains(IsaExtensions::AVX) == (passed(
         i,
         j,
@@ -239,6 +267,10 @@ fn detect() -> (flags: IsaExtensions)
         flags.contains(IsaExtensions::RDRAND) == cpu_feature_model().supports_rdrand,
         flags.contains(IsaExtensions::XAPIC) == cpu_feature_model().supports_xapic,
         flags.contains(IsaExtensions::X2APIC) == cpu_feature_model().supports_x2apic,
+        flags.contains(IsaExtensions::VMX) == cpu_feature_model().supports_vmx,
+        flags.contains(IsaExtensions::TSC_DEADLINE) == cpu_feature_model().supports_tsc_deadline,
+        flags.contains(IsaExtensions::XSAVE) == cpu_feature_model().supports_xsave,
+        flags.contains(IsaExtensions::FSGSBASE) == cpu_feature_model().supports_fsgsbase,
         flags.contains(IsaExtensions::AVX) == cpu_feature_model().supports_avx,
         flags.contains(IsaExtensions::AVX512F) == cpu_feature_model().supports_avx512f,
 {
