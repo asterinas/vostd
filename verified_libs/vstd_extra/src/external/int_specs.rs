@@ -82,30 +82,6 @@ pub assume_specification[ usize::div_ceil ](self_: usize, rhs: usize) -> usize
     no_unwind when rhs > 0
 ;
 
-/// Rust 1.100.1, library/core/src/num/uint_macros.rs. Both checked shifts test
-/// only the shift count, so a left shift may discard high bits and still succeed.
-pub assume_specification[ u64::checked_shl ](value: u64, shift: u32) -> Option<u64>
-    returns
-        if shift < u64::BITS {
-            Some(value << shift)
-        } else {
-            None
-        },
-    opens_invariants none
-    no_unwind
-;
-
-pub assume_specification[ u64::checked_shr ](value: u64, shift: u32) -> Option<u64>
-    returns
-        if shift < u64::BITS {
-            Some(value >> shift)
-        } else {
-            None
-        },
-    opens_invariants none
-    no_unwind
-;
-
 /// Rust 1.100.1, library/core/src/num/int_macros.rs. Casting the wrapping
 /// absolute value to u32 also yields the exact magnitude of i32::MIN.
 pub assume_specification[ i32::unsigned_abs ](value: i32) -> u32
