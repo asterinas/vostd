@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797827008656,
+  "lastUpdate": 1797833509829,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -21180,6 +21180,96 @@ window.BENCHMARK_DATA = {
             "value": 1459211,
             "unit": "rlimit",
             "extra": "smt-run=347ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "citron@stelluna.me",
+            "name": "StellunaCitron",
+            "username": "StellunaCitron"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "059ac0e1e46abcd2d2501403b5f8d4f49ee4b5d2",
+          "message": "prove: verify ARM CpuTrap decoding (#1074)\n\n* prove: verify ARM CpuTrap decoding\n\n* fix: use per-call ghost register snapshot for ARM CpuTrap\n\n* Mask the ARM exception class in CpuTrap decoding\n\nApply asterinas/asterinas#4548 to keep ISS2 out of the exception class. Use the same six-bit field in decode_spec and the FAR_EL1 read condition.\n\n---------\n\nCo-authored-by: lifetruthuu <lifetruthuuu@gmail.com>",
+          "timestamp": "2026-12-21T14:00:43+08:00",
+          "tree_id": "2483ef7ed990271e6b56cedf96bd259864011639",
+          "url": "https://github.com/asterinas/vostd/commit/059ac0e1e46abcd2d2501403b5f8d4f49ee4b5d2"
+        },
+        "date": 1797833509291,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1102917722,
+            "unit": "rlimit",
+            "extra": "verified=5544 errors=0 smt-run=367,537ms wall=309,037ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 307529270,
+            "unit": "rlimit",
+            "extra": "smt-run=119,941ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 139375375,
+            "unit": "rlimit",
+            "extra": "smt-run=47,278ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 128011340,
+            "unit": "rlimit",
+            "extra": "smt-run=22,739ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=4,282ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=2,455ms"
+          },
+          {
+            "name": "rlimit: utf8",
+            "value": 4462254,
+            "unit": "rlimit",
+            "extra": "smt-run=1,725ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=1,065ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2027793,
+            "unit": "rlimit",
+            "extra": "smt-run=806ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=925ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1459211,
+            "unit": "rlimit",
+            "extra": "smt-run=589ms"
           }
         ]
       }
