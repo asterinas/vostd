@@ -9,10 +9,9 @@ use alloc::collections::BTreeSet;
 
 pub use dma_coherent::DmaCoherent;
 pub use dma_stream::{DmaDirection, DmaStream, DmaStreamSlice};
-use inherit_methods_macro::inherit_methods;
 use spin::Once;
 
-use super::Paddr;
+use super::{HasDaddr, Paddr};
 use crate::{arch::iommu::has_dma_remapping, mm::PAGE_SIZE, sync::SpinLock};
 
 /// The device address.
@@ -33,18 +32,6 @@ pub enum DmaType {
 pub enum DmaError {
     InvalidArgs,
     AlreadyMapped,
-}
-
-/// A trait for types that have mapped address in the device address space.
-pub trait HasDaddr {
-    /// Gets the base address of the mapping in the
-    /// device address space.
-    fn daddr(&self) -> Daddr;
-}
-
-#[inherit_methods(from = "(**self)")]
-impl<T: HasDaddr> HasDaddr for &T {
-    fn daddr(&self) -> Daddr;
 }
 
 /// Set of all physical addresses with dma mapping.
