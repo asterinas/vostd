@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU execution context control.
 use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
+
+use crate::mm::fault::TrapFrameApi;
 
 /*use alloc::boxed::Box;
 use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};*/
@@ -59,10 +62,11 @@ pub const USER_MODIFIABLE_RFLAGS: usize = (RFlags::CARRY_FLAG.bits()
 
 /// Userspace CPU context, including general-purpose registers and exception information.
 #[repr(C)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 #[verus_verify]
 pub struct UserContext {
     user_context: RawUserContext,
+    #[spec_accessor]
     exception: Option<CpuException>,
 }
 
@@ -355,10 +359,6 @@ impl UserContext {
         self.user_context.error_code
     }
 
-    pub closed spec fn exception_spec(&self) -> Option<CpuException> {
-        self.exception
-    }
-
     pub open spec fn same_state_except_general_regs(&self, other: &Self) -> bool {
         &&& self.rflags_spec() == other.rflags_spec()
         &&& self.trap_number_spec() == other.trap_number_spec()
@@ -502,6 +502,7 @@ impl UserContextApiInternal for UserContext {
             }
         }
     }*/
+    #[verus_spec(frame => ensures frame.instruction_pointer() == self.instruction_pointer())]
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             rax: self.user_context.general.rax,

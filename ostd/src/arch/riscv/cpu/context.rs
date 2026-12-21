@@ -2,14 +2,16 @@
 //! CPU execution context control.
 use vstd::prelude::*;
 
+use crate::mm::fault::TrapFrameApi;
+
 /*use alloc::boxed::Box;*/
 use core::{/*arch::global_asm,*/ fmt::Debug};
 
-/*use ostd_pod::IntoBytes;
+/*use ostd_pod::IntoBytes;*/
 use riscv::{
-    interrupt::supervisor::{Exception, Interrupt},
-    register::scause::Trap,
-};*/
+    interrupt::supervisor::{Exception /*, Interrupt*/},
+    /*register::scause::Trap,*/
+};
 
 use crate::{
     arch::{
@@ -111,7 +113,9 @@ pub enum CpuException {
     Unknown,
 }
 
-/*impl CpuException {
+impl CpuException {
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns Self::new(raw_exception, stval))]
     pub(in crate::arch) fn new(raw_exception: Exception, stval: usize) -> Self {
         use Exception::*;
 
@@ -137,7 +141,7 @@ pub enum CpuException {
             StorePageFault => Self::StorePageFault(stval),
         }
     }
-}*/
+}
 
 /// Data address of data access exceptions.
 pub type FaultAddress = usize;
@@ -283,6 +287,7 @@ impl UserContextApiInternal for UserContext {
             }
         }
     }*/
+    #[verus_spec(frame => ensures frame.instruction_pointer() == self.instruction_pointer())]
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             general: self.user_context.general,

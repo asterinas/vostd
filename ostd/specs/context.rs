@@ -13,6 +13,10 @@ verus! {
 pub ghost struct CpuFeatureModel {
     /// The maximum basic leaf reported by CPUID.(EAX=0):EAX.
     pub max_basic_leaf: u32,
+    pub supports_vmx: bool,
+    pub supports_tsc_deadline: bool,
+    pub supports_xsave: bool,
+    pub supports_fsgsbase: bool,
     pub supports_avx: bool,
     /// AVX-512 Foundation.
     pub supports_avx512f: bool,
@@ -35,6 +39,10 @@ impl CpuFeatureModel {
         let tsc = reference((0x15, 0));
         Self {
             max_basic_leaf,
+            supports_vmx: max_basic_leaf >= 1 && features.ecx & (1u32 << 5) != 0,
+            supports_tsc_deadline: max_basic_leaf >= 1 && features.ecx & (1u32 << 24) != 0,
+            supports_xsave: max_basic_leaf >= 1 && features.ecx & (1u32 << 26) != 0,
+            supports_fsgsbase: max_basic_leaf >= 7 && reference((7, 0)).ebx & (1u32 << 0) != 0,
             supports_avx: max_basic_leaf >= 1 && features.ecx & (1u32 << 28) != 0,
             supports_avx512f: max_basic_leaf >= 7 && reference((7, 0)).ebx & (1u32 << 16) != 0,
             supports_xapic: max_basic_leaf >= 1 && features.edx & (1u32 << 9) != 0,
@@ -82,12 +90,18 @@ pub open spec fn cpuid_consistent(
     subleaf == 0 && leaf <= model.max_basic_leaf ==> match leaf {
         0 => result.eax == model.max_basic_leaf,
         1 => {
+            &&& model.supports_vmx == (result.ecx & (1u32 << 5) != 0)
+            &&& model.supports_tsc_deadline == (result.ecx & (1u32 << 24) != 0)
+            &&& model.supports_xsave == (result.ecx & (1u32 << 26) != 0)
             &&& model.supports_avx == (result.ecx & (1u32 << 28) != 0)
             &&& model.supports_xapic == (result.edx & (1u32 << 9) != 0)
             &&& model.supports_x2apic == (result.ecx & (1u32 << 21) != 0)
             &&& model.supports_rdrand == (result.ecx & (1u32 << 30) != 0)
         },
-        7 => model.supports_avx512f == (result.ebx & (1u32 << 16) != 0),
+        7 => {
+            &&& model.supports_fsgsbase == (result.ebx & (1u32 << 0) != 0)
+            &&& model.supports_avx512f == (result.ebx & (1u32 << 16) != 0)
+        },
         0x15 => (result.eax, result.ebx, result.ecx) == (
             model.tsc_denominator,
             model.tsc_numerator,
