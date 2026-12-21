@@ -23,8 +23,10 @@ verus! {
 
 /// The tracked resources transferred from the unlocked spin lock to its guard
 /// when the lock is acquired, and returned to the lock when the guard is dropped.
+#[derive(SpecAccessors)]
 tracked struct SpinLockResource<T, I: ResourceInvariant<T>> {
     perm: PointsTo<T>,
+    #[spec_accessor(pub(crate))]
     resource: I::Resource,
 }
 
@@ -44,10 +46,6 @@ impl<T, I: ResourceInvariant<T>> SpinLockResource<T, I> {
 
     pub(crate) closed spec fn value(self) -> T {
         *self.perm.value()
-    }
-
-    pub(crate) closed spec fn resource(self) -> I::Resource {
-        self.resource
     }
 }
 
