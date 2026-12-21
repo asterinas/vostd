@@ -4,21 +4,15 @@
 #![feature(proc_macro_hygiene)]
 
 use vstd::prelude::*;
-use vstd_extra::prelude::*;
+use vstd_extra::{external::Bitmap as BitVec, prelude::*};
 
 use core::{fmt::Debug, ops::Range};
 
-use bitvec::prelude::BitVec;
+// use bitvec::prelude::BitVec;
 
 verus! {
 
-broadcast use {
-    group_bitvec_models,
-    axiom_bitvec_index_usize,
-    axiom_bitvec_index_req,
-    axiom_bitslice_get_range,
-    axiom_bitvec_len_bound,
-};
+broadcast use {axiom_bitvec_index_req, axiom_bitvec_len_bound};
 
 } // verus!
 /// An id allocator implemented by the bitmap.
