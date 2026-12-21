@@ -24,7 +24,7 @@ verus! {
 /// the DRHD table in this structure to obtain the register base addresses used to configure
 /// functions such IOMMU.
 #[derive(Debug)]
-pub struct Dmar {
+pub(in crate::arch) struct Dmar {
     header: DmarHeader,
     // The actual size is indicated by `length` in `header`.
     // Entries with the format of Remapping Structures are followed.
@@ -36,7 +36,7 @@ pub struct Dmar {
 /// A DMAR structure contains serval remapping structures. Among these structures,
 /// one DRHD must exist, the others must not exist at all.
 #[derive(Debug)]
-pub enum Remapping {
+pub(in crate::arch) enum Remapping {
     Drhd(Drhd),
     Rmrr(Rmrr),
     Atsr(Atsr),
@@ -46,10 +46,10 @@ pub enum Remapping {
     Sidp(Sidp),
 }
 
-#[derive(Debug, Clone, Copy)]
-#[repr(u16)]
 #[expect(clippy::upper_case_acronyms)]
-pub enum RemappingType {
+#[repr(u16)]
+#[derive(Clone, Copy, Debug)]
+enum RemappingType {
     DRHD = 0,
     RMRR = 1,
     ATSR = 2,
@@ -59,8 +59,8 @@ pub enum RemappingType {
     SIDP = 6,
 }
 
-#[derive(Debug, Clone, Copy)]
 #[repr(C)]
+#[derive(Clone, Copy, Debug)]
 struct DmarHeader {
     header: SdtHeader,
     host_address_width: u8,
@@ -80,7 +80,7 @@ impl Dmar {
 // the Intel manual.
 unsafe impl AcpiTable for DmarHeader {
     const SIGNATURE: Signature = Signature::DMAR;
-    fn header(&self) -> &acpi::sdt::SdtHeader {
+    fn header(&self) -> &SdtHeader {
         &self.header
     }
 }
@@ -89,7 +89,7 @@ unsafe impl AcpiTable for DmarHeader {
 impl Dmar {
     /// Creates a instance from ACPI table.
     #[verus_verify(external_body)]
-    pub fn new() -> Option<Self> {
+    pub(in crate::arch) fn new() -> Option<Self> {
         let acpi_table = super::get_acpi_tables()?;
 
         let dmar_mapping = acpi_table.find_table::<DmarHeader>().ok()?;
@@ -109,7 +109,7 @@ impl Dmar {
             )
         };
 
-        let mut index = core::mem::size_of::<DmarHeader>();
+        let mut index = size_of::<DmarHeader>();
         let mut remapping_structures = Vec::new();
         while index != (header.header.length as usize) {
             // CommonHeader { type: u16, length: u16 }
@@ -150,7 +150,7 @@ impl Dmar {
             into_iter_elts(ret) == IteratorSpec::remaining(&ret).unref(),
             IteratorSpec::decrease(&ret) is Some,
     )]
-    pub fn remapping_iter(&self) -> Iter<'_, Remapping> {
+    pub(in crate::arch) fn remapping_iter(&self) -> Iter<'_, Remapping> {
         self.remapping_structures.iter()
     }
 }

@@ -10,6 +10,7 @@ use crate::{
     // arch::mm::tlb_flush_addr_range,
     // cpu::{AtomicCpuSet, CpuSet, PinCurrentCpu},
     // impl_frame_meta_for,
+    /*irq::DisabledLocalIrqGuard,*/
     mm::{
         // FrameAllocOptions,
         PAGE_SIZE,
@@ -17,7 +18,6 @@ use crate::{
         // page_prop::{CachePolicy, PageFlags, PageProperty, PrivilegedPageFlags},
     },
     // prelude::*,
-    // trap::irq::DisabledLocalIrqGuard,
 };
 
 verus! {

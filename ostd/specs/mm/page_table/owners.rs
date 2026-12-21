@@ -1,31 +1,22 @@
 use vstd::{
     arithmetic::{
-        div_mod::{
-            lemma_div_denominator, lemma_fundamental_div_mod, lemma_mod_adds,
-            lemma_mod_equivalence, lemma_mod_multiples_basic,
-        },
-        mul::{lemma_mul_inequality, lemma_mul_is_associative, lemma_mul_is_commutative},
-        power2::{lemma2_to64, lemma2_to64_rest, pow2},
+        div_mod::{lemma_mod_adds, lemma_mod_equivalence},
+        mul::lemma_mul_is_associative,
+        power2::{lemma2_to64, lemma2_to64_rest},
     },
-    bits::lemma_usize_shr_is_div,
     prelude::*,
     seq::*,
     seq_lib::*,
     set::lemma_set_choose_len,
     set_lib::*,
 };
-use vstd_extra::{
-    arithmetic::nat_align_down, drop_tracking::*, ghost_tree::*, ownership::*,
-    prelude::TreeNodeValue,
-};
+use vstd_extra::{drop_tracking::*, ghost_tree::*, ownership::*};
 
 use crate::specs::{
     arch::*,
     mm::{
         frame::{mapping::frame_to_index, meta_region_owners::MetaRegionOwners},
         page_table::{
-            cursor::page_size_lemmas::lemma_page_size_spec_values,
-            node::entry_owners::{EntryOwner, EntryOwnerKind},
             vaddr_range_proofs::{lemma_leading_bits_properties, lemma_paging_layout_bits},
             *,
         },
@@ -33,12 +24,11 @@ use crate::specs::{
 };
 
 use crate::mm::{
-    MAX_NR_LEVELS, Paddr, PagingConstsTrait, PagingLevel, Vaddr,
+    MAX_NR_LEVELS,
     frame::meta::{REF_COUNT_MAX, REF_COUNT_UNIQUE, REF_COUNT_UNUSED},
-    page_size,
     page_table::{PageTableEntryTrait, PageTableGuard},
 };
-use core::ops::{Deref, Range};
+use core::ops::Deref;
 
 verus! {
 
@@ -130,7 +120,7 @@ pub proof fn lemma_vaddr_of_eq_int<C: PageTableConfig>(path: TreePath<NR_ENTRIES
     C::lemma_page_table_config_constant_properties();
     lemma_vaddr_strict_bound::<C>(path);
     lemma_paging_layout_bits::<C>();
-    vstd::arithmetic::power2::lemma2_to64();
+    lemma2_to64();
     let body_level = (C::NR_LEVELS + 1) as PagingLevel;
     lemma_page_size_is_pow2_pte_index_bit_offset::<C>(body_level);
     lemma_page_size_spec_values::<C>();
@@ -656,20 +646,17 @@ impl<C: PageTableConfig> PageTableOwner<C> {
             PageTableOwner(owner).pt_inv(),
     {
         let depth = (INC_LEVELS - owner.level()) as nat;
-        // `is_node` + `la_inv` forces `owner.level < INC_LEVELS - 1`, so depth >= 2.
-        // Drive `pt_inv_at_depth(depth)` via the `is_node` branch: prove
-        // `pt_edge_at` and the recursive `pt_inv_at_depth(depth-1)` for each child.
-        assert forall|i: int|
-            #![trigger owner.has_child(i)]
-            0 <= i < NR_ENTRIES implies Self::pt_edge_at(owner, i) && PageTableOwner(
-            owner.child(i),
-        ).pt_inv_at_depth((depth - 1) as nat) by {
-            let child = owner.child(i);
+        let parent = PageTableOwner(owner);
+        reveal_with_fuel(PageTableOwner::pt_inv_at_depth, 2);
+        if !parent.pt_inv_at_depth(depth) {
+            let i = choose|i: int|
+                0 <= i < NR_ENTRIES && !(#[trigger] Self::pt_edge_at(owner, i) && PageTableOwner(
+                    owner.child(i),
+                ).pt_inv_at_depth((depth - 1) as nat));
             assert(owner.has_child(i));
-            PageTableOwner(child).lemma_non_node_pt_inv_at_depth((depth - 1) as nat);
-        };
-        // Unfold the parent after establishing the opaque child invariants.
-        reveal(PageTableOwner::pt_inv_at_depth);
+            PageTableOwner(owner.child(i)).lemma_non_node_pt_inv_at_depth((depth - 1) as nat);
+            assert(Self::pt_edge_at(owner, i));
+        }
     }
 
     /// The frames produced by a huge-page split have exactly the split mapping view.
@@ -1184,8 +1171,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
             self.0.value().parent_level == (C::NR_LEVELS + 1 - self.0.level()) as PagingLevel,
         ensures
             forall|m: Mapping| #[trigger]
-                self.view_rec(path).contains(m)
-                    ==> set![4096usize, 2097152usize, 1073741824usize].contains(m.page_size),
+                self.view_rec(path).contains(m) ==> Mapping::valid_page_size(m.page_size),
         decreases C::NR_LEVELS + 1 - path.len(),
     {
         C::lemma_paging_consts_properties();
@@ -1196,9 +1182,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
             lemma_page_size_spec_values::<C>();
         } else if self.0.value().is_node() && path.len() < C::NR_LEVELS {
             assert forall|m: Mapping| #[trigger]
-                self.view_rec(path).contains(
-                    m,
-                ) implies set![4096usize, 2097152usize, 1073741824usize].contains(m.page_size) by {
+                self.view_rec(path).contains(m) implies Mapping::valid_page_size(m.page_size) by {
                 let i = choose|i: int|
                     #![trigger self.0.children()[i]]
                     0 <= i < self.0.children().len() && self.0.children()[i] is Some
@@ -1272,7 +1256,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
             };
 
             let ps = page_size::<C>(pt_level) as int;
-            vstd_extra::arithmetic::lemma_mod_0_add(frame.mapped_pa as int, ps, ps);
+            lemma_mod_0_add(frame.mapped_pa as int, ps, ps);
             lemma_vaddr_of_eq_int::<C>(path);
             C::lemma_page_table_config_constant_properties();
             C::lemma_paging_consts_properties();
@@ -1318,8 +1302,8 @@ impl<C: PageTableConfig> PageTableOwner<C> {
             assert(lb * limit + limit <= pow2(usize::BITS as nat));
             assert(lb * limit + v + ps <= pow2(usize::BITS as nat));
             lemma_mod_0_add(m.va_range.start, ps, ps);
-            assert(set![4096, 2097152, 1073741824].contains(m.page_size));
-            assert(m.pa_range.start <= m.pa_range.end <= MAX_PADDR);
+            assert(Mapping::valid_page_size(m.page_size));
+            assert(m.pa_range.start <= m.pa_range.end <= CurrentArch::ARCH_MAX_PADDR);
             assert forall|m2: Mapping| #[trigger]
                 self.view_rec(path).contains(m2) implies m2.inv() by {};
         } else if self.0.value().is_node() && path.len() < C::NR_LEVELS {
@@ -1384,11 +1368,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
                 self.pt_inv_unroll(i);
                 // PTE `i` is absent — else `count_present(cp) >= 1`.
                 if cp[i].is_present() {
-                    crate::specs::mm::page_table::node::owners::lemma_count_present_upto_present(
-                        cp,
-                        cp.len() as int,
-                        i,
-                    );
+                    lemma_count_present_upto_present(cp, cp.len() as int, i);
                 }
                 // `pt_edge_at`'s borrowed disjunct needs a present PTE, so it is
                 // false here; the `match_pte` disjunct holds, and `match_pte`
@@ -1716,7 +1696,7 @@ proof fn lemma_vaddr_make_eq_page_size<C: PagingConstsTrait>(idx: int, offset: i
     let parent_size = page_size::<C>((C::NR_LEVELS + 1 - idx) as PagingLevel) as int;
     lemma_page_size_next::<C>((C::NR_LEVELS - idx) as PagingLevel);
     C::lemma_paging_consts_properties();
-    vstd::arithmetic::mul::lemma_mul_is_commutative(NR_ENTRIES as int, entry_size);
+    lemma_mul_is_commutative(NR_ENTRIES as int, entry_size);
     assert(offset * entry_size <= NR_ENTRIES * entry_size) by (nonlinear_arith)
         requires
             0 <= offset <= NR_ENTRIES,

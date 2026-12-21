@@ -5,10 +5,7 @@
 //! trust-boundary axioms that bridge native Rust slices to the tracked
 //! memory model, and the `wf`/`inv` impls relating exec reader/writer
 //! handles to their ghost owners.
-use vstd::{
-    pervasive::{arbitrary, proof_from_false},
-    prelude::*,
-};
+use vstd::prelude::*;
 use vstd_extra::ownership::Inv;
 
 use crate::specs::mm::{page_table::mappings_disjoint_vaddrs, virt_mem::MemView};

@@ -369,10 +369,7 @@ impl Waiter {
         &self,
         mut cond: F,
         cancel_cond: FCancel,
-    ) -> core::result::Result<R, E> where
-        F: FnMut() -> Option<R>,
-        FCancel: Fn() -> core::result::Result<(), E>,
-     {
+    ) -> Result<R, E> where F: FnMut() -> Option<R>, FCancel: Fn() -> Result<(), E> {
         let mut cond = cond;
         #[verus_spec(invariant
             cond.requires(()),

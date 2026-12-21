@@ -327,7 +327,6 @@ impl<T> PAtomicWeakPtr<T> {
                 == Ordering::Release || success == Ordering::Relaxed,
             failure == Ordering::Acquire || failure == Ordering::Relaxed,
         ensures
-            result is Ok ==> old(points_to).hist().is_max_timestamp(update@.load_timestamp),
             forall|observed_view: ThreadView| #[trigger]
                 old(points_to).get_timestamp(observed_view) == final(points_to).get_timestamp(
                     observed_view,
@@ -372,8 +371,9 @@ impl<T> PAtomicWeakPtr<T> {
         )
     }
 
-    /// Release swap reads the latest modification and immediately appends its
-    /// replacement in the same modification order.
+    /// Release swap. As with every RC11 RMW, it reads the write immediately
+    /// before its own in modification order, which need not be the newest
+    /// message in the history.
     #[inline(always)]
     #[verifier::external_body]
     #[verifier::atomic]
@@ -386,7 +386,6 @@ impl<T> PAtomicWeakPtr<T> {
         requires
             self.loc() == old(points_to).loc(),
         ensures
-            old(points_to).hist().is_max_timestamp(swap@.load_timestamp),
             forall|observed_view: ThreadView| #[trigger]
                 old(points_to).get_timestamp(observed_view) == final(points_to).get_timestamp(
                     observed_view,

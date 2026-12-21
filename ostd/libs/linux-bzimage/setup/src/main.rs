@@ -20,8 +20,7 @@
 #![no_std]
 #![no_main]
 #![feature(maybe_uninit_fill)]
-#![feature(maybe_uninit_slice)]
-#![feature(maybe_uninit_write_slice)]
+#![feature(proc_macro_hygiene)]
 
 mod console;
 mod loader;

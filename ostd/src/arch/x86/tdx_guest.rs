@@ -1,144 +1,150 @@
 // SPDX-License-Identifier: MPL-2.0
-use log::warn;
-use tdx_guest::{TdxTrapFrame, tdcall::accept_page, tdvmcall::map_gpa};
-
-use super::trap::TrapFrame;
-use crate::{
-    mm::{
-        PAGE_SIZE,
-        kspace::KERNEL_PAGE_TABLE,
-        paddr_to_vaddr,
-        page_prop::{PageProperty, PrivilegedPageFlags as PrivFlags},
-        page_table::boot_pt,
-    },
-    prelude::Paddr,
+use tdx_guest::{
+    TdxTrapFrame, shared_mask,
+    tdcall::{TdCallError, accept_page},
+    tdvmcall::{TdVmcallError, map_gpa},
 };
 
-const SHARED_BIT: u8 = 51;
-const SHARED_MASK: u64 = 1u64 << SHARED_BIT;
-
-#[derive(Debug)]
-pub enum PageConvertError {
-    PageTable,
-    TdCall,
-    TdVmcall,
-}
+use super::trap::TrapFrame;
+use crate::{mm::PAGE_SIZE, prelude::Paddr};
 
 /// Converts physical pages to Intel TDX shared pages.
 ///
-/// This function sets the [`PrivFlags::SHARED`] bit in the linear mapping of physical pages. Then,
-/// it invokes the [`map_gpa`] TDVMCALL to convert those pages into Intel TDX shared pages. Due to
-/// the conversion, any existing data on the pages will be erased.
+/// It invokes the [`map_gpa`] TDVMCALL to convert those pages into Intel TDX
+/// shared pages. Due to the conversion, any existing data on the pages will
+/// be lost.
 ///
 /// # Safety
 ///
 /// The caller must ensure that:
 ///  - The provided physical address is page aligned.
-///  - The provided physical address range is in bounds, i.e., it should fall within the maximum
-///    Guest Physical Address (GPA) limit.
-///  - The provided physical address range is part of the linear mapping.
-///  - All of the physical pages are untyped memory. Therefore, converting and erasing the data
-///    will not cause memory safety issues.
-pub unsafe fn unprotect_gpa_range(gpa: Paddr, page_num: usize) -> Result<(), PageConvertError> {
-    const PAGE_MASK: usize = PAGE_SIZE - 1;
-    if gpa & PAGE_MASK != 0 {
-        warn!("Misaligned address: {:x}", gpa);
-    }
+///  - The provided physical address range is in bounds, i.e., it should fall
+///    within the maximum Guest Physical Address (GPA) limit.
+///  - All of the physical pages are untyped memory. Therefore, converting and
+///    erasing the data will not cause memory safety issues.
+pub(crate) unsafe fn unprotect_gpa_tdvm_call(
+    gpa: Paddr,
+    size: usize,
+) -> Result<(), PageConvertError> {
+    debug_assert!(gpa.is_multiple_of(PAGE_SIZE));
+    debug_assert!(size.is_multiple_of(PAGE_SIZE));
 
-    // Protect the page in the boot page table if in the boot phase.
-    let protect_op = |prop: &mut PageProperty| {
-        *prop = PageProperty {
-            flags: prop.flags,
-            cache: prop.cache,
-            priv_flags: prop.priv_flags | PrivFlags::SHARED,
-        }
-    };
-    let _ = boot_pt::with_borrow(|boot_pt| {
-        for i in 0..page_num {
-            let vaddr = paddr_to_vaddr(gpa + i * PAGE_SIZE);
-            // SAFETY: The caller ensures that the address range exists in the linear mapping and
-            // can be mapped as shared pages.
-            unsafe { boot_pt.protect_base_page(vaddr, protect_op) };
-        }
-    });
-
-    // Protect the page in the kernel page table.
-    let pt = KERNEL_PAGE_TABLE.get().unwrap();
-    let vaddr = paddr_to_vaddr(gpa);
-    // SAFETY: The caller ensures that the address range exists in the linear mapping and can be
-    // mapped as shared pages.
-    unsafe { pt.protect_flush_tlb(&(vaddr..vaddr + page_num * PAGE_SIZE), protect_op) }
-        .map_err(|_| PageConvertError::PageTable)?;
-
-    map_gpa(
-        (gpa & (!PAGE_MASK)) as u64 | SHARED_MASK,
-        (page_num * PAGE_SIZE) as u64,
-    )
-    .map_err(|_| PageConvertError::TdVmcall)
+    // SAFETY: The caller ensures the safety of this operation.
+    unsafe { convert_gpa_range(gpa as u64, (gpa + size) as u64, TargetPageState::Shared) }
 }
 
 /// Converts physical pages to Intel TDX private pages.
 ///
-/// This function clears the [`PrivFlags::SHARED`] bit in the linear mapping of physical pages.
-/// Then, it invokes the [`map_gpa`] TDVMCALL and the [`accept_page`] TDCALL to convert those pages
-/// into Intel TDX private pages. Due to the conversion, any existing data on the pages will be
-/// erased.
+/// It invokes the [`map_gpa`] TDVMCALL and the [`accept_page`] TDCALL to
+/// convert those pages into Intel TDX private pages. Due to the conversion,
+/// any existing data on the pages will be zeroed.
 ///
 /// # Safety
 ///
 /// The caller must ensure that:
 ///  - The provided physical address is page aligned.
-///  - The provided physical address range is in bounds, i.e., it should fall within the maximum
-///    Guest Physical Address (GPA) limit.
-///  - The provided physical address range is part of the linear mapping.
-///  - All of the physical pages are untyped memory. Therefore, converting and erasing the data
-///    will not cause memory safety issues.
-pub unsafe fn protect_gpa_range(gpa: Paddr, page_num: usize) -> Result<(), PageConvertError> {
-    const PAGE_MASK: usize = PAGE_SIZE - 1;
-    if gpa & !PAGE_MASK == 0 {
-        warn!("Misaligned address: {:x}", gpa);
+///  - The provided physical address range is in bounds, i.e., it should fall
+///    within the maximum Guest Physical Address (GPA) limit.
+///  - All of the physical pages are untyped memory. Therefore, converting and
+///    erasing the data will not cause memory safety issues.
+pub(crate) unsafe fn protect_gpa_tdvm_call(
+    gpa: Paddr,
+    size: usize,
+) -> Result<(), PageConvertError> {
+    debug_assert!(gpa.is_multiple_of(PAGE_SIZE));
+    debug_assert!(size.is_multiple_of(PAGE_SIZE));
+
+    // SAFETY: The caller ensures the safety of this operation.
+    unsafe { convert_gpa_range(gpa as u64, (gpa + size) as u64, TargetPageState::Private)? };
+    for page_gpa in (gpa..gpa + size).step_by(PAGE_SIZE) {
+        // SAFETY: The caller ensures the safety of this operation.
+        unsafe { accept_page(0, page_gpa as u64).map_err(PageConvertError::TdCall)? };
     }
 
-    // Protect the page in the boot page table if in the boot phase.
-    let protect_op = |prop: &mut PageProperty| {
-        *prop = PageProperty {
-            flags: prop.flags,
-            cache: prop.cache,
-            priv_flags: prop.priv_flags - PrivFlags::SHARED,
-        }
-    };
-    let _ = boot_pt::with_borrow(|boot_pt| {
-        for i in 0..page_num {
-            let vaddr = paddr_to_vaddr(gpa + i * PAGE_SIZE);
-            // SAFETY: The caller ensures that the address range exists in the linear mapping and
-            // can be mapped as non-shared pages.
-            unsafe { boot_pt.protect_base_page(vaddr, protect_op) };
-        }
-    });
-
-    // Protect the page in the kernel page table.
-    let pt = KERNEL_PAGE_TABLE.get().unwrap();
-    let vaddr = paddr_to_vaddr(gpa);
-    // SAFETY: The caller ensures that the address range exists in the linear mapping and can be
-    // mapped as non-shared pages.
-    unsafe { pt.protect_flush_tlb(&(vaddr..vaddr + page_num * PAGE_SIZE), protect_op) }
-        .map_err(|_| PageConvertError::PageTable)?;
-
-    map_gpa((gpa & PAGE_MASK) as u64, (page_num * PAGE_SIZE) as u64)
-        .map_err(|_| PageConvertError::TdVmcall)?;
-    for i in 0..page_num {
-        // SAFETY: The caller ensures that the address range represents physical memory so the
-        // memory can be accepted.
-        unsafe {
-            accept_page(0, (gpa + i * PAGE_SIZE) as u64).map_err(|_| PageConvertError::TdCall)?
-        };
-    }
     Ok(())
 }
 
-pub struct TrapFrameWrapper<'a>(pub &'a mut TrapFrame);
+#[derive(Debug)]
+pub(crate) enum PageConvertError {
+    #[expect(dead_code)]
+    TdCall(TdCallError),
+    #[expect(dead_code)]
+    TdVmcall {
+        output_value: u64,
+        error: TdVmcallError,
+        retry_count: usize,
+    },
+}
 
-#[cfg(feature = "cvm_guest")]
+#[derive(Clone, Copy)]
+enum TargetPageState {
+    Private,
+    Shared,
+}
+
+impl TargetPageState {
+    fn as_gpa_mask(self) -> u64 {
+        match self {
+            Self::Private => 0,
+            Self::Shared => shared_mask(),
+        }
+    }
+}
+
+/// # Safety
+///
+/// The caller must ensure that `start_gpa..end_gpa` represents a valid GPA
+/// region that can be safely converted to `target_state`.
+unsafe fn convert_gpa_range(
+    start_gpa: u64,
+    end_gpa: u64,
+    target_state: TargetPageState,
+) -> Result<(), PageConvertError> {
+    // Retrying the same page a second time should succeed; use 3 just in case.
+    const MAX_MAP_GPA_RETRIES_PER_PAGE: usize = 3;
+
+    let (mut start_gpa, end_gpa) = {
+        let mask = target_state.as_gpa_mask();
+        (start_gpa | mask, end_gpa | mask)
+    };
+    let mut retry_count = 0;
+
+    loop {
+        let remaining_size = end_gpa - start_gpa;
+
+        match map_gpa(start_gpa, remaining_size) {
+            Ok(()) => return Ok(()),
+            Err((retry_gpa, TdVmcallError::TdxRetry))
+                if (start_gpa..end_gpa).contains(&retry_gpa)
+                    && retry_gpa.is_multiple_of(PAGE_SIZE as u64) =>
+            {
+                if retry_gpa == start_gpa {
+                    retry_count += 1;
+                    if retry_count >= MAX_MAP_GPA_RETRIES_PER_PAGE {
+                        return Err(PageConvertError::TdVmcall {
+                            output_value: retry_gpa,
+                            error: TdVmcallError::TdxRetry,
+                            retry_count,
+                        });
+                    }
+                } else {
+                    start_gpa = retry_gpa;
+                    retry_count = 0;
+                }
+            }
+            Err((output_value, error)) => {
+                return Err(PageConvertError::TdVmcall {
+                    output_value,
+                    error,
+                    retry_count,
+                });
+            }
+        }
+    }
+}
+
+pub(crate) struct TrapFrameWrapper<'a>(pub &'a mut TrapFrame);
+
 impl TdxTrapFrame for TrapFrameWrapper<'_> {
     fn rax(&self) -> usize {
         self.0.rax

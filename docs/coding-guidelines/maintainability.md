@@ -692,41 +692,43 @@ See also: PR [#699](https://github.com/asterinas/vostd/pull/699#discussion_r3740
 
 <!-- guideline: generate-repeated-spec-helpers -->
 
-Derive spec functions whose bodies repeat verbatim across per-type
-instantiations from a `macro_rules!` macro instead of hand-copying
-them. The generated definitions stay byte-identical to their siblings
-and cannot drift when one of them changes; the invocation stamps one
-line per type, so reviewers see the full set at a glance:
+Use `#[derive(SpecAccessors)]` from `vstd_extra` when a proof needs a
+closed getter whose body is just `self.field`. Apply the derive to a
+named-field struct inside `verus!` or below `#[verus_verify]`. Mark the
+fields that callers need and choose their visibility. For example, the
+ACPI parser uses a private `Drhd::header_spec(self) -> DrhdHeader`.
 
 ```rust
-macro_rules! impl_header_spec {
-    ($(($struct:ident, $header:ident),)*) => {
-        verus! {
-            $(impl $struct {
-                #[doc = concat!("The header of [`", stringify!($struct), "`].")]
-                pub closed spec fn header_spec(self) -> $header {
-                    self.header
-                }
-            })*
-        }
-    };
-}
+use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
 
-impl_header_spec!(
-    (Drhd, DrhdHeader),
-    (Rmrr, RmrrHeader),
-    (Atsr, AtsrHeader),
-    /* four more pairs */
-);
+#[verus_verify]
+#[derive(Clone, Debug, SpecAccessors)]
+pub(in crate::arch) struct Drhd {
+    #[spec_accessor(private)]
+    header: DrhdHeader,
+    device_scopes: Vec<DeviceScope>,
+}
 ```
 
-Reach for the macro only when the bodies genuinely coincide; a
-template that needs per-type exceptions is not worth saving,
-and hand-written definitions stay plain.
+With no field markers, the derive generates a public getter for every
+field by default. With any `#[spec_accessor]` marker, it selects only
+marked fields. If all marked fields can disappear under `cfg`, add
+`#[spec_accessors(only_marked)]` to the struct to keep that selection.
+Exec structs get `field_spec(self)`. A `ghost struct` or `tracked struct`
+declared in `verus!` gets `field(self)`. Use a field override such as
+`#[spec_accessor(pub(super), name = mapping)]` to choose another name
+and visibility.
 
-See also: [`impl_header_spec!`](../../ostd/src/arch/x86/kernel/acpi/remapping.rs#L281),
-PR [#789](https://github.com/asterinas/vostd/pull/789#discussion_r4059031532) and
-[#789](https://github.com/asterinas/vostd/pull/789#discussion_r4060179620).
+Keep a hand-written spec function when it computes a value or needs a
+different signature, such as an `&self` receiver. For other spec helpers
+with identical bodies across several types, a shared `macro_rules!`
+definition keeps the per-type implementations in sync.
+
+See the [derive documentation](../../verified_libs/vstd_extra/macros/src/lib.rs#L82-L94),
+the [ACPI declarations](../../ostd/src/arch/x86/kernel/acpi/remapping.rs#L31-L54),
+[PR #789](https://github.com/asterinas/vostd/pull/789#discussion_r4059031532), and
+[PR #1061](https://github.com/asterinas/vostd/pull/1061).
 
 ### Document real proof debt
 

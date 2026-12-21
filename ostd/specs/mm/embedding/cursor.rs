@@ -484,7 +484,7 @@ pub(super) proof fn open_cursor_step<'a, 'rcu>(
 {
     let tracked owner_opt = vm_space_cursor_embedded(vm_space, regions, va);
     match owner_opt {
-        Option::Some((owner, guards)) => {
+        Some((owner, guards)) => {
             let tracked entry = tracked_cursor_entry_new(
                 vs,
                 CursorKind::ReadOnly,
@@ -492,9 +492,9 @@ pub(super) proof fn open_cursor_step<'a, 'rcu>(
                 owner,
                 guards,
             );
-            Option::Some(entry)
+            Some(entry)
         },
-        Option::None => Option::None,
+        None => None,
     }
 }
 
@@ -532,7 +532,7 @@ pub(super) proof fn open_cursor_mut_step<'a, 'rcu>(
 {
     let tracked owner_opt = vm_space_cursor_mut_embedded(vm_space, regions, va);
     match owner_opt {
-        Option::Some((owner, guards)) => {
+        Some((owner, guards)) => {
             let tracked entry = tracked_cursor_entry_new(
                 vs,
                 CursorKind::Mutable,
@@ -540,9 +540,9 @@ pub(super) proof fn open_cursor_mut_step<'a, 'rcu>(
                 owner,
                 guards,
             );
-            Option::Some(entry)
+            Some(entry)
         },
-        Option::None => Option::None,
+        None => None,
     }
 }
 

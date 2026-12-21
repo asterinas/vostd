@@ -2,20 +2,20 @@
 use alloc::vec::Vec;
 use core::{fmt::Debug, ptr::NonNull};
 
-use bitflags_upstream::bitflags;
-use log::{error, info};
+use bitflags::bitflags;
 use spin::Once;
 use volatile::{VolatileRef, access::ReadWrite};
 
 use super::registers::Capability;
 use crate::{
     arch::trap::TrapFrame,
+    error, info,
+    irq::IrqLine,
     sync::{LocalIrqDisabled, SpinLock},
-    trap::irq::IrqLine,
 };
 
 #[derive(Debug)]
-pub struct FaultEventRegisters {
+struct FaultEventRegisters {
     status: VolatileRef<'static, u32, ReadWrite>,
     /// bit31: Interrupt Mask; bit30: Interrupt Pending.
     _control: VolatileRef<'static, u32, ReadWrite>,
@@ -28,7 +28,7 @@ pub struct FaultEventRegisters {
 }
 
 impl FaultEventRegisters {
-    pub fn status(&self) -> FaultStatus {
+    fn status(&self) -> FaultStatus {
         FaultStatus::from_bits_truncate(self.status.as_ptr().read())
     }
 
@@ -94,18 +94,18 @@ impl FaultEventRegisters {
     }
 }
 
-pub struct FaultRecording(u128);
+struct FaultRecording(u128);
 
 impl FaultRecording {
-    pub fn is_fault(&self) -> bool {
+    fn is_fault(&self) -> bool {
         self.0 & (1 << 127) != 0
     }
 
-    pub fn clear_fault(&mut self) {
+    fn clear_fault(&mut self) {
         self.0 &= !(1 << 127);
     }
 
-    pub fn request_type(&self) -> FaultRequestType {
+    fn request_type(&self) -> FaultRequestType {
         // bit 126 and bit 92
         let t1 = ((self.0 & (1 << 126)) >> 125) as u8;
         let t2 = ((self.0 & (1 << 92)) >> 92) as u8;
@@ -119,58 +119,63 @@ impl FaultRecording {
         }
     }
 
-    pub fn address_type(&self) -> FaultAddressType {
-        match self.0 & (3 << 124) {
-            0 => FaultAddressType::UntranslatedRequest,
-            1 => FaultAddressType::TranslationRequest,
-            2 => FaultAddressType::TranslatedRequest,
+    fn address_type(&self) -> Option<FaultAddressType> {
+        // bit 125:124
+        match (self.0 >> 124) & 3 {
+            0 => Some(FaultAddressType::UntranslatedRequest),
+            1 => Some(FaultAddressType::TranslationRequest),
+            2 => Some(FaultAddressType::TranslatedRequest),
+            3 => None,
             _ => unreachable!(),
         }
     }
 
-    pub fn source_identifier(&self) -> u16 {
+    fn source_identifier(&self) -> u16 {
         // bit 79:64
         ((self.0 & 0xFFFF_0000_0000_0000_0000) >> 64) as u16
     }
 
-    /// If fault reason is one of the address translation fault conditions, this field contains bits 63:12
-    /// of the page address in the faulted request.
+    /// Returns the fault information, the meaning of which depends on the fault reason.
     ///
-    /// If fault reason is interrupt-remapping fault conditions other than fault reash 0x25, bits 63:48
-    /// indicate the interrupt index computed for the faulted interrupt request, and bits 47:12 are cleared.
+    /// If the fault reason is one of the address translation fault conditions, this field contains
+    /// bits 63:12 of the page address of the fault request.
     ///
-    /// If fault reason is interrupt-remapping fault conditions of blocked compatibility mode interrupt (fault reason 0x25),
-    /// this field is undefined.
-    pub fn fault_info(&self) -> u64 {
+    /// If the fault reason is one of the interrupt-remapping fault conditions other than fault
+    /// reason 0x25, bits 63:48 indicate the interrupt index of the fault request and bits 47:12
+    /// are cleared.
+    ///
+    /// If the fault reason is the interrupt-remapping fault condition caused by a blocked
+    /// Compatibility format interrupt (fault reason 0x25), this field is undefined.
+    fn fault_info(&self) -> u64 {
         // bit 63:12
         ((self.0 & 0xFFFF_FFFF_FFFF_F000) >> 12) as u64
     }
 
     #[expect(dead_code)]
-    pub fn pasid_value(&self) -> u32 {
+    fn pasid_value(&self) -> u32 {
         // bit 123:104
         ((self.0 & 0x00FF_FFF0_0000_0000_0000_0000_0000_0000) >> 104) as u32
     }
 
-    pub fn fault_reason(&self) -> u8 {
+    fn fault_reason(&self) -> u8 {
         // bit 103:96
-        ((self.0 & 0xF_0000_0000_0000_0000_0000_0000) >> 96) as u8
+        ((self.0 & 0xFF_0000_0000_0000_0000_0000_0000) >> 96) as u8
     }
 
     #[expect(dead_code)]
-    pub fn pasid_present(&self) -> bool {
+    fn pasid_present(&self) -> bool {
         // bit 95
         (self.0 & 0x8000_0000_0000_0000_0000_0000) != 0
     }
 
     #[expect(dead_code)]
-    pub fn execute_permission_request(&self) -> bool {
+    fn execute_permission_request(&self) -> bool {
         // bit 94
         (self.0 & 0x4000_0000_0000_0000_0000_0000) != 0
     }
 
     #[expect(dead_code)]
-    pub fn privilege_mode_request(&self) -> bool {
+    fn privilege_mode_request(&self) -> bool {
         // bit 93
         (self.0 & 0x2000_0000_0000_0000_0000_0000) != 0
     }
@@ -190,26 +195,27 @@ impl Debug for FaultRecording {
     }
 }
 
-#[derive(Debug)]
 #[repr(u8)]
-pub enum FaultRequestType {
+#[derive(Debug)]
+enum FaultRequestType {
     Write = 0,
     Page = 1,
     Read = 2,
     AtomicOp = 3,
 }
 
-#[derive(Debug)]
-#[repr(u8)]
 #[expect(clippy::enum_variant_names)]
-pub enum FaultAddressType {
+#[repr(u8)]
+#[derive(Debug)]
+enum FaultAddressType {
     UntranslatedRequest = 0,
     TranslationRequest = 1,
     TranslatedRequest = 2,
 }
 
 bitflags! {
-    pub struct FaultStatus : u32{
+    #[derive(Clone, Copy, Debug)]
+    pub struct FaultStatus: u32 {
         /// Primary Fault Overflow, indicates overflow of the fault recording registers.
         const PFO = 1 << 0;
         /// Primary Pending Fault, indicates there are one or more pending faults logged in the fault recording registers.
@@ -226,8 +232,7 @@ bitflags! {
     }
 }
 
-pub(super) static FAULT_EVENT_REGS: Once<SpinLock<FaultEventRegisters, LocalIrqDisabled>> =
-    Once::new();
+static FAULT_EVENT_REGS: Once<SpinLock<FaultEventRegisters, LocalIrqDisabled>> = Once::new();
 
 /// Initializes the fault reporting function.
 ///
@@ -261,7 +266,7 @@ fn primary_fault_handler(fault_event_regs: &mut FaultEventRegisters) {
         return;
     }
 
-    let start_index = ((fault_event_regs.status().bits & FaultStatus::FRI.bits) >> 8) as usize;
+    let start_index = ((fault_event_regs.status().bits() & FaultStatus::FRI.bits()) >> 8) as usize;
     let mut fault_iter = fault_event_regs.recordings.iter_mut();
     fault_iter.advance_by(start_index).unwrap();
     for raw_recording in fault_iter {
@@ -273,7 +278,7 @@ fn primary_fault_handler(fault_event_regs: &mut FaultEventRegisters) {
 
         // Report
         error!(
-            "Catch iommu page fault, doing nothing. recording:{:x?}",
+            "caught page fault, doing nothing. recording: {:x?}",
             recording
         );
 
@@ -288,6 +293,6 @@ fn primary_fault_handler(fault_event_regs: &mut FaultEventRegisters) {
         fault_event_regs
             .status
             .as_mut_ptr()
-            .write(fault_status.bits);
+            .write(fault_status.bits());
     }
 }

@@ -1,15 +1,9 @@
 use vstd::{prelude::*, set_lib::*};
 use vstd_extra::{arithmetic::*, ownership::*};
 
-use crate::specs::{
-    arch::NR_ENTRIES,
-    mm::page_table::{cursor::owners::*, *},
-};
+use crate::specs::mm::page_table::{cursor::owners::*, *};
 
-use crate::mm::{
-    Paddr, PagingConstsTrait, PagingLevel, Vaddr, page_prop::PageProperty, page_table::*,
-};
-use core::ops::Range;
+use crate::mm::{PagingConstsTrait, PagingLevel, page_prop::PageProperty, page_table::*};
 
 verus! {
 
@@ -143,16 +137,7 @@ impl<C: PageTableConfig> CursorView<C> {
                     vstd::set::lemma_set_choose_len(f);
                     assert(self.mappings.contains(m));
                     assert(m.inv());
-                    assert(m.page_size % (m.page_size / 512usize) == 0) by {
-                        if m.page_size == 4096 {
-                            assert(4096usize % (4096usize / 512usize) == 0) by (compute_only);
-                        } else if m.page_size == 2097152 {
-                            assert(2097152usize % (2097152usize / 512usize) == 0) by (compute_only);
-                        } else {
-                            assert(1073741824usize % (1073741824usize / 512usize) == 0)
-                                by (compute_only);
-                        }
-                    };
+                    m.lemma_split_page_size();
                     Self::split_if_mapped_huge_spec_preserves_present(self, new_size);
                     Self::split_if_mapped_huge_spec_decreases_page_size(self, new_size);
                 }

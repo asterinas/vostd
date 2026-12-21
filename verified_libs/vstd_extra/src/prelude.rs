@@ -1,3 +1,5 @@
+pub use super::SpecAccessors;
+
 pub use super::arithmetic::*;
 
 // pub use super::array_ptr::*;
@@ -13,8 +15,6 @@ pub use super::ghost_tree::*;
 pub use super::map_extra::*;
 
 pub use super::ownership::*;
-
-pub use super::trans_macros::*;
 
 pub use super::raw_ptr_extra::*;
 

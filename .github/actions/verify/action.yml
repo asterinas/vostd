@@ -41,6 +41,8 @@ runs:
           "note: automatically chose triggers for this expression:|auto-trigger notes"
           "warning: use of deprecated method \`vstd::set::Set::<A>::finite\`|deprecated Set::finite()"
           "warning: use of deprecated associated function \`vstd::set::Set::<A>::new_assuming_finite\`|deprecated Set::new_assuming_finite()"
+          "warning: .*is imported redundantly|redundant import"
+          "warning: unnecessary qualification|unnecessary qualification"
         )
 
         FAILED=0

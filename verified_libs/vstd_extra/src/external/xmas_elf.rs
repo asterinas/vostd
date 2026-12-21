@@ -191,7 +191,7 @@ pub struct ExProgramType(Type_);
 #[verifier::external_type_specification]
 pub struct ExProgramTypeValue(Type);
 
-pub assume_specification[ <Type as core::cmp::PartialEq>::eq ](left: &Type, right: &Type) -> bool
+pub assume_specification[ <Type as PartialEq>::eq ](left: &Type, right: &Type) -> bool
     returns
         *left == *right,
 ;
@@ -220,27 +220,27 @@ pub struct ExNoteHeader(xmas_elf::sections::NoteHeader);
 pub uninterp spec fn program_type_raw(type_: Type_) -> u32;
 
 // Constants from program.rs; keep their trusted values at the external boundary.
-pub assume_specification[ xmas_elf::program::TYPE_LOOS ] -> u32
+pub assume_specification[ TYPE_LOOS ] -> u32
     returns
         0x60000000u32,
 ;
 
-pub assume_specification[ xmas_elf::program::TYPE_HIOS ] -> u32
+pub assume_specification[ TYPE_HIOS ] -> u32
     returns
         0x6fffffffu32,
 ;
 
-pub assume_specification[ xmas_elf::program::TYPE_LOPROC ] -> u32
+pub assume_specification[ TYPE_LOPROC ] -> u32
     returns
         0x70000000u32,
 ;
 
-pub assume_specification[ xmas_elf::program::TYPE_HIPROC ] -> u32
+pub assume_specification[ TYPE_HIPROC ] -> u32
     returns
         0x7fffffffu32,
 ;
 
-pub assume_specification[ xmas_elf::program::TYPE_GNU_RELRO ] -> u32
+pub assume_specification[ TYPE_GNU_RELRO ] -> u32
     returns
         0x6474e552u32,
 ;
@@ -273,7 +273,7 @@ pub open spec fn program_type_result(type_: Type_) -> Result<Type, &'static str>
 }
 
 // Derived Default initializes the private u32 to zero.
-pub assume_specification[ <Type_ as core::default::Default>::default ]() -> (ret: Type_)
+pub assume_specification[ <Type_ as Default>::default ]() -> (ret: Type_)
     ensures
         program_type_raw(ret) == 0,
 ;

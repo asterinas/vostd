@@ -172,8 +172,8 @@ pub(super) proof fn from_unused_step(
 {
     let tracked outcome = frame_from_unused_embedded(regions, paddr);
     match outcome {
-        Option::Some(()) => Option::Some(tracked_frame_entry_new(paddr)),
-        Option::None => Option::None,
+        Some(()) => Some(tracked_frame_entry_new(paddr)),
+        None => None,
     }
 }
 
@@ -204,8 +204,8 @@ pub(super) proof fn from_in_use_step(
 {
     let tracked outcome = frame_from_in_use_embedded(regions, paddr);
     match outcome {
-        Option::Some(()) => Option::Some(tracked_frame_entry_new(paddr)),
-        Option::None => Option::None,
+        Some(()) => Some(tracked_frame_entry_new(paddr)),
+        None => None,
     }
 }
 

@@ -1,4 +1,4 @@
-use vstd::{pervasive::proof_from_false, prelude::*};
+use vstd::prelude::*;
 use vstd_extra::ownership::*;
 
 use crate::specs::{
@@ -6,11 +6,7 @@ use crate::specs::{
     mm::{
         frame::meta_region_owners::MetaRegionOwners,
         io::{VmIoMemView, VmIoOwner},
-        page_table::{
-            cursor::{CursorView, owners::CursorOwner},
-            node::entry_owners::EntryOwner,
-            *,
-        },
+        page_table::{cursor::owners::CursorOwner, *},
         virt_mem::MemView,
     },
 };

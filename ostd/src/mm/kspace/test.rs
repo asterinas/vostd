@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
-use vstd_extra::assert_eq;
-
-use crate::specs::arch::lemma_paddr_to_vaddr_properties;
 
 use crate::{
     mm::{
@@ -109,7 +106,6 @@ fn manual_paddr_to_vaddr() {
         assert(0x1000 + LINEAR_MAPPING_BASE_VADDR < usize::MAX) by (compute_only);
         assert(0x1000 < crate::mm::kspace::VMALLOC_BASE_VADDR - LINEAR_MAPPING_BASE_VADDR)
             by (compute_only);
-        lemma_paddr_to_vaddr_properties(0x1000);
     }
     let va = paddr_to_vaddr(pa);
 

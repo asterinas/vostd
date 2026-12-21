@@ -6,16 +6,11 @@ use crate::specs::{
     arch::*,
     mm::{
         frame::meta_region_owners::MetaRegionOwners,
-        page_table::{
-            cursor::owners::{CursorContinuation, CursorOwner},
-            cursor::page_size_lemmas::lemma_page_size_next,
-            owners::*,
-            *,
-        },
+        page_table::{owners::*, *},
     },
 };
 
-use crate::mm::{PagingConstsTrait, PagingLevel, Vaddr, page_size, page_table::*};
+use crate::mm::page_table::*;
 use core::ops::Range;
 
 verus! {

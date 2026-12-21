@@ -1,26 +1,9 @@
 use vstd::prelude::*;
-use vstd_extra::{
-    arithmetic::{
-        lemma_nat_align_down_monotone, lemma_nat_align_down_sound,
-        lemma_nat_align_down_within_block, nat_align_down,
-    },
-    ghost_tree::*,
-    ownership::*,
-};
+use vstd_extra::{ghost_tree::*, ownership::*};
 
-use crate::specs::{
-    arch::NR_ENTRIES,
-    mm::page_table::{
-        cursor::{
-            owners::*,
-            page_size_lemmas::{lemma_page_size_divides, lemma_page_size_ge_base},
-        },
-        owners::*,
-        *,
-    },
-};
+use crate::specs::mm::page_table::{cursor::owners::*, owners::*, *};
 
-use crate::mm::{PagingConstsTrait, PagingLevel, Vaddr, page_size, page_size_spec, page_table::*};
+use crate::mm::{page_size_spec, page_table::*};
 
 verus! {
 

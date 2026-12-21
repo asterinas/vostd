@@ -16,7 +16,7 @@ use crate::specs::{
 use crate::{
     arch::mm::{NR_ENTRIES, PagingConsts},
     mm::{
-        MAX_PADDR, Paddr, PagingConstsTrait, Vaddr,
+        MAX_PADDR, Paddr, PagingConstsTrait,
         kspace::{KernelPtConfig, LINEAR_MAPPING_BASE_VADDR, VMALLOC_BASE_VADDR},
         vm_space::UserPtConfig,
     },
@@ -26,32 +26,22 @@ verus! {
 
 /// The RISC-V instance of the architecture-wide specification contract.
 ///
-/// The address constants are shared by all architectures in `mm::kspace`, so
-/// the numeric requirements below follow from the shared values. Sv48 page-table
-/// semantics and the linear-mapping window connection are not established here.
+/// `MAX_PADDR` and the virtual base addresses use the shared memory layout.
+/// Sv48's 44-bit physical page number and 12-bit offset give `ARCH_MAX_PADDR = 2^56`.
+/// Sv48 translation and the linear-mapping window remain outside this proof.
 pub ghost struct RiscvArch;
 
 impl ArchAddressSpaceModel for RiscvArch {
     type C = PagingConsts;
 
-    open spec fn max_paddr_spec() -> Paddr {
-        MAX_PADDR
-    }
+    open const ARCH_MAX_PADDR: Paddr = 0x0100_0000_0000_0000;
 
-    open spec fn linear_mapping_base_vaddr_spec() -> Vaddr {
-        LINEAR_MAPPING_BASE_VADDR
-    }
-
-    open spec fn vmalloc_base_vaddr_spec() -> Vaddr {
-        VMALLOC_BASE_VADDR
-    }
+    open const MAX_PADDR: Paddr = MAX_PADDR;
 
     proof fn lemma_model_requirements() {
-        assert(Self::linear_mapping_base_vaddr_spec() % Self::C::BASE_PAGE_SIZE == 0)
-            by (compute_only);
+        assert(LINEAR_MAPPING_BASE_VADDR % Self::C::BASE_PAGE_SIZE == 0) by (compute_only);
 
-        assert(Self::max_paddr_spec() + Self::linear_mapping_base_vaddr_spec()
-            < Self::vmalloc_base_vaddr_spec()) by (compute_only);
+        assert(Self::MAX_PADDR + LINEAR_MAPPING_BASE_VADDR < VMALLOC_BASE_VADDR) by (compute_only);
     }
 }
 
@@ -87,8 +77,8 @@ pub(crate) proof fn lemma_vaddr_range_spec_user()
 {
     reveal(leading_bits_spec);
     lemma_arch_specific_consts_properties::<PagingConsts>();
-    vstd::arithmetic::power2::lemma2_to64();
-    vstd::arithmetic::power2::lemma2_to64_rest();
+    lemma2_to64();
+    lemma2_to64_rest();
 }
 
 /// Checks the kernel address range for RISC-V Sv48.
@@ -102,8 +92,8 @@ pub(crate) proof fn lemma_vaddr_range_spec_kernel()
 {
     reveal(leading_bits_spec);
     lemma_arch_specific_consts_properties::<PagingConsts>();
-    vstd::arithmetic::power2::lemma2_to64();
-    vstd::arithmetic::power2::lemma2_to64_rest();
+    lemma2_to64();
+    lemma2_to64_rest();
     vstd::layout::unsigned_int_max_values();
     assert(nr_page_table_coverage_bits_spec::<PagingConsts>() == 48);
     vaddr_range_proofs::lemma_leading_bits_properties::<KernelPtConfig>();

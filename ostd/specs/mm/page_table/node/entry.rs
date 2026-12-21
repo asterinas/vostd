@@ -1,15 +1,9 @@
 use vstd::prelude::*;
 use vstd_extra::{ghost_tree::*, ownership::*};
 
-use crate::specs::{
-    arch::NR_ENTRIES,
-    mm::{
-        frame::{mapping::frame_to_index, meta_region_owners::MetaRegionOwners},
-        page_table::*,
-    },
-};
+use crate::specs::mm::page_table::*;
 
-use crate::mm::{frame::meta::REF_COUNT_UNUSED, page_table::*};
+use crate::mm::page_table::*;
 
 verus! {
 
@@ -39,8 +33,7 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
                         == r0.slot_owners[i].paths_in_pt
                 },
             r1.contains(frame_to_index(new_child.meta_slot_paddr()->0)),
-            0 < r1.ref_count(frame_to_index(new_child.meta_slot_paddr()->0))
-                <= crate::mm::frame::meta::REF_COUNT_MAX,
+            0 < r1.ref_count(frame_to_index(new_child.meta_slot_paddr()->0)) <= REF_COUNT_MAX,
         ensures
             Self::metaregion_sound_neq_preserved(old_child, new_child, r0, r1),
     {

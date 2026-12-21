@@ -3,6 +3,7 @@
 //!
 //! `vstd` models UTF-8 validity itself (`vstd::utf8::valid_utf8`) and specifies
 //! `str::from_utf8_unchecked`, but it does not specify `core::str::from_utf8`.
+use alloc::string::String;
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns, utf8::valid_utf8};
 
 verus! {
@@ -31,6 +32,15 @@ pub assume_specification[ core::str::from_utf8 ](v: &[u8]) -> (res: Result<
         },
         res matches Err(_) ==> !valid_utf8(v@),
     no_unwind
+;
+
+/// Rust 1.100's `alloc/src/string.rs` constructs an empty byte vector and
+/// reserves the requested capacity. A byte count above `isize::MAX` panics.
+pub assume_specification[ String::with_capacity ](capacity: usize) -> (s: String)
+    requires
+        capacity <= isize::MAX,
+    ensures
+        s@ == Seq::<char>::empty(),
 ;
 
 } // verus!

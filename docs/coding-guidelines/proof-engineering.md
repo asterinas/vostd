@@ -9,7 +9,7 @@ alignment, an out-of-range index, or unwrapping `None`. Write simple conditions
 directly in `requires` and name a panic predicate when callers need to reuse it.
 Preserve calls that return `Err` without panicking.
 
-Verify with vstd's default panic configuration. Every `vpanic!` path must
+Verify with vstd's default panic configuration. Every `panic!` path must
 be unreachable. If proving this depends on a runtime resource such as
 allocator capacity, express that requirement in the API's precondition.
 

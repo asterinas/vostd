@@ -16,15 +16,17 @@ use core::{
     //    sync::atomic::{AtomicBool, Ordering},
 };
 
-use super::{guard::SpinGuardian, LocalIrqDisabled /*, PreemptDisabled*/};
+use super::{LocalIrqDisabled /*, PreemptDisabled*/, guard::SpinGuardian};
 //use crate::task::atomic_mode::AsAtomicModeGuard;
 
 verus! {
 
 /// The tracked resources transferred from the unlocked spin lock to its guard
 /// when the lock is acquired, and returned to the lock when the guard is dropped.
+#[derive(SpecAccessors)]
 tracked struct SpinLockResource<T, I: ResourceInvariant<T>> {
     perm: PointsTo<T>,
+    #[spec_accessor(pub(crate))]
     resource: I::Resource,
 }
 
@@ -38,16 +40,12 @@ unsafe impl<T, I: ResourceInvariant<T>> Objective for SpinLockResource<T, I> {
 }
 
 impl<T, I: ResourceInvariant<T>> SpinLockResource<T, I> {
-    pub closed spec fn cell_id(self) -> cell::CellId {
+    pub(crate) closed spec fn cell_id(self) -> cell::CellId {
         self.perm.id()
     }
 
-    pub closed spec fn value(self) -> T {
+    pub(crate) closed spec fn value(self) -> T {
         *self.perm.value()
-    }
-
-    pub closed spec fn resource(self) -> I::Resource {
-        self.resource
     }
 }
 
@@ -60,7 +58,6 @@ proof fn tracked_borrow_mut<R>(tracked resource: &mut R) -> (tracked result: &mu
 }
 
 } // verus!
-
 /// A spin lock.
 ///
 /// # Guard behavior
@@ -188,19 +185,14 @@ impl<T, G, I: ResourceInvariant<T>> SpinLock<T, G, I> {
             val: val,
             ghost_resource_constant: Ghost(resource_constant),
         };
-        Self {
-            phantom: PhantomData,
-            inner: lock_inner,
-        }
+        Self { phantom: PhantomData, inner: lock_inner }
     }
 }
 
-}
-
+} // verus!
 verus! {
 
-impl<T, G, I: ResourceInvariant<T>> SpinLock<T, G, I>
-{
+impl<T, G, I: ResourceInvariant<T>> SpinLock<T, G, I> {
     /// Returns the unique [`CellId`](https://verus-lang.github.io/verus/verusdoc/vstd/cell/struct.CellId.html) of the internal `PCell<T>`.
     pub closed spec fn cell_id(self) -> cell::CellId {
         self.inner.val.id()
@@ -218,7 +210,7 @@ impl<T, G, I: ResourceInvariant<T>> SpinLock<T, G, I>
 
     /// Encapsulates the invariant described in the *Invariant* section of [`SpinLock`].
     #[verifier::type_invariant]
-    pub closed spec fn type_inv(self) -> bool{
+    pub closed spec fn type_inv(self) -> bool {
         self.inner.type_inv()
     }
 }
@@ -239,7 +231,7 @@ impl<T: ?Sized> SpinLock<T, PreemptDisabled> {
 }*/
 
 #[verus_verify]
-impl<T /*: ?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> SpinLock<T, G, I> {
+impl<T  /*: ?Sized */ , G: SpinGuardian, I: ResourceInvariant<T>> SpinLock<T, G, I> {
     /// Acquires the spin lock.
     ///
     /// # Verified Properties
@@ -316,7 +308,8 @@ impl<T /*: ?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> SpinLock<T, G, I
         proof_decl!{
             let tracked mut resource: Option<SpinLockResource<T, I>> = None;
         }
-        if #[verus_spec(with => Tracked(resource))] self.try_acquire_lock() {
+        if #[verus_spec(with => Tracked(resource))]
+        self.try_acquire_lock() {
             proof_decl! {
                 let tracked SpinLockResource { perm, resource: resource } =
                     resource.tracked_unwrap();
@@ -340,7 +333,6 @@ impl<T /*: ?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> SpinLock<T, G, I
     pub fn get_mut(&mut self) -> &mut T {
         self.inner.val.get_mut()
     }*/
-
     /// Acquires the spin lock, otherwise busy waiting
     #[verus_spec(ret =>
         with
@@ -358,7 +350,8 @@ impl<T /*: ?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> SpinLock<T, G, I
         #[verus_spec(
             invariant self.type_inv(),
         )]
-        while !#[verus_spec(with => Tracked(resource))]self.try_acquire_lock() {
+        while !#[verus_spec(with => Tracked(resource))]
+        self.try_acquire_lock() {
             core::hint::spin_loop();
         }
 
@@ -429,15 +422,14 @@ impl<T /*: ?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> SpinLock<T, G, I
         }
     }
 }
-}
 
+} // verus!
 /*
 impl<T: ?Sized + fmt::Debug, G> fmt::Debug for SpinLock<T, G> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::Debug::fmt(&self.inner.val, f)
     }
 }*/
-
 // SAFETY: Only a single lock holder is permitted to access the inner data of `Spinlock`.
 #[verifier::external]
 unsafe impl<T: Send, G, I: ResourceInvariant<T>> Send for SpinLock<T, G, I> where I::Resource: Send {}
@@ -488,10 +480,10 @@ pub struct SpinLockGuard<
 }
 
 verus! {
-impl<'a, T, G: SpinGuardian, I: ResourceInvariant<T>> SpinLockGuard<'a, T, G, I>
-{
+
+impl<'a, T, G: SpinGuardian, I: ResourceInvariant<T>> SpinLockGuard<'a, T, G, I> {
     #[verifier::type_invariant]
-    spec fn type_inv(self) -> bool{
+    spec fn type_inv(self) -> bool {
         self.lock.cell_id() == self.tracked_perm@.id()
     }
 
@@ -516,7 +508,8 @@ impl<'a, T, G: SpinGuardian, I: ResourceInvariant<T>> SpinLockGuard<'a, T, G, I>
     }
 
     /// Mutably borrows the user-supplied tracked resource.
-    pub proof fn tracked_borrow_mut_resource(tracked &mut self) -> (tracked resource: &mut I::Resource)
+    pub proof fn tracked_borrow_mut_resource(tracked &mut self) -> (tracked resource:
+        &mut I::Resource)
         ensures
             *resource == old(self).resource(),
             final(self).resource() == *final(resource),
@@ -528,6 +521,7 @@ impl<'a, T, G: SpinGuardian, I: ResourceInvariant<T>> SpinLockGuard<'a, T, G, I>
         resource
     }
 }
+
 /*
 impl<T: ?Sized, G: SpinGuardian> AsAtomicModeGuard for SpinLockGuard<'_, T, G> {
     fn as_atomic_mode_guard(&self) -> &dyn crate::task::atomic_mode::InAtomicMode {
@@ -537,9 +531,12 @@ impl<T: ?Sized, G: SpinGuardian> AsAtomicModeGuard for SpinLockGuard<'_, T, G> {
 
 // FIXME: fix when verus attribute syntax supports Tracked.
 #[verus_verify]
-impl<T: /*?Sized*/, G: SpinGuardian, I: ResourceInvariant<T>> Deref
-    for SpinLockGuard<'_, T, G, I>
-{
+impl<
+    T  /*?Sized*/
+    ,
+    G: SpinGuardian,
+    I: ResourceInvariant<T>,
+> Deref for SpinLockGuard<'_, T, G, I> {
     type Target = T;
 
     #[verus_spec(returns self.view())]
@@ -557,11 +554,13 @@ impl<T: /*?Sized*/, G: SpinGuardian, I: ResourceInvariant<T>> Deref
     }
 }
 
-
 #[verus_verify]
-impl<T: /* ?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> DerefMut
-    for SpinLockGuard<'_, T, G, I>
-{
+impl<
+    T  /* ?Sized */
+    ,
+    G: SpinGuardian,
+    I: ResourceInvariant<T>,
+> DerefMut for SpinLockGuard<'_, T, G, I> {
     #[verus_spec(ret =>
         ensures
             final(self).view() == *final(ret),
@@ -569,8 +568,7 @@ impl<T: /* ?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> DerefMut
             final(self).resource() == old(self).resource(),
             final(self).constant() == old(self).constant(),
     )]
-    fn deref_mut(&mut self) -> &mut Self::Target
-    {
+    fn deref_mut(&mut self) -> &mut Self::Target {
         proof!{
             use_type_invariant(&*self);
         }
@@ -578,8 +576,8 @@ impl<T: /* ?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> DerefMut
         self.lock.inner.val.borrow_mut(Tracked(&mut *self.tracked_perm))
     }
 }
-}
 
+} // verus!
 /* impl<T: ?Sized, G: SpinGuardian> Drop for SpinLockGuard<'_, T, G> {
     fn drop(&mut self) {
         // SAFETY: The spin lock is locked.
@@ -587,7 +585,6 @@ impl<T: /* ?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> DerefMut
     }
 }
 */
-
 #[verus_verify]
 impl<'a, T /*:?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> SpinLockGuard<'a, T, G, I> {
     /// VERUS LIMITATION: We implement `drop` and call it manually because Verus's support for `Drop` is incomplete for now.
@@ -611,7 +608,8 @@ impl<'a, T /*:?Sized */, G: SpinGuardian, I: ResourceInvariant<T>> SpinLockGuard
 }
 
 #[verus_verify]
-impl<T: /*?Sized + */fmt::Debug, G: SpinGuardian, I: ResourceInvariant<T>> fmt::Debug
+/* impl<T: ?Sized + fmt::Debug, G: SpinGuardian, I: ResourceInvariant<T>> fmt::Debug */
+impl<T: fmt::Debug, G: SpinGuardian, I: ResourceInvariant<T>> fmt::Debug
     for SpinLockGuard<'_, T, G, I>
 {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {

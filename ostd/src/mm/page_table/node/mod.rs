@@ -35,33 +35,31 @@ use vstd::{atomic::PAtomicU8, cell::pcell_maybe_uninit, prelude::*};
 use vstd_extra::{array_ptr, cast_ptr::*, ghost_tree::*, ownership::*};
 
 use crate::specs::mm::{
-    frame::{mapping::*, meta_owners::*, meta_region_owners::MetaRegionOwners},
+    frame::{mapping::*, meta_owners::*},
     page_table::node::owners::*,
 };
 
-use crate::mm::{
-    frame::meta::{MetaSlot, REF_COUNT_MAX, mapping::meta_to_frame},
-    page_table::*,
-};
+use crate::mm::{frame::meta::mapping::meta_to_frame, page_table::*};
 
 use core::{
     //cell::SyncUnsafeCell,
     marker::PhantomData,
     ops::Deref,
-    sync::atomic::{AtomicU8, Ordering},
+    sync::atomic::{AtomicU8 /* Ordering, */},
 };
 
 pub use self::{
     child::{Child, ChildRef},
     entry::Entry,
 };
-use super::{PageTableConfig, PageTableEntryTrait, nr_subpage_per_huge};
+
+// use super::{PageTableConfig, PageTableEntryTrait, nr_subpage_per_huge};
 use crate::{
     mm::{
-        FrameAllocOptions, Infallible, PagingConstsTrait, PagingLevel, VmReader,
+        FrameAllocOptions, Infallible, /* PagingConstsTrait, PagingLevel, */ VmReader,
         frame::{Frame, FrameRef, meta::AnyFrameMeta},
         paddr_to_vaddr,
-        page_table::{load_pte, store_pte},
+        /* page_table::{load_pte, store_pte}, */
     },
     task::atomic_mode::InAtomicMode,
 };
@@ -84,7 +82,7 @@ pub struct PageTablePageMeta<C: PageTableConfig> {
     pub level: PagingLevel,
     /// The lock for the page table page.
     pub lock: PAtomicU8,
-    pub _phantom: core::marker::PhantomData<C>,
+    pub _phantom: PhantomData<C>,
 }
 
 /// A smart pointer to a page table node.
@@ -119,17 +117,17 @@ unsafe impl<C: PageTableConfig> AnyFrameMeta for PageTablePageMeta<C> {
     open spec fn on_drop_pre(
         &self,
         reader: crate::mm::VmReader<'_, crate::mm::Infallible>,
-        regions: crate::specs::mm::frame::meta_region_owners::MetaRegionOwners,
+        regions: MetaRegionOwners,
         vm_io_owner: crate::specs::mm::io::VmIoOwner,
     ) -> bool {
         &&& reader.inv()
         &&& reader.wf(vm_io_owner)
-        &&& reader.remain() >= crate::specs::arch::PAGE_SIZE
-        &&& reader.cursor.vaddr % core::mem::align_of::<C::E>() == 0
+        &&& reader.remain() >= PAGE_SIZE
+        &&& reader.cursor.vaddr % align_of::<C::E>() == 0
         &&& vm_io_owner.inv()
         &&& vm_io_owner.read_view_initialized()
         &&& regions.inv()
-        &&& Self::child_perms_embedding(regions, vstd::set::Set::empty())
+        &&& Self::child_perms_embedding(regions, Set::empty())
         &&& self.walk_coverage_from_view(reader, vm_io_owner.read_view_of(), regions.slots.dom())
         &&& self.walk_uniqueness_from_view(reader, vm_io_owner.read_view_of())
     }
@@ -143,9 +141,7 @@ unsafe impl<C: PageTableConfig> AnyFrameMeta for PageTablePageMeta<C> {
     fn on_drop(
         &mut self,
         reader: &mut crate::mm::VmReader<'_, crate::mm::Infallible>,
-        Tracked(regions): Tracked<
-            &mut crate::specs::mm::frame::meta_region_owners::MetaRegionOwners,
-        >,
+        Tracked(regions): Tracked<&mut MetaRegionOwners>,
         Tracked(_vm_io_owner): Tracked<&mut crate::specs::mm::io::VmIoOwner>,
     ) {
         let level = self.level;
@@ -155,7 +151,7 @@ unsafe impl<C: PageTableConfig> AnyFrameMeta for PageTablePageMeta<C> {
             0..nr_subpage_per_huge::<C>()
         };
 
-        reader.skip_in_place(range.start * core::mem::size_of::<C::E>());
+        reader.skip_in_place(range.start * size_of::<C::E>());
 
         for _ in range {
             // Non-atomic read is OK because we have mutable access.
@@ -301,7 +297,6 @@ impl<C: PageTableConfig> PageTableNode<C> {
             mm::page_prop::CachePolicy,
         };
 
-        #[cfg(feature = "allow_panic")]
         assert_eq!(self.level(), C::NR_LEVELS);
 
         let last_activated_paddr = current_page_table_paddr();
@@ -444,7 +439,9 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
             owner.relate_guard(*res.node),
     )]
     pub fn entry<'a>(&'a mut self, idx: usize) -> Entry<'a, 'rcu, C> {
-        #[cfg(feature = "allow_panic")]
+        proof {
+            C::lemma_paging_consts_properties();
+        }
         assert!(idx < nr_subpage_per_huge::<C>());
         // SAFETY: The index is within the bound. `Entry::new_at` returns an
         // entry whose node is the guard value we were handed.
@@ -648,7 +645,7 @@ impl<C: PageTableConfig> PageTablePageMeta<C> {
     /// `pod_bytes(v) == read_view.read_bytes(...)` (strengthened ensures)
     /// and the checked byte-decoding model.
     pub open spec fn walk_pte_at_view(view: crate::specs::mm::virt_mem::MemView, c: usize) -> C::E {
-        ostd_pod::decode_pod::<C::E>(view.read_bytes(c, core::mem::size_of::<C::E>()))
+        ostd_pod::decode_pod::<C::E>(view.read_bytes(c, size_of::<C::E>()))
     }
 
     /// Single-cursor projection of [`walk_coverage_from_view`]. Extracting
@@ -658,7 +655,7 @@ impl<C: PageTableConfig> PageTablePageMeta<C> {
     pub open spec fn walk_coverage_at(
         self,
         view: crate::specs::mm::virt_mem::MemView,
-        dom: vstd::set::Set<int>,
+        dom: Set<int>,
         c: usize,
     ) -> bool {
         let pte = Self::walk_pte_at_view(view, c);
@@ -670,14 +667,14 @@ impl<C: PageTableConfig> PageTablePageMeta<C> {
         self,
         reader: crate::mm::VmReader<'_, crate::mm::Infallible>,
         view: crate::specs::mm::virt_mem::MemView,
-        dom: vstd::set::Set<int>,
+        dom: Set<int>,
         c: usize,
     )
         requires
             self.walk_coverage_from_view(reader, view, dom),
             reader.cursor.vaddr <= c,
-            c + core::mem::size_of::<C::E>() <= reader.cursor.vaddr + reader.remain(),
-            (c - reader.cursor.vaddr) % core::mem::size_of::<C::E>() as int == 0,
+            c + size_of::<C::E>() <= reader.cursor.vaddr + reader.remain(),
+            (c - reader.cursor.vaddr) % size_of::<C::E>() as int == 0,
         ensures
             self.walk_coverage_at(view, dom, c),
     {
@@ -692,13 +689,12 @@ impl<C: PageTableConfig> PageTablePageMeta<C> {
         self,
         reader: crate::mm::VmReader<'_, crate::mm::Infallible>,
         view: crate::specs::mm::virt_mem::MemView,
-        dom: vstd::set::Set<int>,
+        dom: Set<int>,
     ) -> bool {
         forall|c: usize|
             #![trigger Self::walk_pte_at_view(view, c)]
-            reader.cursor.vaddr <= c && c + core::mem::size_of::<C::E>() <= reader.cursor.vaddr
-                + reader.remain() && (c - reader.cursor.vaddr) % core::mem::size_of::<C::E>() as int
-                == 0 ==> {
+            reader.cursor.vaddr <= c && c + size_of::<C::E>() <= reader.cursor.vaddr
+                + reader.remain() && (c - reader.cursor.vaddr) % size_of::<C::E>() as int == 0 ==> {
                 let pte = Self::walk_pte_at_view(view, c);
                 pte.is_present() && !pte.is_last(self.level) ==> dom.contains(
                     frame_to_index(pte.paddr()),
@@ -715,12 +711,11 @@ impl<C: PageTableConfig> PageTablePageMeta<C> {
     ) -> bool {
         forall|c1: usize, c2: usize|
             #![trigger Self::walk_pte_at_view(view, c1), Self::walk_pte_at_view(view, c2)]
-            reader.cursor.vaddr <= c1 && c1 + core::mem::size_of::<C::E>() <= reader.cursor.vaddr
-                + reader.remain() && (c1 - reader.cursor.vaddr) % core::mem::size_of::<
-                C::E,
-            >() as int == 0 && reader.cursor.vaddr <= c2 && c2 + core::mem::size_of::<C::E>()
-                <= reader.cursor.vaddr + reader.remain() && (c2 - reader.cursor.vaddr)
-                % core::mem::size_of::<C::E>() as int == 0 && c1 != c2 ==> {
+            reader.cursor.vaddr <= c1 && c1 + size_of::<C::E>() <= reader.cursor.vaddr
+                + reader.remain() && (c1 - reader.cursor.vaddr) % size_of::<C::E>() as int == 0
+                && reader.cursor.vaddr <= c2 && c2 + size_of::<C::E>() <= reader.cursor.vaddr
+                + reader.remain() && (c2 - reader.cursor.vaddr) % size_of::<C::E>() as int == 0
+                && c1 != c2 ==> {
                 let pte1 = Self::walk_pte_at_view(view, c1);
                 let pte2 = Self::walk_pte_at_view(view, c2);
                 pte1.is_present() && !pte1.is_last(self.level) && pte2.is_present()
@@ -732,11 +727,8 @@ impl<C: PageTableConfig> PageTablePageMeta<C> {
     /// has a slot perm matching the shape `from_raw` + `VerifiedDrop::drop`
     /// expect (init, alignment, refcount within bounds, last-reference
     /// shape when refcount == 1).
-    pub open spec fn child_perms_embedding(
-        regions: crate::specs::mm::frame::meta_region_owners::MetaRegionOwners,
-        excluded: vstd::set::Set<int>,
-    ) -> bool {
-        forall|paddr: crate::mm::Paddr|
+    pub open spec fn child_perms_embedding(regions: MetaRegionOwners, excluded: Set<int>) -> bool {
+        forall|paddr: Paddr|
             #![trigger regions.slot_owner(paddr)]
             regions.slots.dom().contains(frame_to_index(paddr)) && !excluded.contains(
                 frame_to_index(paddr),

@@ -8,15 +8,21 @@
 //! Reference: <https://wiki.osdev.org/Programmable_Interval_Timer>
 //!
 
+use vstd::prelude::*;
+
+use crate::io::PortWriteSequence;
+
 use crate::{
     arch::{
         device::io_port::WriteOnlyAccess,
-        kernel::{IRQ_CHIP, MappedIrqLine},
-        timer::TIMER_FREQ,
+        /* irq::{IRQ_CHIP, MappedIrqLine}, */
     },
     io::{IoPort, sensitive_io_port},
-    trap::irq::IrqLine,
+    /* irq::IrqLine, */
+    timer::TIMER_FREQ,
 };
+
+verus! {
 
 /// PIT Operating Mode.
 ///
@@ -26,7 +32,7 @@ use crate::{
 /// Note that if IOAPIC is used to manage interrupts and square wave mode is enabled, the frequency at which
 /// clock interrupts are generated is `Frequency/2`.
 #[repr(u8)]
-pub enum OperatingMode {
+pub(in crate::arch) enum OperatingMode {
     /// Triggers an interrupt (only on channel 0) when the counter is terminated (1 -> 0).
     /// The data port needs to be reset before the next interrupt.
     /// ```text,ignore
@@ -134,6 +140,19 @@ enum Channel {
     ReadBackCommand = 0b11,
 }
 
+pub(in crate::arch) open spec fn init_writes(operating_mode: OperatingMode) -> Seq<(u16, u8)> {
+    let command: u8 = match operating_mode {
+        OperatingMode::InterruptOnTerminalCount => 0x30,
+        OperatingMode::OneShotHardwareRetriggerable => 0x32,
+        OperatingMode::RateGenerator => 0x34,
+        OperatingMode::SquareWaveGenerator => 0x36,
+        OperatingMode::SoftwareTriggeredStrobe => 0x38,
+        OperatingMode::HardwareTriggeredStrobe => 0x3A,
+    };
+    seq![(0x43, command), (0x40, 0xA9), (0x40, 0x04)]
+}
+
+} // verus!
 sensitive_io_port! {
     unsafe {
         /// The output from PIT channel 0 is connected to the PIC chip and generate "IRQ 0".
@@ -164,12 +183,25 @@ sensitive_io_port! {
     }
 }
 
+crate::const_assert!(MODE_COMMAND_PORT.port() == 0x43 && CHANNEL0_PORT.port() == 0x40);
+
+#[verus_verify]
 const TIMER_RATE: u32 = 1193182;
 const TIMER_INTERRUPT: u8 = 0; // ISA interrupt.
 
-pub(crate) fn init(operating_mode: OperatingMode) {
+#[verus_spec(
+    with Tracked(remaining): Tracked<&mut PortWriteSequence<u8>>,
+    requires init_writes(operating_mode).is_prefix_of(old(remaining)@),
+    ensures old(remaining)@ == init_writes(operating_mode) + final(remaining)@,
+)]
+pub(in crate::arch) fn init(operating_mode: OperatingMode) {
     // Set PIT mode
     // Bit 0 is BCD/binary mode, which is always set to binary mode(value: 0)
+    proof! {
+        assert(forall|mode: u8| mode <= 5 ==>
+            #[trigger] ((mode << 1u8) | (3u8 << 4u8) | (0u8 << 6u8)) == ((0x30 + mode * 2) as u8)) by (bit_vector);
+    }
+    #[verus_spec(with Tracked(Some(remaining)))]
     MODE_COMMAND_PORT.write(
         ((operating_mode as u8) << 1)
             | ((AccessMode::LowAndHighByte as u8) << 4)
@@ -178,15 +210,23 @@ pub(crate) fn init(operating_mode: OperatingMode) {
 
     // Set timer frequency
     const CYCLE: u32 = TIMER_RATE / TIMER_FREQ as u32;
+    proof! {
+        assert(TIMER_FREQ == 1000 && CYCLE == 1193 && (CYCLE & 0xFF) == 0xA9 && (CYCLE >> 8) == 0x04) by (compute);
+    }
+    #[verus_spec(with Tracked(Some(remaining)))]
     CHANNEL0_PORT.write((CYCLE & 0xFF) as _);
+    #[verus_spec(with Tracked(Some(remaining)))]
     CHANNEL0_PORT.write((CYCLE >> 8) as _);
+    proof! { assert(old(remaining)@ =~= init_writes(operating_mode) + remaining@); }
 }
 
+/*
 /// Enables the interrupt line that is connected to the PIT.
-pub(crate) fn enable_interrupt(irq_line: IrqLine) -> MappedIrqLine {
+pub(in crate::arch) fn enable_interrupt(irq_line: IrqLine) -> MappedIrqLine {
     IRQ_CHIP
         .get()
         .unwrap()
         .map_isa_pin_to(irq_line, TIMER_INTERRUPT)
         .unwrap()
 }
+*/

@@ -1,29 +1,18 @@
 use vstd::{arithmetic::div_mod::lemma_mod_add_multiples_vanish, prelude::*};
-use vstd_extra::{
-    arithmetic::{lemma_nat_align_down_sound, lemma_nat_align_down_within_block, nat_align_down},
-    ghost_tree::*,
-    ownership::*,
-};
+use vstd_extra::{ghost_tree::*, ownership::*};
 
-use crate::specs::{
-    arch::NR_ENTRIES,
-    mm::{
-        frame::mapping::meta_to_index,
-        page_table::{
-            cursor::{
-                owners::*,
-                page_size_lemmas::{lemma_page_size_ge_base, lemma_page_size_monotone},
-            },
-            node::EntryOwner,
-            owners::*,
-            vaddr_range_proofs::lemma_page_table_managed_index_bounds,
-            *,
-        },
+use crate::specs::mm::{
+    frame::mapping::meta_to_index,
+    page_table::{
+        cursor::{owners::*, page_size_lemmas::lemma_page_size_monotone},
+        owners::*,
+        vaddr_range_proofs::lemma_page_table_managed_index_bounds,
         *,
     },
+    *,
 };
 
-use crate::mm::{Paddr, PagingConstsTrait, PagingLevel, Vaddr, page_size, page_size_spec, page_table::*};
+use crate::mm::{Paddr, page_size_spec, page_table::*};
 use core::ops::Range;
 
 verus! {
@@ -210,7 +199,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
 
         // subtree(l) == NR * (subtree(lm1) + 1) (from def of max_steps_subtree, l > 1).
         // subtree(lm1) * (NR - new_child.idx) <= subtree(lm1) * NR < subtree(l).
-        vstd::arithmetic::mul::lemma_mul_inequality(
+        lemma_mul_inequality(
             (NR_ENTRIES - new_child.idx) as int,
             NR_ENTRIES as int,
             Self::max_steps_subtree(lm1) as int,
@@ -220,7 +209,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             NR_ENTRIES - new_child.idx - 1,
             1,
         );
-        vstd::arithmetic::mul::lemma_mul_is_commutative(
+        lemma_mul_is_commutative(
             (NR_ENTRIES - new_child.idx) as int,
             Self::max_steps_subtree(lm1) as int,
         );

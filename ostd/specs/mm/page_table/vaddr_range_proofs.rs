@@ -8,18 +8,12 @@
 use vstd::{
     arithmetic::{
         div_mod::{lemma_mod_bound, lemma_mod_breakdown, lemma_mod_decreases},
-        power2::{lemma_pow2_adds, lemma_pow2_pos, lemma_pow2_strictly_increases, pow2},
+        power2::{lemma_pow2_adds, lemma_pow2_strictly_increases},
     },
     prelude::*,
 };
-use vstd_extra::{arithmetic::nat_align_down, external::ilog2::lemma_usize_ilog2_to32};
 
 use crate::specs::mm::page_table::*;
-
-use crate::mm::{
-    PagingConstsTrait, PagingLevel, Vaddr, nr_subpage_per_huge, page_size,
-    page_table::PageTableConfig,
-};
 
 verus! {
 
@@ -48,17 +42,11 @@ pub proof fn lemma_leading_bits_properties<C: PageTableConfig>()
     lemma_pow2_adds((usize::BITS - bits) as nat, bits);
     lemma_pow2_adds((width - bits) as nat, bits);
     lemma_pow2_pos((width - bits) as nat);
-    vstd::arithmetic::power2::lemma_pow2_strictly_increases(
-        (width - bits) as nat,
-        (usize::BITS - bits) as nat,
-    );
+    lemma_pow2_strictly_increases((width - bits) as nat, (usize::BITS - bits) as nat);
     vstd::layout::unsigned_int_max_values();
     if bits < usize::BITS {
         if bits > 0 {
-            vstd::arithmetic::power2::lemma_pow2_strictly_increases(
-                (usize::BITS - bits) as nat,
-                usize::BITS as nat,
-            );
+            lemma_pow2_strictly_increases((usize::BITS - bits) as nat, usize::BITS as nat);
         }
     }
     assert((pow2((usize::BITS - bits) as nat) - pow2((width - bits) as nat)) * pow2(bits) == pow2(
@@ -214,7 +202,7 @@ pub proof fn lemma_pt_va_range_start_shift_facts<C: PageTableConfig>(
     ;
 
     if aw < 64 {
-        vstd::arithmetic::power2::lemma_pow2_strictly_increases(aw, 64);
+        lemma_pow2_strictly_increases(aw, 64);
     }
 }
 

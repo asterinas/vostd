@@ -6,8 +6,7 @@ verus! {
 /// Rust 1.100.0, library/core/src/convert/mod.rs: AsMut<[T]> for [T]
 /// returns `self`. The reborrow preserves the entire slice on return and
 /// propagates all subsequent mutations back to the receiver without panicking.
-pub assume_specification<T>[ <[T] as core::convert::AsMut<[T]>>::as_mut ](slice: &mut [T]) -> (ret:
-    &mut [T])
+pub assume_specification<T>[ <[T] as AsMut<[T]>>::as_mut ](slice: &mut [T]) -> (ret: &mut [T])
     ensures
         ret@ == old(slice)@,
         final(slice)@ == final(ret)@,

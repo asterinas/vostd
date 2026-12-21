@@ -10,7 +10,8 @@ mod view;
 use vstd::{
     arithmetic::{
         div_mod::{
-            lemma_div_denominator, lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse,
+            lemma_add_mod_noop, lemma_div_denominator, lemma_fundamental_div_mod,
+            lemma_fundamental_div_mod_converse, lemma_mod_mod, lemma_mod_multiples_basic,
         },
         mul::{lemma_mul_inequality, lemma_mul_is_commutative},
         power2::{lemma_pow2_pos, pow2},
@@ -19,14 +20,12 @@ use vstd::{
     prelude::*,
     std_specs::range::RangeInclusiveView,
 };
-use vstd_extra::{
-    arithmetic::*, external::ilog2::lemma_usize_is_pow2_is_ilog2_pow2, ownership::*, prelude::*,
-};
+use vstd_extra::{arithmetic::*, ownership::*, prelude::*};
 
 use crate::specs::arch::*;
 
 use crate::mm::{
-    PagingConsts, PagingConstsTrait, PagingLevel, Vaddr, kspace::KernelPtConfig,
+    Paddr, PagingConsts, PagingConstsTrait, PagingLevel, Vaddr, kspace::KernelPtConfig,
     nr_subpage_per_huge, page_size, page_table::PageTableConfig, vm_space::UserPtConfig,
 };
 use align_ext::AlignExt;
@@ -37,6 +36,47 @@ pub use owners::*;
 pub use view::*;
 
 verus! {
+
+/// The level, alignment and physical extent of a leaf mapping fit the page table.
+pub open spec fn valid_page_range<C: PagingConstsTrait>(paddr: Paddr, level: PagingLevel) -> bool {
+    &&& 1 <= level <= C::NR_LEVELS
+    &&& valid_arch_paddr(paddr)
+    &&& paddr % page_size::<C>(level) == 0
+    &&& paddr + page_size::<C>(level) <= CurrentArch::ARCH_MAX_PADDR
+}
+
+/// Splitting a valid leaf produces aligned child ranges within the physical address bound.
+pub proof fn lemma_split_leaf_range<C: PagingConstsTrait>(pa: Paddr, level: PagingLevel, idx: usize)
+    requires
+        valid_page_range::<C>(pa, level),
+        level > 1,
+        idx < NR_ENTRIES,
+    ensures
+        ({
+            let child_level = (level - 1) as PagingLevel;
+            let child_pa = pa + idx * page_size::<C>(child_level);
+            &&& child_pa < CurrentArch::ARCH_MAX_PADDR
+            &&& valid_page_range::<C>(child_pa as Paddr, child_level)
+        }),
+{
+    C::lemma_paging_consts_properties();
+    let child_level = (level - 1) as PagingLevel;
+    let size = page_size::<C>(child_level) as int;
+    lemma_page_size_spec_values::<C>();
+    lemma_page_size_next::<C>(child_level);
+    assert(idx * size + size <= NR_ENTRIES * size) by (nonlinear_arith)
+        requires
+            idx < NR_ENTRIES,
+            size > 0,
+    ;
+    let child_pa = (pa + idx * size) as Paddr;
+    lemma_va_align_page_size::<C>(pa, child_level);
+    lemma_mod_multiples_basic(idx as int, size);
+    lemma_add_mod_noop(pa as int, idx * size, size);
+    assert(child_pa as int % size == 0);
+    lemma_page_size_div_mul_eq::<C>(child_level);
+    lemma_mod_mod(child_pa as int, C::BASE_PAGE_SIZE as int, size / C::BASE_PAGE_SIZE as int);
+}
 
 /// Number of virtual-address bits used to select an entry within one page-table node.
 #[verifier::inline]
@@ -220,7 +260,7 @@ pub proof fn lemma_aligned_indices_zero<C: PagingConstsTrait>(va: Vaddr, level: 
         lemma_page_size_next::<C>(lower);
         let size = page_size::<C>(lower) as int;
         let fanout = nr_subpage_per_huge::<C>() as int;
-        vstd::arithmetic::div_mod::lemma_mod_mod(va as int, size, fanout);
+        lemma_mod_mod(va as int, size, fanout);
         lemma_pte_index_spec_is_div_mod::<C>(va, lower);
         vstd::arithmetic::div_mod::lemma_mod_breakdown(va as int, size, fanout);
         vstd::arithmetic::div_mod::lemma_mod_bound(va as int / size, fanout);
@@ -247,21 +287,14 @@ pub proof fn lemma_aligned_vaddr_slack<C: PagingConstsTrait>(va: Vaddr, level: P
 {
     lemma_page_size_is_pow2_pte_index_bit_offset::<C>(level);
     let size = page_size::<C>(level);
-    vstd::bits::lemma_usize_low_bits_mask_is_mod(
-        usize::MAX,
-        pte_index_bit_offset_spec::<C>(level) as nat,
-    );
+    lemma_usize_low_bits_mask_is_mod(usize::MAX, pte_index_bit_offset_spec::<C>(level) as nat);
     vstd::bits::lemma_low_bits_mask_values();
     assert(usize::MAX & ((size - 1) as usize) == (size - 1) as usize) by (bit_vector);
     assert(usize::MAX % size == size - 1);
     lemma_fundamental_div_mod(va as int, size as int);
     lemma_fundamental_div_mod(usize::MAX as int, size as int);
     vstd::arithmetic::div_mod::lemma_div_is_ordered(va as int, usize::MAX as int, size as int);
-    vstd::arithmetic::mul::lemma_mul_inequality(
-        va as int / size as int,
-        usize::MAX as int / size as int,
-        size as int,
-    );
+    lemma_mul_inequality(va as int / size as int, usize::MAX as int / size as int, size as int);
     assert(va + size <= usize::MAX + 1) by (nonlinear_arith)
         requires
             va == (size as int) * (va as int / size as int),
@@ -421,7 +454,7 @@ pub proof fn lemma_vaddr_leading_part_is_align_down<C: PagingConstsTrait>(va: Va
     lemma_page_size_is_pow2_pte_index_bit_offset::<C>(level);
     lemma_usize_shr_is_div(va, nr_page_table_coverage_bits_spec::<C>());
     lemma_fundamental_div_mod(va as int, page_size::<C>(level) as int);
-    vstd::arithmetic::mul::lemma_mul_is_commutative(
+    lemma_mul_is_commutative(
         page_size::<C>(level) as int,
         (va >> nr_page_table_coverage_bits_spec::<C>()) as int,
     );
@@ -529,7 +562,7 @@ pub proof fn lemma_inc_slot_indices<C: PagingConstsTrait>(va: Vaddr, level: Pagi
     lemma_same_node_vaddr_leading_part_match::<C>(va, next, start, level);
     lemma_page_size_divides::<C>(1, level);
     lemma_page_size_base::<C>();
-    vstd::arithmetic::div_mod::lemma_add_mod_noop(va as int, size, C::BASE_PAGE_SIZE as int);
+    lemma_add_mod_noop(va as int, size, C::BASE_PAGE_SIZE as int);
     vstd::arithmetic::div_mod::lemma_mod_twice(va as int, C::BASE_PAGE_SIZE as int);
     assert(next % C::BASE_PAGE_SIZE == va % C::BASE_PAGE_SIZE);
     assert forall|i: PagingLevel| 1 <= i < level implies #[trigger] pte_index_spec::<C>(next, i)
@@ -540,11 +573,11 @@ pub proof fn lemma_inc_slot_indices<C: PagingConstsTrait>(va: Vaddr, level: Pagi
         lemma_page_size_next::<C>(lower);
         let small = page_size::<C>(lower) as int;
         let block = page_size::<C>(parent) as int;
-        vstd::arithmetic::div_mod::lemma_add_mod_noop(va as int, size, block);
+        lemma_add_mod_noop(va as int, size, block);
         vstd::arithmetic::div_mod::lemma_mod_twice(va as int, block);
         assert(next as int % block == va as int % block);
-        vstd::arithmetic::div_mod::lemma_mod_mod(va as int, small, fanout);
-        vstd::arithmetic::div_mod::lemma_mod_mod(next as int, small, fanout);
+        lemma_mod_mod(va as int, small, fanout);
+        lemma_mod_mod(next as int, small, fanout);
         vstd::arithmetic::div_mod::lemma_mod_breakdown(va as int, small, fanout);
         vstd::arithmetic::div_mod::lemma_mod_breakdown(next as int, small, fanout);
         lemma_pte_index_spec_is_div_mod::<C>(va, lower);

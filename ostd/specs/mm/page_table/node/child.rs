@@ -1,15 +1,11 @@
 use vstd::prelude::*;
 use vstd_extra::ownership::*;
 
-use crate::specs::mm::frame::{
-    mapping::{frame_to_index, meta_to_index},
-    meta_owners::FracMetadataPerm,
-    meta_region_owners::MetaRegionOwners,
-};
+use crate::specs::mm::frame::{mapping::meta_to_index, meta_owners::FracMetadataPerm};
 
 use crate::arch::mm::PagingConsts;
 use crate::mm::{
-    Paddr, PagingConstsTrait, PagingLevel, Vaddr, frame::*, page_prop::PageProperty, page_table::*,
+    Paddr, PagingConstsTrait, Vaddr, frame::*, page_prop::PageProperty, page_table::*,
 };
 
 verus! {

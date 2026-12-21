@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::{prelude::*, std_specs::convert::FromSpecImpl};
 
-use crate::arch::timer::TIMER_FREQ;
+use super::TIMER_FREQ;
 use core::{
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,

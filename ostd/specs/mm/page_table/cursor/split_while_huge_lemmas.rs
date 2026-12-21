@@ -3,12 +3,10 @@ use vstd_extra::{arithmetic::*, ghost_tree::*, ownership::*};
 
 use crate::specs::{
     arch::*,
-    mm::page_table::{cursor::owners::*, owners::PageTableOwner, *},
+    mm::page_table::{cursor::owners::*, *},
 };
 
-use crate::mm::{
-    Paddr, PagingConstsTrait, PagingLevel, Vaddr, page_prop::PageProperty, page_size, page_table::*,
-};
+use crate::mm::{Vaddr, page_prop::PageProperty, page_table::*};
 
 verus! {
 
@@ -20,7 +18,7 @@ impl<C: PageTableConfig> CursorView<C> {
             m.inv(),
             new_size > 0,
             m.page_size % new_size == 0,
-            set![4096usize, 2097152, 1073741824].contains(new_size),
+            Mapping::valid_page_size(new_size),
             m.va_range.start % new_size as int == 0,
             0 <= k < m.page_size as int / new_size as int,
         ensures
@@ -33,17 +31,17 @@ impl<C: PageTableConfig> CursorView<C> {
         let count = ps / ns;
         let sub = Self::split_index(m, new_size, k as usize);
 
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(ps, ns);
+        lemma_fundamental_div_mod(ps, ns);
         assert(ps == count * ns) by {
-            vstd::arithmetic::mul::lemma_mul_is_commutative(ns, count);
+            lemma_mul_is_commutative(ns, count);
         };
-        vstd::arithmetic::mul::lemma_mul_inequality(k + 1, count, ns);
-        vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(ns, k, 1);
+        lemma_mul_inequality(k + 1, count, ns);
+        lemma_mul_is_distributive_add_other_way(ns, k, 1);
 
-        vstd::arithmetic::div_mod::lemma_mod_mod(m.pa_range.start as int, ns, count);
+        lemma_mod_mod(m.pa_range.start as int, ns, count);
         assert((m.pa_range.start as int) % ns == 0);
-        vstd::arithmetic::div_mod::lemma_mod_multiples_basic(k, ns);
-        vstd::arithmetic::div_mod::lemma_mod_multiples_basic(k + 1, ns);
+        lemma_mod_multiples_basic(k, ns);
+        lemma_mod_multiples_basic(k + 1, ns);
         vstd_extra::arithmetic::lemma_mod_0_add(m.pa_range.start as int, k * ns, ns);
         vstd_extra::arithmetic::lemma_mod_0_add(m.pa_range.start as int, (k + 1) * ns, ns);
         vstd_extra::arithmetic::lemma_mod_0_add(m.va_range.start, k * ns, ns);
@@ -73,16 +71,12 @@ impl<C: PageTableConfig> CursorView<C> {
 
         let diff: int = cur_va - m.va_range.start;
         let ki: int = diff / new_size as int;
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(diff, new_size as int);
+        lemma_fundamental_div_mod(diff, new_size as int);
 
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(ps as int, new_size as int);
+        lemma_fundamental_div_mod(ps as int, new_size as int);
         assert(ki < ps as int / new_size as int) by {
             if ki >= ps as int / new_size as int {
-                vstd::arithmetic::mul::lemma_mul_inequality(
-                    ps as int / new_size as int,
-                    ki,
-                    new_size as int,
-                );
+                lemma_mul_inequality(ps as int / new_size as int, ki, new_size as int);
             }
         };
 
@@ -90,11 +84,7 @@ impl<C: PageTableConfig> CursorView<C> {
 
         assert(ki * new_size >= 0);
         assert((ki + 1) * new_size <= ps) by {
-            vstd::arithmetic::mul::lemma_mul_inequality(
-                ki + 1,
-                ps as int / new_size as int,
-                new_size as int,
-            );
+            lemma_mul_inequality(ki + 1, ps as int / new_size as int, new_size as int);
         };
 
         vstd::arithmetic::mul::lemma_mul_is_distributive_add(new_size as int, ki, 1 as int);
@@ -173,7 +163,7 @@ impl<C: PageTableConfig> CursorView<C> {
             new_size > 0,
             v.query_mapping().page_size > new_size,
             v.query_mapping().page_size % new_size == 0,
-            set![4096usize, 2097152, 1073741824].contains(new_size),
+            Mapping::valid_page_size(new_size),
         ensures
             v.split_if_mapped_huge_spec(new_size).inv(),
     {
@@ -186,8 +176,8 @@ impl<C: PageTableConfig> CursorView<C> {
         // Establish that m is in v.mappings and covers cur_va.
         v.lemma_query_mapping();
         assert(m.va_range.start % new_size as int == 0) by {
-            vstd::arithmetic::mul::lemma_mul_is_commutative(count, ns);
-            vstd::arithmetic::div_mod::lemma_mod_mod(m.va_range.start as int, ns, count);
+            lemma_mul_is_commutative(count, ns);
+            lemma_mod_mod(m.va_range.start as int, ns, count);
         };
 
         let domain = Set::<int>::range(0int, count);
@@ -238,11 +228,7 @@ impl<C: PageTableConfig> CursorView<C> {
                 // Establish m.inv() first.
                 self.lemma_query_mapping();
                 // new_size is a valid page size (case split on m.page_size).
-                assert(set![4096usize, 2097152, 1073741824].contains(new_size)) by {
-                    if m.page_size != 2097152 && m.page_size != 1073741824 {
-                        assert(false);
-                    }
-                };
+                m.lemma_split_page_size();
                 Self::split_if_mapped_huge_spec_preserves_inv(self, new_size);
 
                 Self::split_if_mapped_huge_spec_decreases_page_size(self, new_size);
@@ -272,11 +258,7 @@ impl<C: PageTableConfig> CursorView<C> {
                 let new_self = self.split_if_mapped_huge_spec(new_size);
                 // Establish m.inv() and call preserves_inv.
                 self.lemma_query_mapping();
-                assert(set![4096usize, 2097152, 1073741824].contains(new_size)) by {
-                    if m.page_size != 2097152 && m.page_size != 1073741824 {
-                        assert(false);
-                    }
-                };
+                m.lemma_split_page_size();
                 Self::split_if_mapped_huge_spec_preserves_inv(self, new_size);
                 Self::split_if_mapped_huge_spec_decreases_page_size(self, new_size);
                 new_self.lemma_split_while_huge_preserves_inv(size);
@@ -310,14 +292,7 @@ impl<C: PageTableConfig> CursorView<C> {
         }
         let new_size = m.page_size / NR_ENTRIES;
         self.lemma_query_mapping();
-        assert(set![4096usize, 2097152, 1073741824].contains(new_size) && m.page_size % new_size
-            == 0) by {
-            if m.page_size == 2097152 {
-                assert(2097152usize % (2097152usize / 512usize) == 0) by (compute_only);
-            } else {
-                assert(1073741824usize % (1073741824usize / 512usize) == 0) by (compute_only);
-            }
-        };
+        m.lemma_split_page_size();
         Self::split_if_mapped_huge_spec_preserves_inv(self, new_size);
         Self::split_if_mapped_huge_spec_decreases_page_size(self, new_size);
         self.split_if_mapped_huge_spec(new_size).lemma_split_while_huge_compose(s1, s2);
@@ -339,7 +314,7 @@ impl<C: PageTableConfig> CursorView<C> {
             self.query_mapping().page_size > size,
             self.query_mapping().page_size / NR_ENTRIES == size,
             self.query_mapping().page_size % size == 0,
-            set![4096usize, 2097152, 1073741824].contains(size),
+            Mapping::valid_page_size(size),
         ensures
             self.split_while_huge(size).mappings == self.split_if_mapped_huge_spec(size).mappings,
     {
@@ -388,11 +363,7 @@ impl<C: PageTableConfig> CursorView<C> {
                 // Establish m covers cur_va.
                 self.lemma_query_mapping();
                 // m2 != m and disjoint va_ranges (non-overlap invariant).
-                assert(set![4096usize, 2097152, 1073741824].contains(new_size)) by {
-                    if m.page_size != 2097152 && m.page_size != 1073741824 {
-                        assert(false);
-                    }
-                };
+                m.lemma_split_page_size();
                 let new_self = self.split_if_mapped_huge_spec(new_size);
                 Self::split_if_mapped_huge_spec_preserves_inv(self, new_size);
                 Self::split_if_mapped_huge_spec_decreases_page_size(self, new_size);
@@ -441,11 +412,11 @@ impl<C: PageTableConfig> CursorView<C> {
             let k = choose|k: int|
                 0 <= k < count && #[trigger] Self::split_index(qm, new_size, k as usize) == e;
 
-            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(ps as int, ns);
+            lemma_fundamental_div_mod(ps as int, ns);
             vstd::arithmetic::div_mod::lemma_div_nonincreasing(ps as int, ns);
-            vstd::arithmetic::mul::lemma_mul_is_commutative(ns, count);
+            lemma_mul_is_commutative(ns, count);
 
-            vstd::arithmetic::mul::lemma_mul_inequality(k + 1, count, ns);
+            lemma_mul_inequality(k + 1, count, ns);
             lemma_mul_is_distributive_add_other_way(ns, k, 1);
         }
     }
@@ -478,11 +449,7 @@ impl<C: PageTableConfig> CursorView<C> {
                 assert(self.mappings.filter(
                     |m2: Mapping| m2.va_range.start <= self.cur_va < m2.va_range.end,
                 ).contains(qm));
-                assert(set![4096usize, 2097152, 1073741824].contains(new_size)) by {
-                    if qm.page_size != 2097152 && qm.page_size != 1073741824 {
-                        assert(false);
-                    }
-                };
+                qm.lemma_split_page_size();
                 Self::split_if_mapped_huge_spec_preserves_inv(self, new_size);
                 Self::split_if_mapped_huge_spec_decreases_page_size(self, new_size);
 
@@ -574,21 +541,7 @@ impl<C: PageTableConfig> CursorView<C> {
         // Standard scaffolding: m ∈ self.mappings, m covers cur_va, m.inv().
         self.lemma_query_mapping();
 
-        assert(set![4096usize, 2097152, 1073741824].contains(new_size)) by {
-            if m.page_size == 2097152 {
-            } else if m.page_size == 1073741824 {
-            } else {
-                assert(false);
-            }
-        };
-        assert(m.page_size % new_size == 0) by {
-            assert(2097152usize % (2097152usize / 512usize) == 0) by (compute_only);
-            assert(1073741824usize % (1073741824usize / 512usize) == 0) by (compute_only);
-        };
-        assert(m.page_size > new_size) by {
-            assert(2097152usize > 2097152usize / 512usize) by (compute_only);
-            assert(1073741824usize > 1073741824usize / 512usize) by (compute_only);
-        };
+        m.lemma_split_page_size();
         Self::split_if_mapped_huge_spec_preserves_inv(self, new_size);
         Self::split_if_mapped_huge_spec_decreases_page_size(self, new_size);
         let new_self = self.split_if_mapped_huge_spec(new_size);
@@ -715,7 +668,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
         let f = old_view.mappings.filter(
             |m2: Mapping| m2.va_range.start <= old_view.cur_va < m2.va_range.end,
         );
-        crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_page_size_spec_values::<C>();
+        lemma_page_size_spec_values::<C>();
         old_view.split_while_huge_one_step(ps);
         old_view.lemma_split_while_huge_preserves_cur_va(ps);
     }

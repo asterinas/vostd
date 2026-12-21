@@ -21,7 +21,7 @@ use super::Paddr;
 
 verus! {
 
-pub tracked struct DmaMappingSetOwner {}
+pub(crate) tracked struct DmaMappingSetOwner {}
 
 // This empty owner carries no subjective weak-memory observations.
 #[cfg(feature = "irc11")]
@@ -29,7 +29,7 @@ unsafe impl Objective for DmaMappingSetOwner {
 
 }
 
-pub ghost struct DmaMappingSetInvariant;
+pub(crate) ghost struct DmaMappingSetInvariant;
 
 impl SimpleResourceInvariant<
     SpinLock<BTreeSet<Paddr>, PreemptDisabled>,

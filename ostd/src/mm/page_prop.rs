@@ -104,6 +104,7 @@ pub enum CachePolicy {
 }
 
 bitflags! {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     /// Page protection permissions and access status.
     pub struct PageFlags: u8 {
         /// Readable.
@@ -134,6 +135,7 @@ bitflags! {
 }
 
 bitflags! {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     /// Page property that are only accessible in OSTD.
     pub struct PrivilegedPageFlags: u8 {
         /// Accessible from user mode.

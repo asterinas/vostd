@@ -769,7 +769,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
             old(self).lists[id].list.len() > 0 ==> res is Some,
     {
         if self.lists[id].list.len() == 0 {
-            Option::None
+            None
         } else {
             let tracked mut owner = self.lists.tracked_remove(id);
             let tracked frame_own = tracked_pop_front_embedded(&mut self.regions, &mut owner);
@@ -778,7 +778,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
 
             self.loose.tracked_insert(new_loose, frame_own);
 
-            Option::Some(new_loose)
+            Some(new_loose)
         }
     }
 
@@ -823,7 +823,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
             old(self).lists[id].list.len() > 0 ==> res is Some,
     {
         if self.lists[id].list.len() == 0 {
-            Option::None
+            None
         } else {
             let tracked mut owner = self.lists.tracked_remove(id);
             let tracked frame_own = tracked_pop_back_embedded(&mut self.regions, &mut owner);
@@ -832,7 +832,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
 
             self.loose.tracked_insert(new_loose, frame_own);
 
-            Option::Some(new_loose)
+            Some(new_loose)
         }
     }
 
@@ -882,7 +882,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
         if !(0 <= n < self.lists[id].list.len()) {
             // Exec take-at-position returns `None` when `n` is out of
             // range; the store is unchanged.
-            Option::None
+            None
         } else {
             let tracked mut owner = self.lists.tracked_remove(id);
             let tracked frame_own = axiom_take_at_embedded(&mut self.regions, &mut owner, n);
@@ -891,7 +891,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
 
             self.loose.tracked_insert(new_loose, frame_own);
 
-            Option::Some(new_loose)
+            Some(new_loose)
         }
     }
 
@@ -1094,7 +1094,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
         if !(0 <= self.cursors[id].index < self.cursors[id].length()) {
             // Exec `CursorMut::take_current` returns `None` when the
             // cursor is not on an element; the store is unchanged.
-            Option::None
+            None
         } else {
             let ghost n = self.cursors[id].index;
 
@@ -1107,7 +1107,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
 
             self.loose.tracked_insert(new_loose, frame_own);
 
-            Option::Some(new_loose)
+            Some(new_loose)
         }
     }
 }
