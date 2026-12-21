@@ -84,6 +84,24 @@ pub fn derive(attrs: TokenStream, input: TokenStream) -> TokenStream {
 ///     }
 /// }
 /// ```
+///
+/// # Alignment
+///
+/// The union must be at least as aligned as each of its fields,
+/// because the field accessors reinterpret the bytes of the union as a field.
+/// A union whose alignment is lowered by `#[repr(packed)]` is rejected at compile time:
+///
+/// ```compile_fail
+/// use ostd_pod_macros::pod_union;
+///
+/// #[repr(C, packed)]
+/// #[pod_union]
+/// #[derive(Clone, Copy)]
+/// pub union Data {
+///     value: u32,
+///     bytes: [u8; 4],
+/// }
+/// ```
 #[proc_macro_attribute]
 pub fn pod_union(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(item as syn::DeriveInput);
