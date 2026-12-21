@@ -146,7 +146,7 @@ impl CpuTrap {
     > {
         match trap_num >> 16 {
             0 => match regs.esr_el1 {
-                Some(esr_el1) => match esr_el1 >> 26 {
+                Some(esr_el1) => match (esr_el1 >> 26) & 0x3f {
                     0b000001 => Some(Self::Exception(CpuException::WfiInstruction)),
                     0b000111 => Some(Self::Exception(CpuException::FpuInstruction)),
                     0b001110 => Some(Self::Exception(CpuException::IllegalState)),
@@ -196,10 +196,10 @@ impl CpuTrap {
         with -> snapshot: Ghost<CpuTrapRegs>,
         ensures
             snapshot@.esr_el1 is Some <==> trap_num >> 16 == 0,
-            snapshot@.far_el1 is Some <==> (snapshot@.esr_el1 matches Some(esr_el1) && (
-                esr_el1 >> 26 == 0b100000 || esr_el1 >> 26 == 0b100001
-                    || esr_el1 >> 26 == 0b100100 || esr_el1 >> 26 == 0b100101
-            )),
+            snapshot@.far_el1 is Some <==> (snapshot@.esr_el1 matches Some(esr_el1) && {
+                let ec = (esr_el1 >> 26) & 0x3f;
+                ec == 0b100000 || ec == 0b100001 || ec == 0b100100 || ec == 0b100101
+            }),
             ret == Self::decode_spec(trap_num, snapshot@),
         opens_invariants none
         no_unwind
@@ -271,7 +271,11 @@ impl CpuTrap {
         }
 
         // EC, bits[31:26]: The Exception class field.
-        let exception = match esr_el1 >> 26 {
+        /* Mask out ISS2 and other upper bits so they cannot affect exception decoding.
+         * See https://github.com/asterinas/asterinas/pull/4548
+         * Origin Rust: let exception = match esr_el1 >> 26 {
+         */
+        let exception = match (esr_el1 >> 26) & 0x3f {
             0b000001 => CpuException::WfiInstruction,
             0b000111 => CpuException::FpuInstruction,
             0b001110 => CpuException::IllegalState,
