@@ -8,8 +8,9 @@ cfg_select! {
         mod amd64_efi;
 
         pub(crate) use amd64_efi::alloc::alloc_at;
+        pub(crate) use amd64_efi::alloc::AllocationState;
         #[cfg(verus_keep_ghost)]
-        pub(crate) use amd64_efi::alloc::{AllocationState, _VERUS_VERIFIED_alloc_at};
+        pub(crate) use amd64_efi::alloc::_VERUS_VERIFIED_alloc_at;
 
         const CFG_TARGET_ARCH_X86_64: usize = 1;
     }
@@ -17,8 +18,9 @@ cfg_select! {
         mod legacy_i386;
 
         pub(crate) use legacy_i386::alloc::alloc_at;
+        pub(crate) use legacy_i386::alloc::AllocationState;
         #[cfg(verus_keep_ghost)]
-        pub(crate) use legacy_i386::alloc::{AllocationState, _VERUS_VERIFIED_alloc_at};
+        pub(crate) use legacy_i386::alloc::_VERUS_VERIFIED_alloc_at;
 
         const CFG_TARGET_ARCH_X86_64: usize = 0;
     }
