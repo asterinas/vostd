@@ -10,30 +10,37 @@
 //! Reference:
 //! <https://xenbits.xen.org/docs/unstable/misc/pvh.html>
 //! <https://github.com/xen-project/xen/blob/staging-4.19/xen/include/public/arch-x86/hvm/start_info.h>
+use vstd::{prelude::*, std_specs::convert::FromSpecImpl};
+
+/*
 use core::ffi::CStr;
 
 use int_to_c_enum::TryFromInt;
+*/
 
 use super::ToEarlyBootInfo;
 use crate::{
     boot::{
-        BootloaderAcpiArg, BootloaderFramebufferArg, EARLY_INFO,
-        memory_region::{MemoryRegion, MemoryRegionArray, MemoryRegionType},
-        start_kernel,
+        BootloaderAcpiArg, BootloaderFramebufferArg, /* EARLY_INFO, */
+        memory_region::{/* MemoryRegion, MemoryRegionArray, */ MemoryRegionType},
+        /* start_kernel, */
     },
-    mm::{Paddr, kspace::paddr_to_vaddr},
+    /* mm::{Paddr, kspace::paddr_to_vaddr}, */
 };
 
+/*
 #[cfg(feature = "pvh_boot")]
 core::arch::global_asm!(include_str!("note.S"));
 
 /// The magic value of [`HvmStartInfoV0::magic`], which is "xEn3" in ASCII.
 const HVM_START_MAGIC_VALUE: u32 = 0x336e_c578;
+*/
 
 /// The start-of-day structure (version 0) that a PVH-capable VMM passes to the guest.
 ///
 /// Version 1 extends this with memory-map fields; access them via
 /// [`HvmStartInfoV1`] only after checking `version >= 1`.
+#[verus_verify]
 #[repr(C, packed)]
 struct HvmStartInfoV0 {
     /// Magic value; must equal [`HVM_START_MAGIC_VALUE`].
@@ -53,6 +60,7 @@ struct HvmStartInfoV0 {
     rsdp_paddr: u64,
 }
 
+/*
 /// Version 1 extension of [`HvmStartInfoV0`], which adds memory-map fields.
 #[repr(C, packed)]
 struct HvmStartInfoV1 {
@@ -92,9 +100,12 @@ struct HvmMemmapTableEntry {
     _reserved: u32,
 }
 
+*/
+
 /// The type of a PVH memory map entry.
+#[verus_verify]
 #[repr(u32)]
-#[derive(Debug, TryFromInt)]
+#[derive(Debug /*, TryFromInt */)]
 enum HvmMemmapType {
     /// Usable RAM.
     Ram = 1,
@@ -112,6 +123,7 @@ enum HvmMemmapType {
     Pmem = 7,
 }
 
+#[verus_verify]
 impl From<HvmMemmapType> for MemoryRegionType {
     fn from(typ: HvmMemmapType) -> Self {
         match typ {
@@ -126,6 +138,38 @@ impl From<HvmMemmapType> for MemoryRegionType {
     }
 }
 
+verus! {
+
+impl HvmStartInfoV0 {
+    pub(super) closed spec fn acpi_arg_spec(&self) -> BootloaderAcpiArg {
+        if self.rsdp_paddr == 0 {
+            BootloaderAcpiArg::ScanBios
+        } else {
+            BootloaderAcpiArg::Rsdp(self.rsdp_paddr as usize)
+        }
+    }
+}
+
+impl FromSpecImpl<HvmMemmapType> for MemoryRegionType {
+    closed spec fn obeys_from_spec() -> bool {
+        true
+    }
+
+    closed spec fn from_spec(typ: HvmMemmapType) -> Self {
+        match typ {
+            HvmMemmapType::Ram => Self::Usable,
+            HvmMemmapType::Reserved
+            | HvmMemmapType::Disabled
+            | HvmMemmapType::Pmem => Self::Reserved,
+            HvmMemmapType::Acpi => Self::Reclaimable,
+            HvmMemmapType::Nvs => Self::NonVolatileSleep,
+            HvmMemmapType::Unusable => Self::BadMemory,
+        }
+    }
+}
+
+} // verus!
+/*
 fn parse_memory_region_type(typ: u32) -> MemoryRegionType {
     HvmMemmapType::try_from(typ)
         .map(MemoryRegionType::from)
@@ -166,11 +210,15 @@ impl HvmStartInfoV1 {
     }
 }
 
+*/
+#[verus_verify]
 impl ToEarlyBootInfo for HvmStartInfoV0 {
+    #[verus_spec(returns "PVH-capable VMM")]
     fn bootloader_name(&self) -> &'static str {
         "PVH-capable VMM"
     }
 
+    /*
     fn kernel_commandline(&self) -> Option<&'static str> {
         if self.cmdline_paddr == 0 {
             return None;
@@ -207,6 +255,8 @@ impl ToEarlyBootInfo for HvmStartInfoV0 {
         })
     }
 
+    */
+    #[verus_spec(returns self.acpi_arg_spec())]
     fn acpi_arg(&self) -> BootloaderAcpiArg {
         if self.rsdp_paddr == 0 {
             BootloaderAcpiArg::ScanBios
@@ -219,11 +269,13 @@ impl ToEarlyBootInfo for HvmStartInfoV0 {
         }
     }
 
+    #[verus_spec(returns None::<BootloaderFramebufferArg>)]
     fn framebuffer_arg(&self) -> Option<BootloaderFramebufferArg> {
         // PVH does not provide a bootloader framebuffer.
         None
     }
 
+    /*
     fn memory_regions(
         &self,
         initramfs: Option<&'static [u8]>,
@@ -261,8 +313,10 @@ impl ToEarlyBootInfo for HvmStartInfoV0 {
 
         super::finish_memory_regions(regions, framebuffer_arg, initramfs, kernel_cmdline)
     }
+    */
 }
 
+/*
 /// The entry point of the Rust code portion of Asterinas (with PVH parameters).
 ///
 /// # Safety
@@ -288,3 +342,4 @@ unsafe extern "sysv64" fn __pvh_entry(start_info_ptr: *const HvmStartInfoV0) -> 
     // once after setting up necessary resources.
     unsafe { start_kernel() };
 }
+*/
