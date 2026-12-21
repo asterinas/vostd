@@ -141,7 +141,6 @@ pub(super) unsafe fn vmptrld(vmcs_region: Paddr, _irq_guard: &DisabledLocalIrqGu
 ///
 /// The current CPU must be in VMX root operation with a valid current VMCS.
 /// The tracked access must belong to this uninterrupted activation.
-/// A successful VMREAD agrees with known stable fields of that activation.
 #[verus_verify(external_body)]
 #[verus_spec(result =>
     with
@@ -179,7 +178,6 @@ pub(super) unsafe fn vmread(field: u32, _irq_guard: &DisabledLocalIrqGuard) -> R
 /// 2. The field and value must preserve the invariants of its owner, including
 ///    the lifetime and validity of any host resources referenced by the VMCS.
 /// 3. The tracked access must belong to this uninterrupted activation.
-///    Only successful writes update the modeled fields, at their hardware widths.
 #[verus_verify(external_body)]
 #[verus_spec(result =>
     with Tracked(writes): Tracked<&mut VmcsAccess>,

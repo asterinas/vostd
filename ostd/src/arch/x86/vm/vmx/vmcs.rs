@@ -116,9 +116,8 @@ verus! {
 
 pub(in crate::arch::vm) type VmcsFields = Map<u32, usize>;
 
-/// Linear permission for a single exclusive activation. Activation pairs a fresh
-/// session with CurrentVmcs. Never carry this session across a switch, clear or
-/// guest run. Only the instruction contracts can establish field knowledge.
+/// Pair a fresh token with each exclusive activation. Discard it on VMCS switch,
+/// VMCLEAR or guest entry.
 pub(in crate::arch::vm) tracked struct VmcsAccess {
     tracked session: Empty<()>,
     ghost known: VmcsFields,
@@ -126,7 +125,6 @@ pub(in crate::arch::vm) tracked struct VmcsAccess {
 }
 
 impl VmcsAccess {
-    /// Issue once when acquiring the exclusive guard. Use its session ID for the handle.
     proof fn fresh() -> (tracked access: Self)
         ensures
             access.fields() == Map::<u32, usize>::empty(),
@@ -187,9 +185,6 @@ impl CurrentVmcs<'_> {
     }
 }
 
-/// Intel SDM Vol. 3C, VMCS field encoding. This model tracks only stable fields
-/// during one exclusive activation in 64-bit mode. An unmodeled write can alias
-/// a full field (e.g. EPTP_HIGH), so discard knowledge on such a success.
 pub(in crate::arch::vm) open spec fn written(
     before: VmcsFields,
     field: u32,
@@ -205,11 +200,11 @@ pub(in crate::arch::vm) open spec fn written(
         == x86::VMEXIT_MSR_LOAD_COUNT || field == x86::VMENTRY_MSR_LOAD_COUNT {
         before.insert(field, value as u32 as usize)
     } else {
+        // Unmodeled writes may alias known fields, e.g. EPTP_HIGH changes EPTP_FULL.
         Map::empty()
     }
 }
 
-/// The attempt trace includes the failing write. A failed initial read leaves it empty.
 pub(in crate::arch::vm) open spec fn committed(
     before: VmcsFields,
     attempts: Seq<(u32, usize)>,

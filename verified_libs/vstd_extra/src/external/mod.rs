@@ -65,7 +65,6 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Opaque borrow guard. Its private borrow state and dereference operations are not modeled.
 #[verifier::reject_recursive_types(T)]
 #[verifier::external_type_specification]
 #[verifier::external_body]

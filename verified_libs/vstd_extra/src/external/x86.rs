@@ -261,8 +261,6 @@ pub assume_specification[ core::arch::x86_64::_rdtsc ]() -> u64
 ;
 
 } // verus!
-// These encodings come from x86 0.52.0 and x86_64 0.15.5. Check each
-// specification against the dependency during Rust constant evaluation.
 macro_rules! specify_vmx_constants {
     ($module:ident; $($name:ident = $value:literal),+ $(,)?) => {
         pub use self::$module::{$($name),+};
@@ -314,17 +312,16 @@ specify_vmx_constants! {
     SECONDARY_PROCBASED_EXEC_CONTROLS = 0x401eu32,
 }
 
-// The bitflags backing fields are private, as for Cr0Flags.
 macro_rules! specify_vmx_flags {
-    ($ty:ident, $proxy:ident, $bits:ident, $word:ident, $group:ident; $($name:ident = $bit:literal),+ $(,)?) => {
+    ($ty:ident, $proxy:ident, $bits:ident, $word:ident, $group:ident; $($name:ident = $mask:literal),+ $(,)?) => {
         pub mod $group {
             use vstd::prelude::*;
 
             verus! {
-                $(pub spec const $name: $word = (1 as $word) << $bit;)+
+                $(pub spec const $name: $word = $mask;)+
             }
         }
-        $(const _: () = assert!($ty::$name.bits() == 1 << $bit);)+
+        $(const _: () = assert!($ty::$name.bits() == $mask);)+
         verus! {
             #[verifier::external_type_specification]
             #[verifier::external_body]
@@ -348,53 +345,52 @@ macro_rules! specify_vmx_flags {
 
 specify_vmx_flags! {
     PinbasedControls, ExPinbasedControls, pinbased_controls_bits, u32, vmx_pin;
-    EXTERNAL_INTERRUPT_EXITING = 0,
-    NMI_EXITING = 3,
-    VMX_PREEMPTION_TIMER = 6,
+    EXTERNAL_INTERRUPT_EXITING = 0x0001,
+    NMI_EXITING = 0x0008,
+    VMX_PREEMPTION_TIMER = 0x0040,
 }
 
 specify_vmx_flags! {
     PrimaryControls, ExPrimaryControls, primary_controls_bits, u32, vmx_primary;
-    HLT_EXITING = 7,
-    CR3_LOAD_EXITING = 15,
-    CR3_STORE_EXITING = 16,
-    CR8_LOAD_EXITING = 19,
-    CR8_STORE_EXITING = 20,
-    MOV_DR_EXITING = 23,
-    UNCOND_IO_EXITING = 24,
-    SECONDARY_CONTROLS = 31,
+    HLT_EXITING = 0x0080,
+    CR3_LOAD_EXITING = 0x8000,
+    CR3_STORE_EXITING = 0x0001_0000,
+    CR8_LOAD_EXITING = 0x0008_0000,
+    CR8_STORE_EXITING = 0x0010_0000,
+    MOV_DR_EXITING = 0x0080_0000,
+    UNCOND_IO_EXITING = 0x0100_0000,
+    SECONDARY_CONTROLS = 0x8000_0000,
 }
 
 specify_vmx_flags! {
     SecondaryControls, ExSecondaryControls, secondary_controls_bits, u32, vmx_secondary;
-    ENABLE_EPT = 1,
-    UNRESTRICTED_GUEST = 7,
+    ENABLE_EPT = 0x0002,
+    UNRESTRICTED_GUEST = 0x0080,
 }
 
 specify_vmx_flags! {
     ExitControls, ExExitControls, exit_controls_bits, u32, vmx_exit;
-    HOST_ADDRESS_SPACE_SIZE = 9,
-    SAVE_IA32_PAT = 18,
-    LOAD_IA32_PAT = 19,
-    SAVE_IA32_EFER = 20,
-    LOAD_IA32_EFER = 21,
+    HOST_ADDRESS_SPACE_SIZE = 0x0200,
+    SAVE_IA32_PAT = 0x0004_0000,
+    LOAD_IA32_PAT = 0x0008_0000,
+    SAVE_IA32_EFER = 0x0010_0000,
+    LOAD_IA32_EFER = 0x0020_0000,
 }
 
 specify_vmx_flags! {
     EntryControls, ExEntryControls, entry_controls_bits, u32, vmx_entry;
-    IA32E_MODE_GUEST = 9,
-    LOAD_IA32_PAT = 14,
-    LOAD_IA32_EFER = 15,
+    IA32E_MODE_GUEST = 0x0200,
+    LOAD_IA32_PAT = 0x4000,
+    LOAD_IA32_EFER = 0x8000,
 }
 
 specify_vmx_flags! {
     EferFlags, ExEferFlags, efer_flags_bits, u64, efer;
-    LONG_MODE_ACTIVE = 10,
+    LONG_MODE_ACTIVE = 0x0400,
 }
 
 verus! {
 
-/// Like rdmsr, a CR0 read returns an unconstrained value.
 pub assume_specification[ Cr0::read_raw ]() -> u64
 ;
 
