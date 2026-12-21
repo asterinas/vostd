@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797824101213,
+  "lastUpdate": 1797827008656,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -21090,6 +21090,96 @@ window.BENCHMARK_DATA = {
             "value": 1459211,
             "unit": "rlimit",
             "extra": "smt-run=370ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "citron@stelluna.me",
+            "name": "StellunaCitron",
+            "username": "StellunaCitron"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "196bc34f183709e8fefdcc4db476a038758f702f",
+          "message": "prove: verify NS16550A UART console driver (#1050)\n\nCo-authored-by: Marsman1996 <lqliuyuwei@outlook.com>",
+          "timestamp": "2026-12-21T12:14:14+08:00",
+          "tree_id": "b10335c27f3d3c35f5f164a5cbdf12d32c928dc1",
+          "url": "https://github.com/asterinas/vostd/commit/196bc34f183709e8fefdcc4db476a038758f702f"
+        },
+        "date": 1797827007916,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1102917722,
+            "unit": "rlimit",
+            "extra": "verified=5544 errors=0 smt-run=245,892ms wall=202,274ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 307529270,
+            "unit": "rlimit",
+            "extra": "smt-run=80,355ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 139375375,
+            "unit": "rlimit",
+            "extra": "smt-run=31,714ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::mapping_set_lemmas",
+            "value": 67616531,
+            "unit": "rlimit",
+            "extra": "smt-run=15,814ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=2,782ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,442ms"
+          },
+          {
+            "name": "rlimit: utf8",
+            "value": 4462254,
+            "unit": "rlimit",
+            "extra": "smt-run=1,122ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=730ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2027793,
+            "unit": "rlimit",
+            "extra": "smt-run=473ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=540ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1459211,
+            "unit": "rlimit",
+            "extra": "smt-run=347ms"
           }
         ]
       }
