@@ -429,6 +429,7 @@ pub proof fn lemma_same_node_vaddr_leading_part_match<C: PagingConstsTrait>(
     let small = page_size::<C>(small_level) as int;
     let quotient = node_start as int / small;
     lemma_fundamental_div_mod(node_start as int, small);
+    lemma_mul_is_commutative(small, quotient);
     lemma_fundamental_div_mod_converse(va1 as int, small, quotient, va1 - node_start);
     lemma_fundamental_div_mod_converse(va2 as int, small, quotient, va2 - node_start);
     let delta = (nr_pte_index_bits_spec::<C>() * (C::NR_LEVELS - level)) as nat;
