@@ -58,6 +58,21 @@ pub assume_specification[ u32::to_le ](value: u32) -> u32
     no_unwind
 ;
 
+/// On a little-endian target, native-endian `u32` bytes equal little-endian bytes.
+///
+/// Audited against Rust 1.100.0 `library/core/src/num/uint_macros.rs` (`to_ne_bytes`,
+/// which transmutes `self` to `[u8; 4]`).
+/// See <https://doc.rust-lang.org/core/primitive.u32.html#method.to_ne_bytes>.
+///
+/// TODO: Upstream this model; remove it when equivalent vstd support is available.
+#[cfg(target_endian = "little")]
+pub assume_specification[ u32::to_ne_bytes ](value: u32) -> (bytes: [u8; 4])
+    ensures
+        bytes@ == spec_u32_to_le_bytes(value),
+    opens_invariants none
+    no_unwind
+;
+
 pub assume_specification[ u64::is_power_of_two ](self_: u64) -> (r: bool)
     returns
         is_pow2(self_ as int),
@@ -80,30 +95,6 @@ pub assume_specification[ usize::div_ceil ](self_: usize, rhs: usize) -> usize
         ((self_ + rhs - 1) / (rhs as int)) as usize,
     opens_invariants none
     no_unwind when rhs > 0
-;
-
-/// Rust 1.100.1, library/core/src/num/uint_macros.rs. Both checked shifts test
-/// only the shift count, so a left shift may discard high bits and still succeed.
-pub assume_specification[ u64::checked_shl ](value: u64, shift: u32) -> Option<u64>
-    returns
-        if shift < u64::BITS {
-            Some(value << shift)
-        } else {
-            None
-        },
-    opens_invariants none
-    no_unwind
-;
-
-pub assume_specification[ u64::checked_shr ](value: u64, shift: u32) -> Option<u64>
-    returns
-        if shift < u64::BITS {
-            Some(value >> shift)
-        } else {
-            None
-        },
-    opens_invariants none
-    no_unwind
 ;
 
 /// Rust 1.100.1, library/core/src/num/int_macros.rs. Casting the wrapping

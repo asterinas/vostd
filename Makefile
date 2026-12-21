@@ -1,4 +1,4 @@
-.DEFAULT_GOAL := all
+.DEFAULT_GOAL := verify-x86
 
 VERIFICATION_TARGETS := \
 	ostd \
@@ -15,13 +15,23 @@ RUST_TARGETS := \
 $(VERIFICATION_TARGETS):
 	cargo dv verify --package $@
 
-all: verify
+all: $(addprefix verify-,$(RUST_TARGETS))
+
+define verify_ostd
+	@printf 'Verifying OSTD for %s\n\n' "$(1)"
+	@cargo dv verify --package $(VERIFICATION_TARGETS) $(2) || { \
+		status=$$?; \
+		printf '\n[FAIL] OSTD verification for %s\n\n' "$(1)" >&2; \
+		exit $$status; \
+	}
+	@printf '\n[PASS] OSTD verification for %s\n\n' "$(1)"
+endef
 
 verify:
-	cargo dv verify --package $(VERIFICATION_TARGETS)
+	$(call verify_ostd,the default target)
 
 verify-%:
-	cargo dv verify --package $(VERIFICATION_TARGETS) --target $*
+	$(call verify_ostd,$*,--target $*)
 
 # Short aliases.
 verify-x86: verify-x86_64-unknown-none
