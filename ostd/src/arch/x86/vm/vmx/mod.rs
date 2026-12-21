@@ -3,7 +3,7 @@
 use vstd::prelude::*;
 use vstd_extra::external::x86::{IA32_VMX_PROCBASED_CTLS2, vmx_primary};
 
-use super::vmcs::{controls, lemma_secondary_msr, selected};
+use super::vmcs::{controls, lemma_fixed_control, lemma_secondary_msr, selected};
 
 /*pub(super) mod context_switch;*/
 mod instructions;
@@ -407,7 +407,12 @@ impl CapabilityReads {
     ensures
         match final(reads)@ {
             None => result == Err(Error::NotEnoughResources),
-            Some(r) => r.ordered() && r.outcome(vmx_cr4, result),
+            Some(r) => {
+                &&& r.ordered()
+                &&& r.outcome(vmx_cr4, result)
+                &&& result is Ok ==> forall|i: int| 0 <= i < 5 ==>
+                    controls()[i].fixed_valid((#[trigger] r.capabilities[i]).1)
+            },
         },
 )]
 fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard) -> Result<u32> {
@@ -500,6 +505,12 @@ fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard
         }
     }
 
+    proof! {
+        assert forall|i: int| 0 <= i < 5 implies
+            controls()[i].fixed_valid((#[trigger] observed.capabilities[i]).1) by {
+            lemma_fixed_control(i, observed.capabilities[i].1);
+        }
+    }
     Ok(vmx_basic as u32 & 0x7fff_ffff)
 }
 

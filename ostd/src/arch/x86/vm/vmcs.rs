@@ -86,12 +86,17 @@ spec fn disjoint(&self) -> bool {
     &&& (self.required_bits | self.forbidden_bits) & self.runtime_bits == 0
 }
 
-pub(super) closed spec fn valid(&self, cap: u64, value: u32) -> bool {
+pub(super) open spec fn valid(&self, cap: u64, value: u32) -> bool {
     valid_control(self.required_bits, self.forbidden_bits, cap, value)
 }
 
-pub(super) closed spec fn fixed(&self, cap: u64) -> u32 {
+pub(super) open spec fn fixed(&self, cap: u64) -> u32 {
     (self.required_bits | cap as u32) & (cap >> 32) as u32
+}
+
+pub(super) open spec fn fixed_valid(&self, cap: u64) -> bool {
+    let value = self.fixed(cap);
+    self.valid(cap, value) && value & self.runtime_bits_spec() == 0
 }
 
 pub(super) open spec fn capability_msr_spec(&self, vmx_basic: u64) -> u32 {
@@ -170,7 +175,7 @@ pub(super) open spec fn supported(required: u32, forbidden: u32, runtime: u32, c
     (cap >> 32) as u32 & set == set && cap as u32 & clear == 0
 }
 
-spec fn valid_control(required: u32, forbidden: u32, cap: u64, value: u32) -> bool {
+pub(super) open spec fn valid_control(required: u32, forbidden: u32, cap: u64, value: u32) -> bool {
     let must = cap as u32;
     let allowed = (cap >> 32) as u32;
     &&& value & required == required
@@ -299,7 +304,7 @@ pub(super) open spec fn configured(caps: Seq<(u32, u64)>, writes: Seq<(u32, usiz
             let cap = (#[trigger] caps[i]).1;
             let value = c.fixed(cap);
             &&& writes[i] == (c.field_spec(), value as usize)
-            &&& c.supported_by(cap) ==> c.valid(cap, value) && value & c.runtime_bits_spec() == 0
+            &&& c.supported_by(cap) ==> c.fixed_valid(cap)
         }
 }
 
@@ -405,13 +410,7 @@ impl CurrentVmcs<'_> {
             let value = (control.required_bits | capability as u32) & (capability >> 32) as u32;
 
             proof! {
-                lemma_control_masks(rows.index());
-                lemma_fixed(
-                    control.required_bits,
-                    control.forbidden_bits,
-                    control.runtime_bits,
-                    capability,
-                );
+                lemma_fixed_control(rows.index(), capability);
                 *reads = Ghost((vmx_basic, reads@.1.push((control.capability_msr(vmx_basic), capability))));
             }
             // SAFETY: `_vmx_guard` validated the controls in `VMCS_CONTROLS`.
@@ -919,6 +918,17 @@ proof fn lemma_control_masks(i: int)
 {
     assert(controls()[0].disjoint() && controls()[1].disjoint() && controls()[2].disjoint()
         && controls()[3].disjoint() && controls()[4].disjoint()) by (compute);
+}
+
+pub(super) proof fn lemma_fixed_control(i: int, cap: u64)
+    requires
+        0 <= i < 5,
+    ensures
+        controls()[i].supported_by(cap) ==> controls()[i].fixed_valid(cap),
+{
+    let c = controls()[i];
+    lemma_control_masks(i);
+    lemma_fixed(c.required_bits, c.forbidden_bits, c.runtime_bits, cap);
 }
 
 #[verifier::bit_vector]
