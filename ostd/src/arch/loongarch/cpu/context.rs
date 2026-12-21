@@ -218,7 +218,7 @@ impl UserContext {
     // Methods shared across all architectures (i.e., general registers and exceptions).
 
     /// Returns a reference to the general registers.
-    #[verus_spec(r => ensures *r == self.general_regs_spec())]
+    #[verus_spec(returns self.general_regs_spec())]
     pub fn general_regs(&self) -> &GeneralRegs {
         &self.user_context.general
     }

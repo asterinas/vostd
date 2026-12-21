@@ -83,15 +83,16 @@ impl VmxGuardState {
     }
 }
 
-static VMX_GUARD_STATE: Mutex<VmxGuardState> = Mutex::new(VmxGuardState::new());
+static VMX_GUARD_STATE: Mutex<VmxGuardState> = Mutex::new(VmxGuardState::new());*/
 
 /// A guard that keeps VMX operation enabled.
 #[must_use]
+#[verus_verify]
 pub(super) struct VmxGuard {
     _private: (),
 }
 
-impl VmxGuard {
+/*impl VmxGuard {
     /// Acquires a lease on the VMX platform lifecycle.
     ///
     /// # Panics
@@ -376,12 +377,23 @@ fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard
     Ok(vmx_basic as u32 & 0x7fff_ffff)
 }*/
 
-#[verus_verify(dual_spec)]
-#[verus_spec(returns control_register_is_valid(value, fixed0, fixed1))]
+#[verifier::when_used_as_spec(control_register_is_valid_spec)]
+#[verus_spec(returns control_register_is_valid_spec(value, fixed0, fixed1))]
 fn control_register_is_valid(value: u64, fixed0: u64, fixed1: u64) -> bool {
     value & fixed0 == fixed0 && value & !fixed1 == 0
 }
 
+verus! {
+
+pub(super) open spec fn control_register_is_valid_spec(
+    value: u64,
+    fixed0: u64,
+    fixed1: u64,
+) -> bool {
+    value & fixed0 == fixed0 && value & !fixed1 == 0
+}
+
+} // verus!
 /*/// Initializes the VMXON region with the given revision ID.
 ///
 /// # Safety

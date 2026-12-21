@@ -149,7 +149,7 @@ impl<'a> Record<'a> {
     }
 
     /// Returns the formatted message arguments.
-    #[verus_spec(ret => ensures *ret == self.args_spec())]
+    #[verus_spec(returns self.args_spec())]
     pub fn args(&self) -> &fmt::Arguments<'a> {
         &self.args
     }
