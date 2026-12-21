@@ -86,7 +86,6 @@ bitflags::bitflags! {
     #[derive(Clone, Copy, Debug)]
     #[repr(C)]
     /// Possible flags for a page table entry.
-    #[derive(Pod)]
     pub struct PageTableFlags: usize {
         /// Specifies whether the mapped frame or page table is valid.
         const VALID = 1 << 0;
