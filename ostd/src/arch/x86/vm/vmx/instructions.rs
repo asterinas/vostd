@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::prelude::*;
+
+use super::vmcs::VmcsAccess;
 use crate::{Error, irq::DisabledLocalIrqGuard, prelude::*};
 
-/// Enters VMX operation using the supplied VMXON region.
+/*/// Enters VMX operation using the supplied VMXON region.
 ///
 /// # Safety
 ///
@@ -130,13 +133,24 @@ pub(super) unsafe fn vmptrld(vmcs_region: Paddr, _irq_guard: &DisabledLocalIrqGu
         return Err(Error::InvalidArgs);
     }
     Ok(())
-}
+}*/
 
 /// Reads a field from the current VMCS.
 ///
 /// # Safety
 ///
 /// The current CPU must be in VMX root operation with a valid current VMCS.
+/// The tracked access must belong to this uninterrupted activation.
+/// A successful VMREAD agrees with known stable fields of that activation.
+#[verus_verify(external_body)]
+#[verus_spec(result =>
+    with
+        Tracked(observed): Tracked<&mut Ghost<(u32, Result<usize>)>>,
+        Tracked(access): Tracked<&VmcsAccess>,
+    ensures
+        final(observed)@ == (field, result),
+        access.agrees(field, result),
+)]
 pub(super) unsafe fn vmread(field: u32, _irq_guard: &DisabledLocalIrqGuard) -> Result<usize> {
     let value: usize;
     let failed: u8;
@@ -164,6 +178,14 @@ pub(super) unsafe fn vmread(field: u32, _irq_guard: &DisabledLocalIrqGuard) -> R
 /// 1. The current CPU must be in VMX root operation with a valid current VMCS.
 /// 2. The field and value must preserve the invariants of its owner, including
 ///    the lifetime and validity of any host resources referenced by the VMCS.
+/// 3. The tracked access must belong to this uninterrupted activation.
+///    Only successful writes update the modeled fields, at their hardware widths.
+#[verus_verify(external_body)]
+#[verus_spec(result =>
+    with Tracked(writes): Tracked<&mut VmcsAccess>,
+    ensures
+        old(writes).wrote(field, value, result, *final(writes)),
+)]
 pub(super) unsafe fn vmwrite(
     field: u32,
     value: usize,
@@ -187,7 +209,7 @@ pub(super) unsafe fn vmwrite(
     Ok(())
 }
 
-/// Invalidates translations derived from all EPT contexts on the current CPU.
+/*/// Invalidates translations derived from all EPT contexts on the current CPU.
 ///
 /// # Safety
 ///
@@ -220,4 +242,4 @@ pub(super) unsafe fn invept_all_contexts(_irq_guard: &DisabledLocalIrqGuard) -> 
         return Err(Error::InvalidArgs);
     }
     Ok(())
-}
+}*/

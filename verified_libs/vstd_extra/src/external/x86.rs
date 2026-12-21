@@ -6,8 +6,6 @@
 use vstd::{prelude::*, std_specs::ops::BitOrSpec};
 
 use core::{arch::x86_64::CpuidResult, ops::BitOr};
-use x86::cpuid::CpuIdResult;
-
 pub use x86::{
     apic::xapic::{
         XAPIC_EOI, XAPIC_ESR, XAPIC_ICR0, XAPIC_ICR1, XAPIC_ID, XAPIC_LVT_TIMER, XAPIC_SVR,
@@ -20,7 +18,20 @@ pub use x86::{
         IA32_X2APIC_LVT_TIMER, IA32_X2APIC_SIVR, IA32_X2APIC_VERSION,
     },
 };
-use x86_64::registers::{control::Cr0Flags, model_specific::Msr};
+use x86::{
+    cpuid::CpuIdResult,
+    msr as vmx_msr,
+    vmx::vmcs::{
+        control::{
+            self, EntryControls, ExitControls, PinbasedControls, PrimaryControls, SecondaryControls,
+        },
+        guest,
+    },
+};
+use x86_64::registers::{
+    control::{Cr0, Cr0Flags},
+    model_specific::{EferFlags, Msr},
+};
 
 verus! {
 
@@ -247,6 +258,144 @@ pub assume_specification[ Msr::write ](msr: &mut Msr, value: u64)
 pub assume_specification[ core::arch::x86_64::_rdtsc ]() -> u64
     opens_invariants none
     no_unwind
+;
+
+} // verus!
+// These encodings come from x86 0.52.0 and x86_64 0.15.5. Check each
+// specification against the dependency during Rust constant evaluation.
+macro_rules! specify_vmx_constants {
+    ($module:ident; $($name:ident = $value:literal),+ $(,)?) => {
+        pub use self::$module::{$($name),+};
+        $(const _: () = assert!($name == $value);)+
+        verus! {
+            $(
+                pub assume_specification[ $name ] -> u32
+                    returns $value,
+                ;
+            )+
+        }
+    };
+}
+
+specify_vmx_constants! {
+    vmx_msr;
+    IA32_FEATURE_CONTROL = 0x3au32,
+    IA32_VMX_BASIC = 0x480u32,
+    IA32_VMX_PINBASED_CTLS = 0x481u32,
+    IA32_VMX_PROCBASED_CTLS = 0x482u32,
+    IA32_VMX_EXIT_CTLS = 0x483u32,
+    IA32_VMX_ENTRY_CTLS = 0x484u32,
+    IA32_VMX_PROCBASED_CTLS2 = 0x48bu32,
+    IA32_VMX_TRUE_PINBASED_CTLS = 0x48du32,
+    IA32_VMX_TRUE_PROCBASED_CTLS = 0x48eu32,
+    IA32_VMX_TRUE_EXIT_CTLS = 0x48fu32,
+    IA32_VMX_TRUE_ENTRY_CTLS = 0x490u32,
+}
+
+specify_vmx_constants! {
+    guest;
+    RIP = 0x681eu32,
+}
+
+specify_vmx_constants! {
+    control;
+    EPTP_FULL = 0x201au32,
+    PINBASED_EXEC_CONTROLS = 0x4000u32,
+    PRIMARY_PROCBASED_EXEC_CONTROLS = 0x4002u32,
+    EXCEPTION_BITMAP = 0x4004u32,
+    PAGE_FAULT_ERR_CODE_MASK = 0x4006u32,
+    PAGE_FAULT_ERR_CODE_MATCH = 0x4008u32,
+    CR3_TARGET_COUNT = 0x400au32,
+    VMEXIT_CONTROLS = 0x400cu32,
+    VMEXIT_MSR_STORE_COUNT = 0x400eu32,
+    VMEXIT_MSR_LOAD_COUNT = 0x4010u32,
+    VMENTRY_CONTROLS = 0x4012u32,
+    VMENTRY_MSR_LOAD_COUNT = 0x4014u32,
+    SECONDARY_PROCBASED_EXEC_CONTROLS = 0x401eu32,
+}
+
+// The bitflags backing fields are private, as for Cr0Flags.
+macro_rules! specify_vmx_flags {
+    ($ty:ident, $proxy:ident, $bits:ident, $word:ident, $group:ident; $($name:ident = $bit:literal),+ $(,)?) => {
+        pub mod $group {
+            use vstd::prelude::*;
+
+            verus! {
+                $(pub spec const $name: $word = (1 as $word) << $bit;)+
+            }
+        }
+        $(const _: () = assert!($ty::$name.bits() == 1 << $bit);)+
+        verus! {
+            #[verifier::external_type_specification]
+            #[verifier::external_body]
+            pub struct $proxy($ty);
+
+            pub uninterp spec fn $bits(flags: &$ty) -> $word;
+
+            #[verifier::when_used_as_spec($bits)]
+            pub assume_specification[ $ty::bits ](flags: &$ty) -> $word
+                returns $bits(flags),
+            ;
+
+            $(
+                pub assume_specification[ $ty::$name ] -> (flags: $ty)
+                    ensures flags.bits() == $group::$name,
+                ;
+            )+
+        }
+    };
+}
+
+specify_vmx_flags! {
+    PinbasedControls, ExPinbasedControls, pinbased_controls_bits, u32, vmx_pin;
+    EXTERNAL_INTERRUPT_EXITING = 0,
+    NMI_EXITING = 3,
+    VMX_PREEMPTION_TIMER = 6,
+}
+
+specify_vmx_flags! {
+    PrimaryControls, ExPrimaryControls, primary_controls_bits, u32, vmx_primary;
+    HLT_EXITING = 7,
+    CR3_LOAD_EXITING = 15,
+    CR3_STORE_EXITING = 16,
+    CR8_LOAD_EXITING = 19,
+    CR8_STORE_EXITING = 20,
+    MOV_DR_EXITING = 23,
+    UNCOND_IO_EXITING = 24,
+    SECONDARY_CONTROLS = 31,
+}
+
+specify_vmx_flags! {
+    SecondaryControls, ExSecondaryControls, secondary_controls_bits, u32, vmx_secondary;
+    ENABLE_EPT = 1,
+    UNRESTRICTED_GUEST = 7,
+}
+
+specify_vmx_flags! {
+    ExitControls, ExExitControls, exit_controls_bits, u32, vmx_exit;
+    HOST_ADDRESS_SPACE_SIZE = 9,
+    SAVE_IA32_PAT = 18,
+    LOAD_IA32_PAT = 19,
+    SAVE_IA32_EFER = 20,
+    LOAD_IA32_EFER = 21,
+}
+
+specify_vmx_flags! {
+    EntryControls, ExEntryControls, entry_controls_bits, u32, vmx_entry;
+    IA32E_MODE_GUEST = 9,
+    LOAD_IA32_PAT = 14,
+    LOAD_IA32_EFER = 15,
+}
+
+specify_vmx_flags! {
+    EferFlags, ExEferFlags, efer_flags_bits, u64, efer;
+    LONG_MODE_ACTIVE = 10,
+}
+
+verus! {
+
+/// Like rdmsr, a CR0 read returns an unconstrained value.
+pub assume_specification[ Cr0::read_raw ]() -> u64
 ;
 
 } // verus!

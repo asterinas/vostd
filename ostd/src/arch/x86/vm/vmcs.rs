@@ -3,50 +3,62 @@
 use vstd::prelude::*;
 use vstd_extra::{
     SpecAccessors,
-    external::x86::{CR0_PE, CR0_PG, axiom_cr0_flags_bitor_req},
+    external::x86::{
+        self as vmx_spec, CR0_PE, CR0_PG, axiom_cr0_flags_bitor_req,
+        efer::LONG_MODE_ACTIVE,
+        vmx_entry::{self, IA32E_MODE_GUEST},
+        vmx_exit, vmx_pin, vmx_primary, vmx_secondary,
+    },
 };
 
-use super::vmx::control_register_is_valid_spec;
+use super::vmx::{
+    control_register_is_valid_spec,
+    vmcs::{VmcsAccess, committed, lemma_commit_write},
+};
 
 use ::x86::{
     msr,
-    /*segmentation,
+    /*segmentation,*/
     vmx::vmcs::{
         control::{
             self, EntryControls, ExitControls, PinbasedControls, PrimaryControls, SecondaryControls,
         },
-        guest, host,
-    },*/
+        /*guest, host,*/
+    },
 };
 use x86_64::registers::{
     control::{/*Cr0,*/ Cr0Flags /*, Cr4, Cr4Flags*/},
-    /*model_specific::EferFlags,*/
+    model_specific::EferFlags,
 };
 
 use super::{
     /*context::VcpuArchState,*/
     types::VcpuSegment,
-    vmx::{VmxGuard /*, context_switch, vmcs::CurrentVmcs*/},
+    vmx::{VmxGuard, /*context_switch,*/ vmcs::CurrentVmcs},
     /*x86,*/
 };
-use crate::{
-    /*Error,
-    arch::trap::{gdt, idt},*/
-    irq::DisabledLocalIrqGuard,
-    /*prelude::*,*/
-};
+use crate::{Error, /*arch::trap::{gdt, idt},*/ irq::DisabledLocalIrqGuard, prelude::*};
 
 /// A VMCS control field and its capability requirements.
 #[verus_verify]
 #[derive(SpecAccessors)]
 pub(super) struct VmcsControl {
-    field: u32,
+    /* Verus requires all fields to be visible to vmx for direct access to the control masks.
+     * Origin Rust: field: u32,
+     * #[spec_accessor(pub(super))]
+     * msr: u32,
+     * #[spec_accessor(pub(super))]
+     * msr_with_true_controls: u32,
+     */
     #[spec_accessor(pub(super))]
-    msr: u32,
+    pub(super) field: u32,
     #[spec_accessor(pub(super))]
-    msr_with_true_controls: u32,
+    pub(super) msr: u32,
+    #[spec_accessor(pub(super))]
+    pub(super) msr_with_true_controls: u32,
     pub(super) required_bits: u32,
     pub(super) forbidden_bits: u32,
+    #[spec_accessor(pub(super))]
     pub(super) runtime_bits: u32,
 }
 
@@ -65,6 +77,23 @@ impl VmcsControl {
 
     verus! {
 
+pub(super) open spec fn supported_by(&self, capability: u64) -> bool {
+    supported(self.required_bits, self.forbidden_bits, self.runtime_bits, capability)
+}
+
+spec fn disjoint(&self) -> bool {
+    &&& self.required_bits & (self.forbidden_bits | self.runtime_bits) == 0
+    &&& (self.required_bits | self.forbidden_bits) & self.runtime_bits == 0
+}
+
+pub(super) closed spec fn valid(&self, cap: u64, value: u32) -> bool {
+    valid_control(self.required_bits, self.forbidden_bits, cap, value)
+}
+
+pub(super) closed spec fn fixed(&self, cap: u64) -> u32 {
+    (self.required_bits | cap as u32) & (cap >> 32) as u32
+}
+
 pub(super) open spec fn capability_msr_spec(&self, vmx_basic: u64) -> u32 {
     if vmx_basic & (1u64 << 55) != 0 {
         self.msr_with_true_controls_spec()
@@ -76,7 +105,8 @@ pub(super) open spec fn capability_msr_spec(&self, vmx_basic: u64) -> u32 {
 } // verus!
 }
 
-/*pub(super) const VMCS_CONTROLS: [VmcsControl; 5] = [
+#[verus_spec(ensures VMCS_CONTROLS == controls())]
+pub(super) const VMCS_CONTROLS: [VmcsControl; 5] = [
     VmcsControl {
         field: control::PINBASED_EXEC_CONTROLS,
         msr: msr::IA32_VMX_PINBASED_CTLS,
@@ -132,38 +162,268 @@ pub(super) open spec fn capability_msr_spec(&self, vmx_basic: u64) -> u32 {
     },
 ];
 
+verus! {
+
+pub(super) open spec fn supported(required: u32, forbidden: u32, runtime: u32, cap: u64) -> bool {
+    let set = required | runtime;
+    let clear = forbidden | runtime;
+    (cap >> 32) as u32 & set == set && cap as u32 & clear == 0
+}
+
+spec fn valid_control(required: u32, forbidden: u32, cap: u64, value: u32) -> bool {
+    let must = cap as u32;
+    let allowed = (cap >> 32) as u32;
+    &&& value & required == required
+    &&& value & forbidden == 0
+    &&& value & !allowed == 0
+    &&& must & !allowed == 0 ==> value & must == must
+}
+
+pub(super) open spec fn selected(basic: u64, caps: Seq<(u32, u64)>) -> bool {
+    &&& caps.len() <= 5
+    &&& forall|i: int|
+        0 <= i < caps.len() ==> (#[trigger] caps[i]).0 == controls()[i].capability_msr(basic)
+}
+
+pub(super) proof fn lemma_secondary_msr(basic: u64, caps: Seq<(u32, u64)>)
+    requires
+        caps.len() < 5,
+        forall|i: int| 0 <= i < caps.len() ==> controls()[i].supported_by((#[trigger] caps[i]).1),
+    ensures
+        controls()[caps.len() as int].capability_msr(basic) == vmx_spec::IA32_VMX_PROCBASED_CTLS2
+            ==> caps.len() == 2 && (caps[1].1 >> 32) as u32 & vmx_primary::SECONDARY_CONTROLS != 0,
+{
+    if caps.len() == 2 {
+        let cap = caps[1].1;
+
+        let primary = controls()[1];
+        assert(controls()[1].required_bits & vmx_primary::SECONDARY_CONTROLS != 0) by (compute);
+        let required = primary.required_bits;
+        let forbidden = primary.forbidden_bits;
+        let runtime = primary.runtime_bits;
+        assert(supported(required, forbidden, runtime, cap) && required
+            & vmx_primary::SECONDARY_CONTROLS != 0 ==> (cap >> 32) as u32
+            & vmx_primary::SECONDARY_CONTROLS != 0) by (bit_vector);
+    }
+}
+
+spec fn row(
+    field: u32,
+    msr: u32,
+    msr_with_true_controls: u32,
+    required_bits: u32,
+    forbidden_bits: u32,
+    runtime_bits: u32,
+) -> VmcsControl {
+    VmcsControl { field, msr, msr_with_true_controls, required_bits, forbidden_bits, runtime_bits }
+}
+
+pub(super) closed spec fn controls() -> [VmcsControl; 5] {
+    [
+        row(
+            control::PINBASED_EXEC_CONTROLS,
+            msr::IA32_VMX_PINBASED_CTLS,
+            msr::IA32_VMX_TRUE_PINBASED_CTLS,
+            vmx_pin::EXTERNAL_INTERRUPT_EXITING | vmx_pin::NMI_EXITING
+                | vmx_pin::VMX_PREEMPTION_TIMER,
+            0,
+            0,
+        ),
+        row(
+            control::PRIMARY_PROCBASED_EXEC_CONTROLS,
+            msr::IA32_VMX_PROCBASED_CTLS,
+            msr::IA32_VMX_TRUE_PROCBASED_CTLS,
+            vmx_primary::HLT_EXITING | vmx_primary::CR8_LOAD_EXITING
+                | vmx_primary::CR8_STORE_EXITING | vmx_primary::MOV_DR_EXITING
+                | vmx_primary::UNCOND_IO_EXITING | vmx_primary::SECONDARY_CONTROLS,
+            vmx_primary::CR3_LOAD_EXITING | vmx_primary::CR3_STORE_EXITING,
+            0,
+        ),
+        row(
+            control::SECONDARY_PROCBASED_EXEC_CONTROLS,
+            msr::IA32_VMX_PROCBASED_CTLS2,
+            msr::IA32_VMX_PROCBASED_CTLS2,
+            vmx_secondary::ENABLE_EPT | vmx_secondary::UNRESTRICTED_GUEST,
+            0,
+            0,
+        ),
+        row(
+            control::VMEXIT_CONTROLS,
+            msr::IA32_VMX_EXIT_CTLS,
+            msr::IA32_VMX_TRUE_EXIT_CTLS,
+            vmx_exit::HOST_ADDRESS_SPACE_SIZE | vmx_exit::SAVE_IA32_PAT | vmx_exit::LOAD_IA32_PAT
+                | vmx_exit::SAVE_IA32_EFER | vmx_exit::LOAD_IA32_EFER,
+            0,
+            0,
+        ),
+        row(
+            control::VMENTRY_CONTROLS,
+            msr::IA32_VMX_ENTRY_CTLS,
+            msr::IA32_VMX_TRUE_ENTRY_CTLS,
+            vmx_entry::LOAD_IA32_PAT | vmx_entry::LOAD_IA32_EFER,
+            0,
+            IA32E_MODE_GUEST,
+        ),
+    ]
+}
+
+} // verus!
 macro_rules! write_vmcs_fields {
-    ($vmcs:ident; $( [$field:expr, $value:expr] ),+ $(,)?) => {{
-        $( $vmcs.write($field, $value as usize)?; )+
+    ($vmcs:ident, $writes:ident; $( [$field:expr, $value:expr] ),+ $(,)?) => {{
+        $(
+            verus_exec_expr! {
+                #[verus_spec(with Tracked($writes))]
+                $vmcs.write($field, $value as usize)
+            }?;
+        )+
         Result::<()>::Ok(())
     }};
 }
 
-macro_rules! read_vmcs_fields {
+/*macro_rules! read_vmcs_fields {
     ($vmcs:ident; $( [$field:expr, $dest:expr] ),+ $(,)?) => {
         $( $dest = $vmcs.read($field)? as _; )+
     };
+}*/
+
+verus! {
+
+broadcast use lemma_commit_write;
+
+pub(super) open spec fn configured(caps: Seq<(u32, u64)>, writes: Seq<(u32, usize)>) -> bool {
+    &&& caps.len() <= 5
+    &&& caps.len() <= writes.len()
+    &&& forall|i: int|
+        0 <= i < caps.len() ==> {
+            let c = controls()[i];
+            let cap = (#[trigger] caps[i]).1;
+            let value = c.fixed(cap);
+            &&& writes[i] == (c.field_spec(), value as usize)
+            &&& c.supported_by(cap) ==> c.valid(cap, value) && value & c.runtime_bits_spec() == 0
+        }
 }
 
+pub(super) open spec fn fixed_writes(
+    caps: Seq<(u32, u64)>,
+    writes: Seq<(u32, usize)>,
+    result: Result<()>,
+) -> bool {
+    let fields = seq![
+        control::EXCEPTION_BITMAP,
+        control::PAGE_FAULT_ERR_CODE_MASK,
+        control::PAGE_FAULT_ERR_CODE_MATCH,
+        control::CR3_TARGET_COUNT,
+        control::VMEXIT_MSR_STORE_COUNT,
+        control::VMEXIT_MSR_LOAD_COUNT,
+        control::VMENTRY_MSR_LOAD_COUNT,
+    ];
+    &&& 1 <= writes.len() <= 12
+    &&& caps.len() == if writes.len() < 5 {
+        writes.len()
+    } else {
+        5
+    }
+    &&& configured(caps, writes)
+    &&& forall|i: int| 5 <= i < writes.len() ==> #[trigger] writes[i] == (fields[i - 5], 0usize)
+    &&& if result is Ok {
+        writes.len() == 12
+    } else {
+        result == Err(Error::InvalidArgs)
+    }
+}
+
+pub(super) open spec fn guest_entry(current: usize, efer: u64) -> usize {
+    let mask = IA32E_MODE_GUEST as usize;
+    let base = current & !mask;
+    if efer & LONG_MODE_ACTIVE != 0 {
+        base | mask
+    } else {
+        base
+    }
+}
+
+pub(super) open spec fn guest_mode_valid(current: usize, efer: u64) -> bool {
+    let entry = guest_entry(current, efer);
+    let c = controls()[4];
+    &&& (entry & (IA32E_MODE_GUEST as usize) != 0) == (efer & LONG_MODE_ACTIVE != 0)
+    &&& (entry ^ current) & !(IA32E_MODE_GUEST as usize) == 0
+    &&& forall|cap: u64| #[trigger]
+        c.supported_by(cap) && c.valid(cap, current as u32) ==> c.valid(cap, entry as u32)
+}
+
+} // verus!
+#[verus_verify]
 impl CurrentVmcs<'_> {
     /// Initializes the fixed execution controls.
+    #[verus_spec(result =>
+        with
+            Tracked(reads): Tracked<&mut Ghost<(u64, Seq<(u32, u64)>)>>,
+            Tracked(writes): Tracked<&mut VmcsAccess>,
+        requires
+            self.owns(*old(writes)),
+        ensures
+            self.owns(*final(writes)),
+            final(writes).fields() == committed(old(writes).fields(), final(writes)@, result),
+            selected(final(reads)@.0, final(reads)@.1),
+            fixed_writes(final(reads)@.1, final(writes)@, result),
+            result is Ok ==> final(writes).fields().contains_pair(
+                control::VMENTRY_CONTROLS, controls()[4].fixed(final(reads)@.1[4].1) as usize),
+            forall|i: int| 0 <= i < final(writes)@.len() &&
+                (result is Ok || i + 1 < final(writes)@.len()) ==> {
+                let w = #[trigger] final(writes)@[i];
+                final(writes).fields().contains_pair(w.0, w.1)
+            },
+    )]
     pub(super) fn setup_fixed_controls(&self, _vmx_guard: &VmxGuard) -> Result<()> {
         // SAFETY: `_vmx_guard` guarantees VMX support on every CPU.
         let vmx_basic = unsafe { msr::rdmsr(msr::IA32_VMX_BASIC) };
 
+        proof! {
+            *reads = Ghost((vmx_basic, Seq::empty()));
+            self.begin_trace(writes);
+        }
+        #[verus_spec(rows =>
+            invariant
+                rows.seq().unref() == controls()@,
+                reads@.0 == vmx_basic,
+                selected(vmx_basic, reads@.1),
+                reads@.1.len() == rows.index(),
+                writes@.len() == rows.index(),
+                configured(reads@.1, writes@),
+                forall|i: int| 0 <= i < rows.index() ==> {
+                    let w = #[trigger] writes@[i];
+                    &&& w.0 == controls()[i].field
+                    &&& writes.fields().contains_pair(w.0, w.1)
+                },
+                self.owns(*writes),
+                writes.fields() == committed(old(writes).fields(), writes@, Ok(())),
+        )]
         for control in &VMCS_CONTROLS {
             // SAFETY: `_vmx_guard` guarantees support for these capability MSRs,
             // and `vmx_basic` determines whether to select true-control MSRs.
             let capability = unsafe { msr::rdmsr(control.capability_msr(vmx_basic)) };
             let value = (control.required_bits | capability as u32) & (capability >> 32) as u32;
 
+            proof! {
+                lemma_control_masks(rows.index());
+                lemma_fixed(
+                    control.required_bits,
+                    control.forbidden_bits,
+                    control.runtime_bits,
+                    capability,
+                );
+                *reads = Ghost((vmx_basic, reads@.1.push((control.capability_msr(vmx_basic), capability))));
+            }
             // SAFETY: `_vmx_guard` validated the controls in `VMCS_CONTROLS`.
-            unsafe { self.write(control.field, value as usize) }?;
+            unsafe {
+                #[verus_spec(with Tracked(writes))]
+                self.write(control.field, value as usize)
+            }?;
         }
 
         // SAFETY: Exceptions remain in the guest and MSR lists are disabled.
         unsafe {
-            write_vmcs_fields!(self;
+            write_vmcs_fields!(self, writes;
                 [control::EXCEPTION_BITMAP, 0],
                 [control::PAGE_FAULT_ERR_CODE_MASK, 0],
                 [control::PAGE_FAULT_ERR_CODE_MATCH, 0],
@@ -182,29 +442,73 @@ impl CurrentVmcs<'_> {
     ///
     /// `eptp` must identify a valid EPT that isolates guest memory from the host.
     /// Page-table and backing frames must remain alive while the guest can access them.
+    #[verus_spec(result =>
+        with
+            Tracked(observed): Tracked<&mut Ghost<(u32, Result<usize>)>>,
+            Tracked(writes): Tracked<&mut VmcsAccess>,
+        requires
+            self.owns(*old(writes)),
+        ensures
+            self.owns(*final(writes)),
+            final(writes).fields() == committed(old(writes).fields(), final(writes)@, result),
+            final(writes)@.len() < 2 ==> final(writes).fields() == old(writes).fields(),
+            final(observed)@.0 == control::VMENTRY_CONTROLS,
+            old(writes).agrees(control::VMENTRY_CONTROLS, final(observed)@.1),
+            result is Err ==> result == Err(Error::InvalidArgs),
+            match final(observed)@.1 {
+                Err(e) => result == Err(e) && final(writes)@.len() == 0,
+                Ok(old_entry) => {
+                    let entry = (control::VMENTRY_CONTROLS, guest_entry(old_entry, guest_efer));
+                    let ept = (control::EPTP_FULL, (eptp | 0x1eu64) as usize);
+                    &&& guest_mode_valid(old_entry, guest_efer)
+                    &&& final(writes)@.len() == 2 ==> final(writes).fields().contains_pair(
+                        entry.0, entry.1 as u32 as usize)
+                    &&& result is Ok ==> final(writes).fields().contains_pair(ept.0, ept.1)
+                    &&& (result is Err && final(writes)@ =~= seq![entry])
+                        || final(writes)@ =~= seq![entry, ept]
+                },
+            },
+    )]
     pub(super) unsafe fn sync_controls(&self, eptp: u64, guest_efer: u64) -> Result<()> {
         const EPT_MEM_TYPE_WB: u64 = 6;
         const EPT_PAGE_WALK_LENGTH_4_LEVELS: u64 = 3 << 3;
 
-        let mut entry = self.read(control::VMENTRY_CONTROLS)?
+        proof! { self.begin_trace(writes); }
+        let mut entry = (#[verus_spec(with Tracked(observed), Tracked(&*writes))]
+        self.read(control::VMENTRY_CONTROLS))?
             & !(EntryControls::IA32E_MODE_GUEST.bits() as usize);
         if guest_efer & EferFlags::LONG_MODE_ACTIVE.bits() != 0 {
             entry |= EntryControls::IA32E_MODE_GUEST.bits() as usize;
         }
 
+        proof! {
+            let old_entry = observed@.1->Ok_0;
+            let c = controls()[4];
+            lemma_control_masks(4);
+            assert((guest_entry(old_entry, guest_efer) & (IA32E_MODE_GUEST as usize) != 0)
+                == (guest_efer & LONG_MODE_ACTIVE != 0)) by (bit_vector);
+            assert((guest_entry(old_entry, guest_efer) ^ old_entry) & !(IA32E_MODE_GUEST as usize)
+                == 0) by (bit_vector);
+            assert(eptp | 6u64 | (3u64 << 3) == eptp | 0x1eu64) by (bit_vector);
+            assert forall|cap: u64| #[trigger] c.supported_by(cap)
+                && c.valid(cap, old_entry as u32)
+                implies c.valid(cap, entry as u32) by {
+                lemma_mode_valid(c.required_bits, c.forbidden_bits, old_entry, guest_efer, cap);
+            }
+        }
         let eptp = eptp | EPT_MEM_TYPE_WB | EPT_PAGE_WALK_LENGTH_4_LEVELS;
 
         // SAFETY: `VmxGuard` validates both guest modes, and the caller guarantees
         // EPT isolation and frame lifetimes.
         unsafe {
-            write_vmcs_fields!(self;
+            write_vmcs_fields!(self, writes;
                 [control::VMENTRY_CONTROLS, entry],
                 [control::EPTP_FULL, eptp],
             )
         }
     }
 
-    /// Initializes host state that is stable on this CPU.
+    /*/// Initializes host state that is stable on this CPU.
     pub(super) fn setup_fixed_host(&self) -> Result<()> {
         use x86_64::registers::segmentation::{GS, Segment64};
 
@@ -375,7 +679,8 @@ impl CurrentVmcs<'_> {
         segment.set_vmcs_access_rights(access);
         Ok(segment)
     }
-}*/
+    */
+}
 
 #[verus_verify]
 impl VcpuSegment {
@@ -603,7 +908,41 @@ const LDTR: [u32; 4] = [
     guest::LDTR_ACCESS_RIGHTS,
 ];*/
 
+// Auxiliary proofs for fixed controls and guest state.
 verus! {
+
+proof fn lemma_control_masks(i: int)
+    requires
+        0 <= i < 5,
+    ensures
+        controls()[i].disjoint(),
+{
+    assert(controls()[0].disjoint() && controls()[1].disjoint() && controls()[2].disjoint()
+        && controls()[3].disjoint() && controls()[4].disjoint()) by (compute);
+}
+
+#[verifier::bit_vector]
+proof fn lemma_fixed(required: u32, forbidden: u32, runtime: u32, cap: u64)
+    requires
+        required & (forbidden | runtime) == 0,
+    ensures
+        supported(required, forbidden, runtime, cap) ==> ({
+            let value = (required | cap as u32) & (cap >> 32) as u32;
+            valid_control(required, forbidden, cap, value) && value & runtime == 0
+        }),
+{
+}
+
+#[verifier::bit_vector]
+proof fn lemma_mode_valid(required: u32, forbidden: u32, old_entry: usize, efer: u64, cap: u64)
+    requires
+        (required | forbidden) & IA32E_MODE_GUEST == 0,
+        supported(required, forbidden, IA32E_MODE_GUEST, cap),
+        valid_control(required, forbidden, cap, old_entry as u32),
+    ensures
+        valid_control(required, forbidden, cap, guest_entry(old_entry, efer) as u32),
+{
+}
 
 #[verifier::bit_vector]
 proof fn lemma_fix_guest_cr(value: u64, fixed0: u64, fixed1: u64)
