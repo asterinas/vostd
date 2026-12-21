@@ -54,12 +54,8 @@ verus! {
 impl<T: Pod> IntoBytesSpecImpl for Item<T> {
     uninterp spec fn object_bytes(&self) -> Seq<u8>;
 
-    open spec fn audited_size_of(&self) -> Option<nat> {
-        if obeys_pod_model::<T>() {
-            Some(vstd::layout::size_of::<Self>())
-        } else {
-            None
-        }
+    open spec fn obeys_into_bytes_spec() -> bool {
+        obeys_pod_model::<T>()
     }
 }
 

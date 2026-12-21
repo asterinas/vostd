@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Audited models of zerocopy 0.8.66's default byte conversion methods.
 //!
-//! The audit gates default to false/None: a trait bound alone does not
+//! The audit gates default to false: a trait bound alone does not
 //! authorize these contracts for user-written overrides. The implementations
 //! below and `trusted_zerocopy_pod!` opt in only types using zerocopy's defaults.
-use vstd::prelude::*;
+use vstd::{layout::spec_size_of_val, prelude::*};
 use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
 verus! {
@@ -125,29 +125,29 @@ pub unsafe trait ExIntoBytes {
     /// Byte representation of an audited, padding-free value.
     spec fn object_bytes(&self) -> Seq<u8>;
 
-    open spec fn audited_size_of(&self) -> Option<nat> {
-        None
+    open spec fn obeys_into_bytes_spec() -> bool {
+        false
     }
 
     fn as_bytes(&self) -> (bytes: &[u8]) where Self: Immutable
         requires
-            self.audited_size_of() is Some,
+            Self::obeys_into_bytes_spec(),
         ensures
             bytes@ == self.object_bytes(),
-            Some(bytes@.len()) == self.audited_size_of(),
+            bytes@.len() == spec_size_of_val::<Self>(self),
         opens_invariants none
-        no_unwind when self.audited_size_of() is Some
+        no_unwind when Self::obeys_into_bytes_spec()
     ;
 
     fn as_mut_bytes(&mut self) -> (bytes: &mut [u8]) where Self: FromBytes
         requires
-            old(self).audited_size_of() is Some,
+            Self::obeys_into_bytes_spec(),
         ensures
-            Some(bytes@.len()) == old(self).audited_size_of(),
+            bytes@.len() == spec_size_of_val::<Self>(old(self)),
             bytes@ == old(self).object_bytes(),
             final(bytes)@ == final(self).object_bytes(),
         opens_invariants none
-        no_unwind when old(self).audited_size_of() is Some
+        no_unwind when Self::obeys_into_bytes_spec()
     ;
 }
 
@@ -161,7 +161,7 @@ macro_rules! trusted_zerocopy_pod {
         $(#[verifier::assume_external_impl]
         impl $crate::external::zerocopy::IntoBytesSpecImpl for $ty {
             uninterp spec fn object_bytes(&self) -> ::vstd::seq::Seq<u8>;
-            open spec fn audited_size_of(&self) -> Option<nat> { Some(::vstd::layout::size_of::<Self>()) }
+            open spec fn obeys_into_bytes_spec() -> bool { true }
         }
         #[verifier::assume_external_impl]
         impl $crate::external::zerocopy::FromZerosSpecImpl for $ty {
@@ -188,13 +188,8 @@ verus! {
 impl<T: IntoBytes, const N: usize> IntoBytesSpecImpl for [T; N] {
     uninterp spec fn object_bytes(&self) -> Seq<u8>;
 
-    open spec fn audited_size_of(&self) -> Option<nat> {
-        if forall|value: T| #[trigger]
-            value.audited_size_of() == Some(vstd::layout::size_of::<T>()) {
-            Some(vstd::layout::size_of::<Self>())
-        } else {
-            None
-        }
+    open spec fn obeys_into_bytes_spec() -> bool {
+        T::obeys_into_bytes_spec()
     }
 }
 
@@ -235,8 +230,8 @@ macro_rules! trusted_zerocopy_as_bytes {
                 $(#[verifier::assume_external_impl]
                 impl IntoBytesSpecImpl for $ty {
                     uninterp spec fn object_bytes(&self) -> Seq<u8>;
-                    open spec fn audited_size_of(&self) -> Option<nat> {
-                        Some(::vstd::layout::size_of::<Self>())
+                    open spec fn obeys_into_bytes_spec() -> bool {
+                        true
                     }
                 })+
             }

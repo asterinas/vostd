@@ -16,10 +16,8 @@ verus! {
 
 /// Whether byte conversion contracts are available for this audited Pod type.
 pub open spec fn obeys_pod_model<T: Pod>() -> bool {
-    T::obeys_from_bytes_spec() && T::obeys_from_zero_spec() && obeys_pod_roundtrip::<T>() && forall|
-        value: T,
-    | #[trigger]
-        value.audited_size_of() == Some(vstd::layout::size_of::<T>())
+    T::obeys_from_bytes_spec() && T::obeys_from_zero_spec() && T::obeys_into_bytes_spec()
+        && obeys_pod_roundtrip::<T>()
 }
 
 /// The value decoded from the first `size_of::<T>()` bytes.
