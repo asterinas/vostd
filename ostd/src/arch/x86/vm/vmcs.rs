@@ -1,34 +1,40 @@
 // SPDX-License-Identifier: MPL-2.0
 //! VMCS execution controls and host/guest state synchronization.
 use vstd::prelude::*;
-use vstd_extra::SpecAccessors;
+use vstd_extra::{
+    SpecAccessors,
+    external::x86::{CR0_PE, CR0_PG, axiom_cr0_flags_bitor_req},
+};
 
-/*use ::x86::{
-    msr, segmentation,
+use super::vmx::control_register_is_valid_spec;
+
+use ::x86::{
+    msr,
+    /*segmentation,
     vmx::vmcs::{
         control::{
             self, EntryControls, ExitControls, PinbasedControls, PrimaryControls, SecondaryControls,
         },
         guest, host,
-    },
+    },*/
 };
 use x86_64::registers::{
-    control::{Cr0, Cr0Flags, Cr4, Cr4Flags},
-    model_specific::EferFlags,
-};*/
+    control::{/*Cr0,*/ Cr0Flags /*, Cr4, Cr4Flags*/},
+    /*model_specific::EferFlags,*/
+};
 
 use super::{
     /*context::VcpuArchState,*/
     types::VcpuSegment,
-    /*vmx::{VmxGuard, context_switch, vmcs::CurrentVmcs},
-    x86,*/
+    vmx::{VmxGuard /*, context_switch, vmcs::CurrentVmcs*/},
+    /*x86,*/
 };
-/*use crate::{
-    Error,
-    arch::trap::{gdt, idt},
+use crate::{
+    /*Error,
+    arch::trap::{gdt, idt},*/
     irq::DisabledLocalIrqGuard,
-    prelude::*,
-};*/
+    /*prelude::*,*/
+};
 
 /// A VMCS control field and its capability requirements.
 #[verus_verify]
@@ -497,7 +503,22 @@ spec fn with_access_rights(&self, access: usize) -> Self {
 } // verus!
 }
 
-/*fn fix_guest_cr0(cr0: u64, _vmx_guard: &VmxGuard, _irq_guard: &DisabledLocalIrqGuard) -> u64 {
+verus! {
+
+spec fn guest_cr_is_fixed(value: u64, result: u64, fixed0: u64, fixed1: u64) -> bool {
+    &&& result == (value | fixed0) & fixed1
+    &&& fixed0 & !fixed1 == 0 ==> control_register_is_valid_spec(result, fixed0, fixed1)
+    &&& (result ^ value) & (fixed1 & !fixed0) == 0
+}
+
+} // verus!
+#[verus_spec(result =>
+    with -> masks: Ghost<(u64, u64)>,
+    ensures
+        guest_cr_is_fixed(cr0, result, masks@.0 & !(CR0_PE | CR0_PG), masks@.1),
+)]
+fn fix_guest_cr0(cr0: u64, _vmx_guard: &VmxGuard, _irq_guard: &DisabledLocalIrqGuard) -> u64 {
+    proof! { broadcast use axiom_cr0_flags_bitor_req; }
     // SAFETY: `_vmx_guard` guarantees VMX support on every CPU.
     let (fixed0, fixed1) = unsafe {
         (
@@ -505,12 +526,20 @@ spec fn with_access_rights(&self, access: usize) -> Self {
             msr::rdmsr(msr::IA32_VMX_CR0_FIXED1),
         )
     };
+    proof_decl! { let ghost raw_masks = (fixed0, fixed1); }
     // Unrestricted guests need not have PE or PG set. The read shadow retains
     // the architectural value, including bits forced by VMX requirements.
     let fixed0 = fixed0 & !(Cr0Flags::PROTECTED_MODE_ENABLE | Cr0Flags::PAGING).bits();
+    proof! { lemma_fix_guest_cr(cr0, fixed0, fixed1); }
+    proof_with!(|= Ghost(raw_masks));
     (cr0 | fixed0) & fixed1
 }
 
+#[verus_spec(result =>
+    with -> masks: Ghost<(u64, u64)>,
+    ensures
+        guest_cr_is_fixed(cr4, result, masks@.0, masks@.1),
+)]
 fn fix_guest_cr4(cr4: u64, _vmx_guard: &VmxGuard, _irq_guard: &DisabledLocalIrqGuard) -> u64 {
     // SAFETY: `_vmx_guard` guarantees VMX support on every CPU.
     let (fixed0, fixed1) = unsafe {
@@ -519,10 +548,12 @@ fn fix_guest_cr4(cr4: u64, _vmx_guard: &VmxGuard, _irq_guard: &DisabledLocalIrqG
             msr::rdmsr(msr::IA32_VMX_CR4_FIXED1),
         )
     };
+    proof! { lemma_fix_guest_cr(cr4, fixed0, fixed1); }
+    proof_with!(|= Ghost((fixed0, fixed1)));
     (cr4 | fixed0) & fixed1
 }
 
-// Each tuple names selector, base, limit and access-rights fields.
+/*// Each tuple names selector, base, limit and access-rights fields.
 const CS: [u32; 4] = [
     guest::CS_SELECTOR,
     guest::CS_BASE,
@@ -571,3 +602,14 @@ const LDTR: [u32; 4] = [
     guest::LDTR_LIMIT,
     guest::LDTR_ACCESS_RIGHTS,
 ];*/
+
+verus! {
+
+#[verifier::bit_vector]
+proof fn lemma_fix_guest_cr(value: u64, fixed0: u64, fixed1: u64)
+    ensures
+        guest_cr_is_fixed(value, (value | fixed0) & fixed1, fixed0, fixed1),
+{
+}
+
+} // verus!

@@ -5,7 +5,6 @@
 //! Verification follows the intended exclusive ownership model: Multiple `IoMem` instances should not overlap, and
 //! `Clone` and `IoMem::slice` are disabled for insensitive mappings; sensitive mappings allow only unsafe I/O.
 use vstd::{arithmetic::power2::is_pow2, prelude::*};
-
 use vstd_extra::{
     SpecAccessors,
     arithmetic::{nat_align_down, nat_align_up},

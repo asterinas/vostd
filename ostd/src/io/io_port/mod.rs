@@ -41,7 +41,7 @@ impl<T> View for PortWriteSequence<T> {
 }
 
 impl<T> PortWriteSequence<T> {
-    pub(crate) proof fn new(writes: Seq<(u16, T)>) -> (tracked trace: Self)
+    pub(crate) proof fn tracked_new(writes: Seq<(u16, T)>) -> (tracked trace: Self)
         ensures
             trace@ == writes,
     {
