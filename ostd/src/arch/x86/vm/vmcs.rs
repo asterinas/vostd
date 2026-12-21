@@ -13,7 +13,7 @@ use vstd_extra::{
 
 use super::vmx::{
     control_register_is_valid_spec,
-    vmcs::{VmcsAccess, committed, lemma_commit_write},
+    vmcs::{VmcsAccess, committed, lemma_commit_write, successful_writes},
 };
 
 use ::x86::{
@@ -373,11 +373,8 @@ impl CurrentVmcs<'_> {
             fixed_writes(final(reads)@.1, final(writes)@, result),
             result is Ok ==> final(writes).fields().contains_pair(
                 control::VMENTRY_CONTROLS, controls()[4].fixed(final(reads)@.1[4].1) as usize),
-            forall|i: int| 0 <= i < final(writes)@.len() &&
-                (result is Ok || i + 1 < final(writes)@.len()) ==> {
-                let w = #[trigger] final(writes)@[i];
-                final(writes).fields().contains_pair(w.0, w.1)
-            },
+            successful_writes(final(writes)@, result).all(|w: (u32, usize)|
+                final(writes).fields().contains_pair(w.0, w.1)),
     )]
     pub(super) fn setup_fixed_controls(&self, _vmx_guard: &VmxGuard) -> Result<()> {
         // SAFETY: `_vmx_guard` guarantees VMX support on every CPU.
@@ -395,11 +392,8 @@ impl CurrentVmcs<'_> {
                 reads@.1.len() == rows.index(),
                 writes@.len() == rows.index(),
                 configured(reads@.1, writes@),
-                forall|i: int| 0 <= i < rows.index() ==> {
-                    let w = #[trigger] writes@[i];
-                    &&& w.0 == controls()[i].field
-                    &&& writes.fields().contains_pair(w.0, w.1)
-                },
+                forall|i: int| 0 <= i < rows.index() ==> (#[trigger] writes@[i]).0 == controls()[i].field,
+                writes@.all(|w: (u32, usize)| writes.fields().contains_pair(w.0, w.1)),
                 self.owns(*writes),
                 writes.fields() == committed(old(writes).fields(), writes@, Ok(())),
         )]

@@ -205,17 +205,26 @@ pub(in crate::arch::vm) open spec fn written(
     }
 }
 
+pub(in crate::arch::vm) open spec fn successful_writes(
+    attempts: Seq<(u32, usize)>,
+    result: Result<()>,
+) -> Seq<(u32, usize)> {
+    if result is Err && attempts.len() > 0 {
+        attempts.drop_last()
+    } else {
+        attempts
+    }
+}
+
 pub(in crate::arch::vm) open spec fn committed(
     before: VmcsFields,
     attempts: Seq<(u32, usize)>,
     result: Result<()>,
 ) -> VmcsFields {
-    let successful = if result is Err && attempts.len() > 0 {
-        attempts.drop_last()
-    } else {
-        attempts
-    };
-    successful.fold_left(before, |fields: VmcsFields, w: (u32, usize)| written(fields, w.0, w.1))
+    successful_writes(attempts, result).fold_left(
+        before,
+        |fields: VmcsFields, w: (u32, usize)| written(fields, w.0, w.1),
+    )
 }
 
 pub(in crate::arch::vm) broadcast proof fn lemma_commit_write(
