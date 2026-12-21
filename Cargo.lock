@@ -800,7 +800,7 @@ version = "0.0.0-2026-12-13-1030"
 
 [[package]]
 name = "verus_builtin_macros"
-version = "0.0.0-2026-12-13-1030"
+version = "0.0.0-2026-12-20-0236"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -846,7 +846,7 @@ checksum = "442887c63f2c839b346c192d047a7c87e73d0689c9157b00b53dcc27dd5ea793"
 
 [[package]]
 name = "vstd"
-version = "0.0.0-2026-12-13-1030"
+version = "0.0.0-2026-12-20-0236"
 dependencies = [
  "verus_builtin",
  "verus_builtin_macros",
