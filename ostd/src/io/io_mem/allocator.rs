@@ -6,9 +6,7 @@
 //!
 //! However, one can verify that if `acquire` succeeds, then acquiring a second overlapping range will fail.
 use vstd::{arithmetic::power2::is_pow2, modes::tracked_swap, prelude::*, resource::Loc};
-use vstd_extra::{
-    once::OnceImpl, range::ranges_disjoint, resource_invariant::TrivialResourceInvariant,
-};
+use vstd_extra::{once::OnceImpl, range::ranges_disjoint, resource_invariant::ValueInvariant};
 
 use crate::specs::arch::PAGE_SIZE;
 use crate::util::range_alloc::FreePermit;
@@ -20,32 +18,32 @@ use core::ops::Range;
 /*use spin::Once;*/
 
 use crate::{
-    debug, /*info,*/
-    io::io_mem::{IoMem, Sensitive},
+    debug, info,
+    io::io_mem::{Insensitive, IoMem, Sensitive},
     mm::{CachePolicy, PageFlags},
     util::range_alloc::RangeAllocator,
 };
 
 /// I/O memory allocator that allocates memory I/O access to device drivers.
 #[verus_verify]
-pub struct IoMemAllocator {
+pub(super) struct IoMemAllocator {
     allocators: Vec<RangeAllocator>,
 }
 
 #[verus_verify]
 impl IoMemAllocator {
-    /// Acquires the I/O memory access for `range`.
+    /// Acquires `range` for insensitive MMIO with the specified cache policy.
     ///
     /// If the range is not available, then the return value will be `None`.
     #[verus_spec(result =>
         requires
-            self.overlaps_range(range) ==> range.start < range.end,
-            self.covers_range(range) && range.start < range.end
-                ==> range.end <= usize::MAX - (PAGE_SIZE - 1),
+            IoMem::supports_cache_policy(cache_policy),
+            self.covers_range(range) && range.start < range.end ==> IoMem::mapping_available(range),
         ensures
             result matches Some(io_mem) ==> {
                 &&& io_mem.paddr() == range.start
                 &&& io_mem.length() == range.end - range.start
+                &&& io_mem.cache_policy() == cache_policy
                 &&& range.start < range.end
                 &&& self.covers_range(range)
                 &&& io_mem.allocation_perm() matches Some(permit)
@@ -53,25 +51,44 @@ impl IoMemAllocator {
                 &&& self.has_allocation(permit.id(), range)
             },
     )]
-    pub fn acquire(&self, range: Range<usize>) -> Option<IoMem> {
+    pub(super) fn acquire(
+        &self,
+        range: Range<usize>,
+        cache_policy: CachePolicy,
+    ) -> Option<IoMem<Insensitive>> {
         proof! {
             broadcast use lemma_any_index;
         }
+        debug!(
+            "Try to acquire security-insensitive MMIO range: {:#x?} with cache policy: {:?}",
+            range, cache_policy
+        );
         proof_decl! {
             let tracked mut allocated: Option<FreePermit>;
         }
+        /* Attach the returned permit to alloc_specific within the fallible call chain.
+         * Origin Rust:
+         * find_allocator(&self.allocators, &range)?
+         *     .alloc_specific(&range)
+         *     .ok()?;
+         */
         (#[verus_spec(with => Tracked(allocated))]
         find_allocator(&self.allocators, &range)?.alloc_specific(&range))
         .ok()?;
 
-        /* debug!("Acquiring MMIO range:{:x?}..{:x?}", range.start, range.end); */
-
         proof! {
             reveal_with_fuel(is_pow2, 13);
         }
-        // SAFETY: The created `IoMem` is guaranteed not to access physical memory or system device I/O.
-        // unsafe { Some(IoMem::new(range, PageFlags::RW, CachePolicy::Uncacheable)) }
-        let mut io_mem = unsafe { IoMem::new(range, PageFlags::RW, CachePolicy::Uncacheable) };
+        // SAFETY:
+        // 1. The `IoMemAllocator` instance is built from an
+        //    `IoMemAllocatorBuilder` instance, which is constructed after the
+        //    kernel page table is activated.
+        // 2. The created `IoMem` is guaranteed not to access physical memory or
+        //    system device I/O.
+        /* The permit must be moved into the `IoMem` before it is wrapped in `Some`.
+         * Origin Rust: unsafe { Some(IoMem::new(range, PageFlags::RW, cache_policy)) }
+         */
+        let mut io_mem = unsafe { IoMem::new(range, PageFlags::RW, cache_policy) };
         proof! {
             tracked_swap(io_mem.tracked_perm.borrow_mut(), &mut allocated);
         }
@@ -91,14 +108,14 @@ impl IoMemAllocator {
             allocated.range() == range,
             self.has_allocation(allocated.id(), range),
     )]
-    pub(in crate::io) unsafe fn recycle(&self, range: Range<usize>) {
+    pub(super) unsafe fn recycle(&self, range: Range<usize>) {
         proof! {
             broadcast use lemma_any_index;
             use_type_invariant(self);
         }
-        let allocator = find_allocator(&self.allocators, &range).unwrap();
+        debug!("Recycling MMIO range: {:#x?}", range);
 
-        /* debug!("Recycling MMIO range:{:x}..{:x}", range.start, range.end); */
+        let allocator = find_allocator(&self.allocators, &range).unwrap();
 
         #[verus_spec(with Tracked(allocated))]
         allocator.free(range);
@@ -135,7 +152,10 @@ impl IoMemAllocatorBuilder {
     ///
     /// # Safety
     ///
-    /// User must ensure the range doesn't belong to physical memory.
+    /// 1. This function must be called at most once.
+    /// 2. This function must be called after the kernel page table is activated
+    ///    on the bootstrapping processor.
+    /// 3. The caller must ensure the range doesn't belong to physical memory.
     #[verus_spec(ret =>
         requires
             ranges_disjoint(ranges@),
@@ -145,10 +165,13 @@ impl IoMemAllocatorBuilder {
             ret.has_registered_windows() == usize_ranges_match_registered(ranges@),
     )]
     pub(crate) unsafe fn new(ranges: Vec<Range<usize>>) -> Self {
-        /* info!(
+        info!(
             "Creating new I/O memory allocator builder, ranges: {:#x?}",
             ranges
-        ); */
+        );
+        /* The explicit element type is needed by the loop invariant.
+         * Origin Rust: let mut allocators = Vec::with_capacity(ranges.len());
+         */
         let mut allocators: Vec<RangeAllocator> = Vec::with_capacity(ranges.len());
         #[verus_spec(it =>
             invariant
@@ -292,14 +315,6 @@ impl IoMemAllocator {
         )
     }
 
-    /// Whether lookup finds a window overlapping the requested endpoints.
-    pub closed spec fn overlaps_range(self, range: Range<usize>) -> bool {
-        self.allocators@.any(
-            |allocator: RangeAllocator|
-                allocator@.start < range.end && range.start < allocator@.end,
-        )
-    }
-
     /// Whether some window wholly covers `range`.
     pub closed spec fn covers_range(self, range: Range<usize>) -> bool {
         self.allocators@.any(
@@ -325,13 +340,23 @@ pub open spec fn io_mem_range_registered(range: Range<usize>) -> bool {
 /// Whether the global I/O memory allocator has been initialized.
 pub uninterp spec fn io_mem_allocator_initialized() -> bool;
 
+pub(super) ghost struct RegisteredWindows;
+
+impl ValueInvariant<IoMemAllocator> for RegisteredWindows {
+    closed spec fn inv(allocator: IoMemAllocator) -> bool {
+        windows_match_registered(allocator.allocators@)
+    }
+}
+
 /// The I/O Memory allocator of the system.
-// Original Rust: pub static IO_MEM_ALLOCATOR: Once<IoMemAllocator> = Once::new();
-pub exec static IO_MEM_ALLOCATOR: OnceImpl<IoMemAllocator, TrivialResourceInvariant>
+/* OnceImpl carries the invariant for the registered MMIO windows.
+ * Origin Rust: pub(super) static IO_MEM_ALLOCATOR: Once<IoMemAllocator> = Once::new();
+ */
+pub(super) exec static IO_MEM_ALLOCATOR: OnceImpl<IoMemAllocator, RegisteredWindows>
     ensures
         IO_MEM_ALLOCATOR.wf(),
 {
-    OnceImpl::new(Ghost(TrivialResourceInvariant))
+    OnceImpl::new(Ghost(RegisteredWindows))
 }
 
 } // verus!
@@ -348,12 +373,14 @@ pub exec static IO_MEM_ALLOCATOR: OnceImpl<IoMemAllocator, TrivialResourceInvari
     ensures
         io_mem_allocator_initialized(),
 )]
-pub(crate) unsafe fn init(io_mem_builder: IoMemAllocatorBuilder) {
+pub(in crate::io) unsafe fn init(io_mem_builder: IoMemAllocatorBuilder) {
     proof! {
         use_type_invariant(&io_mem_builder);
     }
     // SAFETY: The safety is upheld by the caller.
-    // Original Rust: IO_MEM_ALLOCATOR.call_once(|| unsafe { IoMemAllocator::new(io_mem_builder.allocators) });
+    /* Publish the allocator through the verified OnceImpl interface.
+     * Origin Rust: IO_MEM_ALLOCATOR.call_once(|| unsafe { IoMemAllocator::new(io_mem_builder.allocators) });
+     */
     IO_MEM_ALLOCATOR.init(unsafe { IoMemAllocator::new(io_mem_builder.allocators) });
 }
 
@@ -394,7 +421,7 @@ mod test {
     use alloc::vec;
 
     use super::{IoMemAllocator, IoMemAllocatorBuilder};
-    use crate::mm::PAGE_SIZE;
+    use crate::mm::{CachePolicy, PAGE_SIZE};
     // use crate::prelude::ktest;
 
     #[expect(clippy::reversed_empty_ranges)]
@@ -405,16 +432,61 @@ mod test {
         let range = vec![0x4000_0000..0x4200_0000];
         let allocator =
             unsafe { IoMemAllocator::new(IoMemAllocatorBuilder::new(range).allocators) };
-        assert!(allocator.acquire(0..0).is_none());
-        assert!(allocator.acquire(0x4000_0000..0x4000_0000).is_none());
-        assert!(allocator.acquire(0x4000_1000..0x4000_0000).is_none());
-        assert!(allocator.acquire(usize::MAX..0).is_none());
+
+        assert!(allocator.acquire(0..0, CachePolicy::Uncacheable).is_none());
+        assert!(
+            allocator
+                .acquire(usize::MAX..0, CachePolicy::Uncacheable)
+                .is_none()
+        );
+
+        assert!(
+            allocator
+                .acquire(0x4000_0000..0x4000_0000, CachePolicy::Uncacheable)
+                .is_none()
+        );
+        assert!(
+            allocator
+                .acquire(0x4000_1000..0x4000_1000, CachePolicy::Uncacheable)
+                .is_none()
+        );
+        assert!(
+            allocator
+                .acquire(0x41ff_0000..0x41ff_0000, CachePolicy::Uncacheable)
+                .is_none()
+        );
+        assert!(
+            allocator
+                .acquire(0x4200_0000..0x4200_0000, CachePolicy::Uncacheable)
+                .is_none()
+        );
+
+        assert!(
+            allocator
+                .acquire(0x4000_1000..0x4000_0000, CachePolicy::Uncacheable)
+                .is_none()
+        );
+        assert!(
+            allocator
+                .acquire(0x4000_2000..0x4000_1000, CachePolicy::Uncacheable)
+                .is_none()
+        );
+        assert!(
+            allocator
+                .acquire(0x41ff_f000..0x41ff_e000, CachePolicy::Uncacheable)
+                .is_none()
+        );
+        assert!(
+            allocator
+                .acquire(0x4200_0000..0x41ff_f000, CachePolicy::Uncacheable)
+                .is_none()
+        );
     }
 
     // #[ktest]
     #[verus_spec]
     fn conflict_region() {
-        let max_paddr = 0x100_000_000_000; // 16 TB
+        let max_paddr = 0x100_000_000_000; // 16 TiB
 
         let io_mem_region_a = max_paddr..max_paddr + 0x200_0000;
         let io_mem_region_b =
@@ -426,32 +498,54 @@ mod test {
 
         assert!(
             allocator
-                .acquire((io_mem_region_a.start - 1)..io_mem_region_a.start)
+                .acquire(
+                    (io_mem_region_a.start - 1)..io_mem_region_a.start,
+                    CachePolicy::Uncacheable
+                )
                 .is_none()
         );
 
-        // assert!(allocator
-        //    .acquire(io_mem_region_a.start..(io_mem_region_a.start + 1))
-        //    .is_some());
+        /*assert!(
+            allocator
+                .acquire(
+                    io_mem_region_a.start..(io_mem_region_a.start + 1),
+                    CachePolicy::Uncacheable
+                )
+                .is_some()
+        );*/
 
         assert!(
             allocator
-                .acquire((io_mem_region_a.end + 1)..(io_mem_region_b.start - 1))
+                .acquire(
+                    (io_mem_region_a.end + 1)..(io_mem_region_b.start - 1),
+                    CachePolicy::Uncacheable
+                )
                 .is_none()
         );
         assert!(
             allocator
-                .acquire((io_mem_region_a.end - 1)..(io_mem_region_b.start + 1))
+                .acquire(
+                    (io_mem_region_a.end - 1)..(io_mem_region_b.start + 1),
+                    CachePolicy::Uncacheable
+                )
                 .is_none()
         );
 
-        // assert!(allocator
-        //    .acquire((io_mem_region_a.end - 1)..io_mem_region_a.end)
-        //    .is_some());
+        /*assert!(
+            allocator
+                .acquire(
+                    (io_mem_region_a.end - 1)..io_mem_region_a.end,
+                    CachePolicy::Uncacheable
+                )
+                .is_some()
+        );*/
 
         assert!(
             allocator
-                .acquire(io_mem_region_a.end..(io_mem_region_a.end + 1))
+                .acquire(
+                    io_mem_region_a.end..(io_mem_region_a.end + 1),
+                    CachePolicy::Uncacheable
+                )
                 .is_none()
         );
     }
