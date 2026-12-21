@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Types that represent guest-visible x86 CPU state.
+use vstd::prelude::*;
+
 /// Guest general-purpose registers, instruction pointer, and flags.
+#[verus_verify]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VcpuRegs {
@@ -42,10 +45,17 @@ pub struct VcpuRegs {
     pub rflags: usize,
 }
 
+#[verus_verify]
 impl VcpuRegs {
     /// Creates zeroed registers with the fixed bit of `RFLAGS` set.
+    #[verifier::when_used_as_spec(new_spec)]
+    #[verus_spec(returns Self::new_spec())]
     pub const fn new() -> Self {
         const RFLAGS_FIXED_BIT: usize = 1 << 1;
+
+        proof! {
+            assert(1usize << 1 == 2) by (bit_vector);
+        }
 
         Self {
             rax: 0,
@@ -68,17 +78,47 @@ impl VcpuRegs {
             rflags: RFLAGS_FIXED_BIT,
         }
     }
+
+    verus! {
+
+pub open spec fn new_spec() -> Self {
+    Self {
+        rax: 0,
+        rbx: 0,
+        rcx: 0,
+        rdx: 0,
+        rsi: 0,
+        rdi: 0,
+        rbp: 0,
+        rsp: 0,
+        r8: 0,
+        r9: 0,
+        r10: 0,
+        r11: 0,
+        r12: 0,
+        r13: 0,
+        r14: 0,
+        r15: 0,
+        rip: 0,
+        rflags: 2,
+    }
 }
 
+} // verus!
+}
+
+#[verus_verify]
 impl Default for VcpuRegs {
+    #[verus_spec(returns Self::new())]
     fn default() -> Self {
         Self::new()
     }
 }
 
 /// Guest special-register state.
+#[verus_verify]
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, /* Default, */ Eq, PartialEq)]
 pub struct VcpuSregs {
     /// The code segment.
     pub cs: VcpuSegment,
@@ -116,13 +156,76 @@ pub struct VcpuSregs {
     pub interrupt_bitmap: [u64; 4],
 }
 
+verus! {
+
+impl VcpuSregs {
+    pub open spec fn default_spec() -> Self {
+        Self {
+            cs: VcpuSegment::default_spec(),
+            ds: VcpuSegment::default_spec(),
+            es: VcpuSegment::default_spec(),
+            fs: VcpuSegment::default_spec(),
+            gs: VcpuSegment::default_spec(),
+            ss: VcpuSegment::default_spec(),
+            tr: VcpuSegment::default_spec(),
+            ldt: VcpuSegment::default_spec(),
+            gdt: VcpuDescTable::default_spec(),
+            idt: VcpuDescTable::default_spec(),
+            cr0: 0,
+            cr2: 0,
+            cr3: 0,
+            cr4: 0,
+            efer: 0,
+            apic_base: 0,
+            interrupt_bitmap: [0, 0, 0, 0],
+        }
+    }
+}
+
+} // verus!
+/* Implement the derived zero default explicitly to give it a Verus specification.
+ * Origin Rust: #[derive(Default)]
+ */
+#[verus_verify]
+impl Default for VcpuSregs {
+    #[verus_spec(returns Self::default_spec())]
+    fn default() -> Self {
+        Self {
+            cs: VcpuSegment::default(),
+            ds: VcpuSegment::default(),
+            es: VcpuSegment::default(),
+            fs: VcpuSegment::default(),
+            gs: VcpuSegment::default(),
+            ss: VcpuSegment::default(),
+            tr: VcpuSegment::default(),
+            ldt: VcpuSegment::default(),
+            gdt: VcpuDescTable::default(),
+            idt: VcpuDescTable::default(),
+            cr0: 0,
+            cr2: 0,
+            cr3: 0,
+            cr4: 0,
+            efer: 0,
+            apic_base: 0,
+            interrupt_bitmap: [0, 0, 0, 0],
+        }
+    }
+}
+
+#[verus_verify]
 impl VcpuSregs {
     /// Creates real-mode state with zero-based 64-KiB segments and paging disabled.
+    #[verifier::when_used_as_spec(new_real_mode_spec)]
+    #[verus_spec(returns Self::new_real_mode_spec())]
     pub fn new_real_mode() -> Self {
         const CR0_EXTENSION_TYPE: u64 = 1 << 4;
         const DATA_READ_WRITE_ACCESSED: u8 = 0x3;
         const CODE_EXEC_READ_ACCESSED: u8 = 0xb;
         const BUSY_TSS: u8 = 0xb;
+
+        proof! {
+            assert(1u64 << 4 == 16) by (bit_vector);
+        }
 
         let data = VcpuSegment {
             limit: 0xffff,
@@ -155,13 +258,40 @@ impl VcpuSregs {
             ..Self::default()
         }
     }
+
+    verus! {
+
+pub open spec fn new_real_mode_spec() -> Self {
+    let data = VcpuSegment {
+        limit: 0xffff,
+        type_: 3,
+        present: 1,
+        s: 1,
+        ..VcpuSegment::default_spec()
+    };
+    Self {
+        cs: VcpuSegment { type_: 0xb, ..data },
+        ds: data,
+        es: data,
+        fs: data,
+        gs: data,
+        ss: data,
+        tr: VcpuSegment { type_: 0xb, s: 0, ..data },
+        ldt: VcpuSegment { unusable: 1, ..VcpuSegment::default_spec() },
+        cr0: 0x10,
+        ..Self::default_spec()
+    }
+}
+
+} // verus!
 }
 
 /// Guest segment-register state.
 ///
 /// Refer to: Intel SDM Vol. 3A, 3.4.5 "Segment Descriptors".
+#[verus_verify]
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, /* Default, */ Eq, PartialEq)]
 pub struct VcpuSegment {
     /// The segment base address.
     pub base: u64,
@@ -191,9 +321,58 @@ pub struct VcpuSegment {
     pub padding: u8,
 }
 
+verus! {
+
+impl VcpuSegment {
+    pub open spec fn default_spec() -> Self {
+        Self {
+            base: 0,
+            limit: 0,
+            selector: 0,
+            type_: 0,
+            present: 0,
+            dpl: 0,
+            db: 0,
+            s: 0,
+            l: 0,
+            g: 0,
+            avl: 0,
+            unusable: 0,
+            padding: 0,
+        }
+    }
+}
+
+} // verus!
+/* Implement the derived zero default explicitly to give it a Verus specification.
+ * Origin Rust: #[derive(Default)]
+ */
+#[verus_verify]
+impl Default for VcpuSegment {
+    #[verus_spec(returns Self::default_spec())]
+    fn default() -> Self {
+        Self {
+            base: 0,
+            limit: 0,
+            selector: 0,
+            type_: 0,
+            present: 0,
+            dpl: 0,
+            db: 0,
+            s: 0,
+            l: 0,
+            g: 0,
+            avl: 0,
+            unusable: 0,
+            padding: 0,
+        }
+    }
+}
+
 /// Guest descriptor-table state.
+#[verus_verify]
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, /* Default, */ Eq, PartialEq)]
 pub struct VcpuDescTable {
     /// The linear base address of the descriptor table.
     pub base: u64,
@@ -203,7 +382,31 @@ pub struct VcpuDescTable {
     pub padding: [u16; 3],
 }
 
-/// Guest MSR state that is not already stored in [`VcpuSregs`].
+verus! {
+
+impl VcpuDescTable {
+    pub open spec fn default_spec() -> Self {
+        Self { base: 0, limit: 0, padding: [0, 0, 0] }
+    }
+}
+
+} // verus!
+/* Implement the derived zero default explicitly to give it a Verus specification.
+ * Origin Rust: #[derive(Default)]
+ */
+#[verus_verify]
+impl Default for VcpuDescTable {
+    #[verus_spec(returns Self::default_spec())]
+    fn default() -> Self {
+        Self {
+            base: 0,
+            limit: 0,
+            padding: [0, 0, 0],
+        }
+    }
+}
+
+/*/// Guest MSR state that is not already stored in [`VcpuSregs`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VcpuMsrs {
     /// The page attribute table.
@@ -242,4 +445,4 @@ pub struct GuestInterrupt {
 pub struct GuestTimerInstant {
     /// The timestamp-counter value.
     pub tsc: u64,
-}
+}*/

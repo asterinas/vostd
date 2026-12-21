@@ -40,7 +40,16 @@ pub use riscv::*;
 mod loongarch;
 #[cfg(target_arch = "loongarch64")]
 pub use loongarch::*;
+
+#[cfg(target_arch = "aarch64")]
+mod arm;
+#[cfg(target_arch = "aarch64")]
+pub use arm::*;
+
 verus! {
+
+#[cfg(target_arch = "aarch64")]
+pub type CurrentArch = ArmArch;
 
 /// The architecture selected by the current verification target.
 #[cfg(target_arch = "x86_64")]

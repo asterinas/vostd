@@ -50,7 +50,7 @@ preserve existing comments during proof work (see PR
 - [`document-verified-apis`](maintainability.md#document-verified-apis) — preserve existing rustdoc; add prose only for concrete missing caller information, without requiring verification sections or helper summaries.
 - [`narrow-lint-suppressions`](maintainability.md#narrow-lint-suppressions) — suppress a lint only at the smallest scope that requires it.
 - [`right-size-spec-placement`](maintainability.md#right-size-spec-placement) — keep small local models near their implementation unless they form a reusable subsystem.
-- [`generate-repeated-spec-helpers`](maintainability.md#generate-repeated-spec-helpers) — derive spec functions that repeat verbatim across per-type instantiations from a `macro_rules!` macro.
+- [`generate-repeated-spec-helpers`](maintainability.md#generate-repeated-spec-helpers) — use `SpecAccessors` for direct field getters and `macro_rules!` for other spec helpers with identical bodies across types.
 - [`document-real-proof-debt`](maintainability.md#document-real-proof-debt) — keep proof comments tied to real source constraints and mark unresolved boundaries explicitly.
 - [`qualified-verus-spec-calls`](maintainability.md#qualified-verus-spec-calls) — use qualified paths where `#[verus_spec]` attaches a specification to a call.
 - [`pair-exec-helpers-with-spec-models`](maintainability.md#pair-exec-helpers-with-spec-models) — prefer `dual_spec` when one definition serves both modes; otherwise bind an exec helper to a spec twin via `#[verus_spec(returns ...)]` and, when the signature matches, `when_used_as_spec`; prefer the exec API name in specs once mapped, and keep differently-shaped spec fns where the faithful model needs `int` views or total arithmetic.
