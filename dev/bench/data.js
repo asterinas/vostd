@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797833509829,
+  "lastUpdate": 1797858253772,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -21270,6 +21270,96 @@ window.BENCHMARK_DATA = {
             "value": 1459211,
             "unit": "rlimit",
             "extra": "smt-run=589ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "64517311+rikosellic@users.noreply.github.com",
+            "name": "Xinyi Wan",
+            "username": "rikosellic"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "86e0449ff5fe01a6aebaaba764a82ac289d3784d",
+          "message": "fix: exclusive ownership in `PointsToArray` (#1081)",
+          "timestamp": "2026-12-21T20:55:04+08:00",
+          "tree_id": "08d39f7f0b7ee9d2d4386e63a111d628643b3f54",
+          "url": "https://github.com/asterinas/vostd/commit/86e0449ff5fe01a6aebaaba764a82ac289d3784d"
+        },
+        "date": 1797858253071,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1102919956,
+            "unit": "rlimit",
+            "extra": "verified=5544 errors=0 smt-run=262,101ms wall=230,997ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 307529270,
+            "unit": "rlimit",
+            "extra": "smt-run=90,617ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 139375375,
+            "unit": "rlimit",
+            "extra": "smt-run=35,652ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::mapping_set_lemmas",
+            "value": 67616531,
+            "unit": "rlimit",
+            "extra": "smt-run=17,746ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=2,416ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 8787959,
+            "unit": "rlimit",
+            "extra": "smt-run=1,032ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,402ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=638ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2027793,
+            "unit": "rlimit",
+            "extra": "smt-run=552ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=536ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1459211,
+            "unit": "rlimit",
+            "extra": "smt-run=300ms"
           }
         ]
       }
