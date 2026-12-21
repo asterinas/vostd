@@ -3,6 +3,7 @@
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::raw_ptr::PointsTo;
+use vstd_extra::SpecAccessors;
 
 use crate::task::TaskContextApi;
 
@@ -10,9 +11,10 @@ core::arch::global_asm!(include_str!("switch.S"));
 
 #[verus_verify]
 #[repr(C)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 pub(crate) struct TaskContext {
     regs: CalleeRegs,
+    #[spec_accessor]
     rip: usize,
 }
 
@@ -117,11 +119,6 @@ impl TaskContext {
 
     pub closed spec fn stack_pointer_spec(&self) -> usize {
         self.regs.rsp as usize
-    }
-
-    /// The saved instruction pointer, exposed through a closed specification.
-    pub closed spec fn rip_spec(&self) -> usize {
-        self.rip
     }
 }
 

@@ -50,6 +50,9 @@ pub mod arch;
 #[cfg(target_arch = "loongarch64")]
 #[path = "arch/loongarch/mod.rs"]
 pub mod arch;
+#[cfg(target_arch = "aarch64")]
+#[path = "arch/arm/mod.rs"]
+pub mod arch;
 pub mod boot;
 pub mod console;
 pub mod cpu;
@@ -65,9 +68,11 @@ pub mod prelude;
 pub mod sync;
 pub mod task;
 pub mod timer;
-// pub mod user;
+pub mod user;
+
 #[path = "../specs/mod.rs"]
 pub mod specs;
+
 pub mod util;
 
 #[cfg(feature = "coverage")]

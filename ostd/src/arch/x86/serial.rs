@@ -3,6 +3,8 @@
 use vstd::prelude::*;
 use vstd_extra::external::{group_io_port_models, valid_io_port_access};
 
+use crate::io::needs_write_sequence;
+
 use spin::Once;
 use x86_64::instructions::port::ReadWriteAccess;
 
@@ -33,6 +35,13 @@ verus! {
 
 broadcast use group_io_port_models;
 
+impl SerialAccess {
+    #[verifier::type_invariant]
+    closed spec fn port_ranges_disjoint(&self) -> bool {
+        self@.all(|addr: u16| !needs_write_sequence(addr))
+    }
+}
+
 impl View for SerialAccess {
     type V = Seq<u16>;
 
@@ -60,6 +69,8 @@ impl SerialAccess {
     #[verus_spec(ret =>
         requires
             port <= u16::MAX - 6,
+            forall|addr: u16| port <= addr <= port + 6 ==>
+                !#[trigger] needs_write_sequence(addr),
         ensures
             ret@ == Seq::new(7, |i: int| (port + i) as u16),
             ret@.all(|addr: u16| valid_io_port_access::<u8>(addr)),
@@ -126,14 +137,43 @@ impl Ns16550aAccess for SerialAccess {
 
     #[verus_spec(ensures final(self)@ == old(self)@)]
     fn write(&mut self, reg: Ns16550aRegister, val: u8) {
+        proof! { use_type_invariant(&*self); }
         match reg {
-            Ns16550aRegister::DataOrDivisorLo => self.data.write(val),
-            Ns16550aRegister::IntEnOrDivisorHi => self.int_en.write(val),
-            Ns16550aRegister::FifoCtrl => self.fifo_ctrl.write(val),
-            Ns16550aRegister::LineCtrl => self.line_ctrl.write(val),
-            Ns16550aRegister::ModemCtrl => self.modem_ctrl.write(val),
-            Ns16550aRegister::LineStat => self.line_stat.write(val),
-            Ns16550aRegister::ModemStat => self.modem_stat.write(val),
+            Ns16550aRegister::DataOrDivisorLo =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.data.write(val)
+            }
+            Ns16550aRegister::IntEnOrDivisorHi =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.int_en.write(val)
+            }
+            Ns16550aRegister::FifoCtrl =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.fifo_ctrl.write(val)
+            }
+            Ns16550aRegister::LineCtrl =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.line_ctrl.write(val)
+            }
+            Ns16550aRegister::ModemCtrl =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.modem_ctrl.write(val)
+            }
+            Ns16550aRegister::LineStat =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.line_stat.write(val)
+            }
+            Ns16550aRegister::ModemStat =>
+            {
+                #[verus_spec(with Tracked(None))]
+                self.modem_stat.write(val)
+            }
         }
     }
 }

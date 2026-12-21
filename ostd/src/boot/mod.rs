@@ -48,6 +48,7 @@ static INFO: Once<BootInfo> = Once::new();
 /// The boot crate can choose either providing the raw RSDP physical address or
 /// providing the RSDT/XSDT physical address after parsing RSDP.
 /// This is because bootloaders differ in such behaviors.
+#[verus_verify]
 #[derive(Copy, Clone, Debug)]
 pub enum BootloaderAcpiArg {
     /// The bootloader does not provide one.
@@ -98,12 +99,6 @@ pub(crate) struct EarlyBootInfo {
 /// The boot-time information.
 pub(crate) static EARLY_INFO: Once<EarlyBootInfo> = Once::new();
 
-verus! {
-
-#[verifier::external_type_specification]
-pub struct ExLevelFilter(LevelFilter);
-
-} // verus!
 /// Arguments consumed before the heap and console are initialized.
 #[verus_verify]
 pub struct EarlyCmdline {
