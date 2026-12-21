@@ -9,6 +9,15 @@ pub struct ExLogLevel(::log::Level);
 #[verifier::external_type_specification]
 pub struct ExLogLevelFilter(::log::LevelFilter);
 
+/// log 0.4.27 derives PartialEq for this fieldless enum.
+pub assume_specification[ <::log::LevelFilter as PartialEq>::eq ](
+    left: &::log::LevelFilter,
+    right: &::log::LevelFilter,
+) -> bool
+    returns
+        *left == *right,
+;
+
 /// log 0.4.27 stores the discriminant into its relaxed atomic max-level global.
 /// Concurrent stores can supersede this update before the caller observes it.
 pub assume_specification[ ::log::set_max_level ](level: ::log::LevelFilter)
@@ -38,9 +47,9 @@ pub uninterp spec fn record_args<'a>(record: &::log::Record<'a>) -> core::fmt::A
 
 pub assume_specification<'a, 'r>[ ::log::Record::<'a>::args ](
     record: &'r ::log::Record<'a>,
-) -> (ret: &'r core::fmt::Arguments<'a>)
-    ensures
-        *ret == record_args(record),
+) -> &'r core::fmt::Arguments<'a>
+    returns
+        record_args(record),
     no_unwind
 ;
 
