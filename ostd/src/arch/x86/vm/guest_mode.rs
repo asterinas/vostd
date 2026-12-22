@@ -7,20 +7,17 @@ use vstd::{
     bits::{lemma_u64_shl_is_mul, lemma_u64_shr_is_div},
     prelude::*,
 };
+use vstd_extra::external::x86::{control, guest, msr};
 
-use x86::{
-    msr,
-    vmx::vmcs::{control, guest},
-};
+use crate::specs::arch::vmcs::{VmcsAccess, VmcsTrace};
+
 /*use x86_64::{VirtAddr, instructions::tables::lgdt, structures::DescriptorTablePointer};
 
 */
 use super::{
     /*GuestContext, GuestExitInfo,*/
     VcpuArchState, /*VmxExitReason, exit,*/
-    vmx::{
-        /*VmxGuard,*/ vmcs::{CurrentVmcs, VmcsAccess, VmcsTrace},
-    },
+    vmx::{/*VmxGuard,*/ vmcs::CurrentVmcs},
 };
 use crate::{
     Error,

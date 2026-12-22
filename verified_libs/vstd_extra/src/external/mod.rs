@@ -65,6 +65,7 @@ use vstd::prelude::*;
 
 verus! {
 
+// TODO: Propose the opaque RefMut declaration to Verus and remove this model once vstd provides it.
 #[verifier::external_type_specification]
 #[verifier::external_body]
 #[verifier::reject_recursive_types(T)]

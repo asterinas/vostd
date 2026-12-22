@@ -25,6 +25,7 @@ pub assume_specification<T, F: FnOnce(T) -> bool>[ Option::<T>::is_some_and ](
 ;
 
 /// Rust 1.100.1 `core::option` calls `f` only for `Some` and otherwise returns the eager default.
+// TODO: Propose Option::map_or to Verus and remove this model once vstd provides it.
 pub assume_specification<T, U, F: FnOnce(T) -> U>[ Option::<T>::map_or ](
     option: Option<T>,
     default: U,

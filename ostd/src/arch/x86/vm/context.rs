@@ -205,6 +205,14 @@ impl GuestContext {
         self.vmcs == other.vmcs
     }
 
+    pub(super) broadcast proof fn lemma_same_vmcs(&self, other: &Self)
+        requires
+            #[trigger] self.same_vmcs(other),
+        ensures
+            self.vmcs_spec() == other.vmcs_spec(),
+    {
+    }
+
     pub(super) closed spec fn vmcs_spec(&self) -> Vmcs {
         self.vmcs
     }

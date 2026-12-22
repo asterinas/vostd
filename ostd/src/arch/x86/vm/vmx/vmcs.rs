@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
 
+use crate::specs::arch::vmcs::{VmcsAccess, VmcsTrace};
+
 use alloc::collections::BTreeMap;
 use core::{
     cell::{/*RefCell,*/ RefMut},
-    sync::atomic::{AtomicBool /*Ordering*/},
+    sync::atomic::{AtomicBool /*, Ordering*/},
 };
 /*use x86::{
     msr::{IA32_VMX_BASIC, rdmsr},
@@ -15,10 +17,10 @@ use core::{
 use super::{VmxGuard, /*context_switch,*/ instructions};
 use crate::{
     /*Error,*/
-    cpu::{CpuId /*CpuSet, PinCurrentCpu*/},
+    cpu::{CpuId /*, CpuSet, PinCurrentCpu*/},
     /*cpu_local,*/
     irq::{/*self,*/ DisabledLocalIrqGuard},
-    mm::{Frame /*FrameAllocOptions, paddr_to_vaddr*/},
+    mm::{Frame /*, FrameAllocOptions, paddr_to_vaddr*/},
     prelude::*,
     sync::{/*LocalIrqDisabled, PreemptDisabled,*/ SpinLock /*, SpinLockGuard*/},
     /*task::{self, atomic_mode::AsAtomicModeGuard},*/
@@ -107,18 +109,6 @@ struct VmcsState {
 }
 
 */
-verus! {
-
-pub(in crate::arch::vm) ghost enum VmcsAccess {
-    Read(u32, Result<usize>),
-    Write(u32, usize, Result<()>),
-}
-
-pub(in crate::arch::vm) tracked struct VmcsTrace {
-    pub ghost accesses: Seq<VmcsAccess>,
-}
-
-} // verus!
 /// Exclusive access to the current CPU's VMCS with local IRQs disabled.
 #[verus_verify]
 pub(in crate::arch::vm) struct CurrentVmcs<'a> {

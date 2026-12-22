@@ -8,6 +8,20 @@ use vstd::{prelude::*, std_specs::ops::BitOrSpec};
 use core::{arch::x86_64::CpuidResult, ops::BitOr};
 use x86::{cpuid::CpuIdResult, vmx::vmcs::control::PrimaryControls};
 
+pub mod msr {
+    pub use x86::msr::{IA32_VMX_MISC, rdmsr};
+}
+
+pub mod guest {
+    pub use x86::vmx::vmcs::guest::{INTERRUPTIBILITY_STATE, RFLAGS, VMX_PREEMPTION_TIMER_VALUE};
+}
+
+pub mod control {
+    pub use x86::vmx::vmcs::control::{
+        PRIMARY_PROCBASED_EXEC_CONTROLS, PrimaryControls, VMENTRY_INTERRUPTION_INFO_FIELD,
+    };
+}
+
 pub use x86::{
     apic::xapic::{
         XAPIC_EOI, XAPIC_ESR, XAPIC_ICR0, XAPIC_ICR1, XAPIC_ID, XAPIC_LVT_TIMER, XAPIC_SVR,
