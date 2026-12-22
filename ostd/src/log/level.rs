@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Log level and level filter types.
+use vstd::{
+    prelude::*,
+    std_specs::cmp::{OrdSpec, OrdSpecImpl, PartialEqSpecImpl, PartialOrdSpec, PartialOrdSpecImpl},
+};
+
+use core::cmp::Ordering;
+
 use core::fmt;
 
 /// Kernel log level, matching the severity levels described in `syslog(2)`.
@@ -39,6 +46,7 @@ use core::fmt;
 /// | Info         | Info (6)           | |
 /// | Debug        | Debug (7)          | |
 /// | Trace        | Debug (7)          | Bridge only; no `trace!` macro in OSTD |
+#[verus_verify]
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Level {
@@ -60,10 +68,12 @@ pub enum Level {
     Debug = 7,
 }
 
+#[verus_verify]
 impl Level {
     /// Creates a `Level` from a numeric value (0--7).
     ///
     /// Values > 7 are clamped to `Debug`.
+    #[verus_spec(ret => ensures ret as u8 == if val < 7 { val } else { 7 })]
     pub const fn from_u8(val: u8) -> Self {
         match val {
             0 => Self::Emerg,
@@ -78,6 +88,7 @@ impl Level {
     }
 }
 
+#[verus_verify]
 impl fmt::Display for Level {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(match self {
@@ -105,6 +116,7 @@ impl fmt::Display for Level {
 /// LevelFilter::Error(4)   -> Emerg(0), Alert(1), Crit(2), Error(3)
 /// LevelFilter::Debug(8)   -> everything
 /// ```
+#[verus_verify]
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum LevelFilter {
@@ -128,14 +140,58 @@ pub enum LevelFilter {
     Debug = 8,
 }
 
+// Rust derives equality and ordering for these fieldless enums from their discriminants.
+macro_rules! impl_level_cmp_specs {
+    ($ty:ty) => {
+        verus! {
+            impl PartialEqSpecImpl for $ty {
+                open spec fn obeys_eq_spec() -> bool {
+                    true
+                }
+
+                open spec fn eq_spec(&self, other: &Self) -> bool {
+                    *self == *other
+                }
+            }
+
+            impl OrdSpecImpl for $ty {
+                open spec fn obeys_cmp_spec() -> bool {
+                    true
+                }
+
+                open spec fn cmp_spec(&self, other: &Self) -> Ordering {
+                    <u8 as OrdSpec>::cmp_spec(&(*self as u8), &(*other as u8))
+                }
+            }
+
+            impl PartialOrdSpecImpl for $ty {
+                open spec fn obeys_partial_cmp_spec() -> bool {
+                    true
+                }
+
+                open spec fn partial_cmp_spec(&self, other: &Self) -> Option<Ordering> {
+                    <u8 as PartialOrdSpec>::partial_cmp_spec(&(*self as u8), &(*other as u8))
+                }
+            }
+        }
+    };
+}
+
+impl_level_cmp_specs!(Level);
+impl_level_cmp_specs!(LevelFilter);
+
+#[verus_verify]
 impl LevelFilter {
     /// Returns `true` if `level` passes this filter.
     #[inline]
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns self.is_enabled(level))]
     pub const fn is_enabled(self, level: Level) -> bool {
         (self as u8) > (level as u8)
     }
 
     /// Constructs a filter that enables `level` and all more-severe levels.
+    #[verus_spec(ret => ensures ret as u8 == (level as u8) + 1)]
     pub const fn from_level(level: Level) -> Self {
         match level {
             Level::Emerg => Self::Emerg,
@@ -152,6 +208,8 @@ impl LevelFilter {
     /// Creates a `LevelFilter` from a numeric value (0--8).
     ///
     /// Values > 8 are clamped to `Debug`.
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns Self::from_u8(val))]
     pub const fn from_u8(val: u8) -> Self {
         match val {
             0 => Self::Off,
@@ -167,12 +225,13 @@ impl LevelFilter {
     }
 }
 
-#[cfg(ktest)]
+// #[cfg(ktest)]
 mod test {
     use super::*;
-    use crate::prelude::*;
+    // use crate::prelude::*;
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn level_ordering() {
         assert!(Level::Emerg < Level::Alert);
         assert!(Level::Alert < Level::Crit);
@@ -183,7 +242,8 @@ mod test {
         assert!(Level::Info < Level::Debug);
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn level_filter_enabled() {
         assert!(!LevelFilter::Off.is_enabled(Level::Emerg));
         assert!(LevelFilter::Emerg.is_enabled(Level::Emerg));
@@ -194,14 +254,16 @@ mod test {
         assert!(LevelFilter::Debug.is_enabled(Level::Debug));
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn level_from_u8_clamping() {
         assert_eq!(Level::from_u8(0), Level::Emerg);
         assert_eq!(Level::from_u8(7), Level::Debug);
         assert_eq!(Level::from_u8(255), Level::Debug);
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn level_filter_from_level() {
         assert_eq!(LevelFilter::from_level(Level::Error), LevelFilter::Error);
         assert_eq!(LevelFilter::from_level(Level::Debug), LevelFilter::Debug);

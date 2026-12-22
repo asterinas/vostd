@@ -788,11 +788,11 @@ dependencies = [
 
 [[package]]
 name = "verus_builtin"
-version = "0.0.0-2026-11-22-0344"
+version = "0.0.0-2026-12-13-1030"
 
 [[package]]
 name = "verus_builtin_macros"
-version = "0.0.0-2026-12-06-0432"
+version = "0.0.0-2026-12-20-0236"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -838,7 +838,7 @@ checksum = "442887c63f2c839b346c192d047a7c87e73d0689c9157b00b53dcc27dd5ea793"
 
 [[package]]
 name = "vstd"
-version = "0.0.0-2026-12-06-0432"
+version = "0.0.0-2026-12-20-0236"
 dependencies = [
  "verus_builtin",
  "verus_builtin_macros",
@@ -851,14 +851,28 @@ version = "0.1.0"
 dependencies = [
  "acpi",
  "bitvec",
+ "log",
+ "loongArch64",
+ "riscv",
  "smallvec",
  "spin",
  "tdx-guest",
+ "uefi",
  "uefi-raw",
  "vstd",
+ "vstd_extra_macros",
  "x86",
  "x86_64",
  "xmas-elf",
+]
+
+[[package]]
+name = "vstd_extra_macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.101",
 ]
 
 [[package]]
