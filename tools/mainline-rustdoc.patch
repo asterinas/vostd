@@ -26,60 +26,6 @@ index 2523e77a6..89df2e163 100644
  bitvec.workspace = true
  gimli.workspace = true
  id-alloc.workspace = true
-diff --git a/ostd/src/arch/x86/cpu/context/mod.rs b/ostd/src/arch/x86/cpu/context/mod.rs
-index ba577f1bb..b17715da4 100644
---- a/ostd/src/arch/x86/cpu/context/mod.rs
-+++ b/ostd/src/arch/x86/cpu/context/mod.rs
-@@ -24,7 +24,7 @@ use crate::{
-     debug,
-     irq::{DisabledLocalIrqGuard, call_irq_callback_functions},
-     mm::Vaddr,
--    user::{ReturnReason, UserContextApi, UserContextApiInternal, UserModeHooks},
-+    user::{ReturnReason, UserContextApi, UserContextApiInternal},
- };
-
- cfg_select! {
-@@ -360,7 +360,7 @@ impl UserContext {
- }
-
- impl UserContextApiInternal for UserContext {
--    fn execute<T: UserModeHooks>(&mut self, hooks: &T) -> ReturnReason {
-+    fn execute<F: FnMut() -> bool>(&mut self, mut has_kernel_event: F) -> ReturnReason {
-         const SYSCALL_TRAPNUM: usize = 0x100;
-
-         // Return when it is syscall or cpu exception type is Fault or Trap.
-@@ -368,7 +368,6 @@ impl UserContextApiInternal for UserContext {
-             crate::task::scheduler::might_preempt();
-
-             let irq_guard = crate::irq::disable_local();
--            hooks.pre_user_run(&irq_guard);
-             self.user_context.run(&irq_guard);
-
-             let exception =
-@@ -408,7 +407,7 @@ impl UserContextApiInternal for UserContext {
-                 }
-             }
-
--            if hooks.has_kernel_event() {
-+            if has_kernel_event() {
-                 break ReturnReason::KernelEvent;
-             }
-         }
-@@ -519,6 +518,14 @@ bitflags! {
- }
-
- impl UserContextApi for UserContext {
-+    fn trap_number(&self) -> usize {
-+        self.user_context.trap_num
-+    }
-+
-+    fn trap_error_code(&self) -> usize {
-+        self.user_context.error_code
-+    }
-+
-     fn set_instruction_pointer(&mut self, ip: usize) {
-         self.set_rip(ip);
-     }
 diff --git a/ostd/src/arch/x86/io/io_mem.rs b/ostd/src/arch/x86/io/io_mem.rs
 index c4f0add33..333ba5708 100644
 --- a/ostd/src/arch/x86/io/io_mem.rs
@@ -325,10 +271,10 @@ index 8444062c0..ab17c218e 100644
  mod types;
  mod vmcs;
 diff --git a/ostd/src/lib.rs b/ostd/src/lib.rs
-index 78ce7c9f8..d5f3fa360 100644
+index 4a1637b4a..1a8d45223 100644
 --- a/ostd/src/lib.rs
 +++ b/ostd/src/lib.rs
-@@ -22,6 +22,7 @@
+@@ -23,6 +23,7 @@
  #![feature(unbounded_shifts)]
  #![expect(internal_features)]
  #![no_std]
@@ -336,7 +282,7 @@ index 78ce7c9f8..d5f3fa360 100644
  #![warn(missing_docs)]
 
  extern crate alloc;
-@@ -165,7 +166,7 @@ pub(crate) static IN_BOOTSTRAP_CONTEXT: AtomicBool = AtomicBool::new(true);
+@@ -166,7 +167,7 @@ pub(crate) static IN_BOOTSTRAP_CONTEXT: AtomicBool = AtomicBool::new(true);
  /// The component system uses this function to call the initialization functions of
  /// the components.
  fn invoke_ffi_init_funcs() {
@@ -411,16 +357,3 @@ index bf19b24d7..0ecc79593 100644
  cpu_local_cell! {
      /// The `Arc` pointer to the activated VM space on this CPU. If the pointer
      /// is NULL, it means that the activated page table is merely the kernel
-diff --git a/ostd/src/user.rs b/ostd/src/user.rs
-index 351112199..168c6726f 100644
---- a/ostd/src/user.rs
-+++ b/ostd/src/user.rs
-@@ -2,7 +2,7 @@
-
- //! User mode.
-
--use crate::{arch::trap::TrapFrame, cpu::context::UserContext};
-+use crate::{arch::trap::TrapFrame, arch::cpu::context::UserContext};
-
- /// Specific architectures need to implement this trait. This should only used in [`UserMode`]
- ///

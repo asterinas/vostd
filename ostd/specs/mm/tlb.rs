@@ -29,7 +29,7 @@
 //! `page_keeper` of `OpsStack` is commented out, so the frame passed to
 //! `TlbFlusher::issue_tlb_flush_with` is dropped once the request is recorded.
 use vstd::prelude::*;
-use vstd_extra::ownership::*;
+use vstd_extra::{SpecAccessors, ownership::*};
 
 use crate::specs::mm::page_table::*;
 
@@ -106,7 +106,10 @@ impl Inv for CpuTlbState {
 }
 
 /// The TLB of one CPU.
+#[derive(SpecAccessors)]
 pub ghost struct CpuTlb {
+    /// The CPU whose TLB this is.
+    #[spec_accessor]
     cpu: CpuIdx,
     state: CpuTlbState,
 }
@@ -116,13 +119,6 @@ impl View for CpuTlb {
 
     closed spec fn view(&self) -> CpuTlbState {
         self.state
-    }
-}
-
-impl CpuTlb {
-    /// The CPU whose TLB this is.
-    pub closed spec fn cpu(self) -> CpuIdx {
-        self.cpu
     }
 }
 
