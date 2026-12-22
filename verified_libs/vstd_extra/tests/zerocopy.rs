@@ -3,7 +3,12 @@
 #![verifier::allow(unknown_automatic_derive)]
 
 use vstd::{bytes::spec_u32_from_le_bytes, prelude::*};
-use vstd_extra::external::zerocopy::{FromBytesSpec, FromBytesSpecImpl, IntoBytesSpec};
+use vstd_extra::{
+    external::zerocopy::{
+        FromBytesSpec, FromBytesSpecImpl, IntoBytesSpec, decode_pod, obeys_pod_roundtrip,
+    },
+    seq_extra::lemma_seq_to_array_view,
+};
 
 use zerocopy::{FromBytes, IntoBytes};
 
@@ -55,6 +60,40 @@ fn array_roundtrip(bytes: &[u8])
     let value = <[u8; 4]>::read_from_bytes(bytes).unwrap();
     let encoded = value.as_bytes();
     assert(encoded@ == bytes@);
+}
+
+fn array_elements_decode_in_order(bytes: &[u8])
+    requires
+        bytes.len() == size_of::<[u32; 2]>(),
+{
+    broadcast use lemma_seq_to_array_view;
+
+    let value = <[u32; 2]>::read_from_bytes(bytes).unwrap();
+    assert(value@[0] == decode_pod::<u32>(bytes@[0..4]));
+    assert(value@[1] == decode_pod::<u32>(bytes@[4..8]));
+}
+
+fn array_encoding_concatenates_elements(a: u32, b: u32) {
+    let value = [a, b];
+    let encoded = value.as_bytes();
+    proof {
+        reveal_with_fuel(Seq::<_>::flatten, 3);
+        assert(encoded@ =~= a.object_bytes() + b.object_bytes());
+    }
+}
+
+proof fn value_reads_back_from_its_encoding<T: FromBytes + IntoBytes>(value: T)
+    requires
+        obeys_pod_roundtrip::<T>(),
+    ensures
+        T::read_result(value.object_bytes(), value),
+{
+}
+
+proof fn array_obeys_pod_roundtrip()
+    ensures
+        obeys_pod_roundtrip::<[u32; 2]>(),
+{
 }
 
 } // verus!

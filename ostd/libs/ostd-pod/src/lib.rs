@@ -5,7 +5,7 @@
 
 use vstd::prelude::*;
 use vstd_extra::external::zerocopy::{
-    FromBytesSpec, FromZerosSpec, IntoBytesSpec, decode_pod, obeys_pod_roundtrip, pod_bytes,
+    FromBytesSpec, FromZerosSpec, IntoBytesSpec, decode_pod, obeys_pod_roundtrip,
 };
 
 pub use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout};
@@ -41,8 +41,8 @@ pub trait Pod: FromBytes + IntoBytes + KnownLayout + Immutable + Copy {
     ///
     /// Panics if `bytes.len() != size_of::<Self>()`.
     #[verus_spec(
-        requires Self::obeys_from_bytes_spec(), obeys_pod_roundtrip::<Self>(), bytes.len() == size_of::<Self>(),
-        ensures pod_bytes(decode_pod::<Self>(bytes@)) == bytes@,
+        requires Self::obeys_from_bytes_spec(), bytes.len() == size_of::<Self>(),
+        ensures Self::read_result(bytes@, decode_pod::<Self>(bytes@)),
         returns decode_pod::<Self>(bytes@),
     )]
     #[track_caller]
@@ -60,6 +60,7 @@ pub trait Pod: FromBytes + IntoBytes + KnownLayout + Immutable + Copy {
     /// Panics if `bytes.len() < size_of::<Self>()`.
     #[verus_spec(
         requires Self::obeys_from_bytes_spec(), bytes.len() >= size_of::<Self>(),
+        ensures Self::read_result(bytes@[..size_of::<Self>()], from_bytes_spec::<Self>(bytes@)),
         returns from_bytes_spec::<Self>(bytes@),
     )]
     #[track_caller]

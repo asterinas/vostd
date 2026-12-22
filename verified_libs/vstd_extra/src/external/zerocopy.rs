@@ -7,6 +7,8 @@
 use vstd::{layout::spec_size_of_val, prelude::*};
 use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, TryFromBytes};
 
+use crate::seq_extra::seq_to_array;
+
 verus! {
 
 #[verifier::external_type_specification]
@@ -23,10 +25,11 @@ pub open spec fn decode_pod<T: FromBytes>(bytes: Seq<u8>) -> T {
     T::decode_bytes(bytes)
 }
 
-/// Exact re-encoding is available only when the read refinement establishes it.
+/// Reading and encoding are inverse relations: a value read from `bytes` encodes
+/// back to `bytes`, and every value can be read back from its own encoding.
 pub open spec fn obeys_pod_roundtrip<T: FromBytes + IntoBytes>() -> bool {
     forall|bytes: Seq<u8>, value: T| #[trigger]
-        T::read_result(bytes, value) ==> value.object_bytes() == bytes
+        T::read_result(bytes, value) <==> value.object_bytes() == bytes
 }
 
 #[verifier::external_trait_specification]
@@ -186,7 +189,10 @@ verus! {
 
 #[verifier::assume_external_impl]
 impl<T: IntoBytes, const N: usize> IntoBytesSpecImpl for [T; N] {
-    uninterp spec fn object_bytes(&self) -> Seq<u8>;
+    /// Array elements are contiguous, so their encodings are concatenated in order.
+    open spec fn object_bytes(&self) -> Seq<u8> {
+        self@.flat_map(|elem: T| elem.object_bytes())
+    }
 
     open spec fn obeys_into_bytes_spec() -> bool {
         T::obeys_into_bytes_spec()
@@ -204,10 +210,18 @@ impl<T: FromZeros, const N: usize> FromZerosSpecImpl for [T; N] {
 // Arrays of padded elements do not have an audited read contract here.
 #[verifier::assume_external_impl]
 impl<T: FromBytes + IntoBytes, const N: usize> FromBytesSpecImpl for [T; N] {
-    uninterp spec fn decode_bytes(bytes: Seq<u8>) -> Self;
+    /// Each element is decoded from its own `size_of::<T>()` bytes.
+    open spec fn decode_bytes(bytes: Seq<u8>) -> Self {
+        seq_to_array(
+            Seq::new(
+                N as nat,
+                |i: int| T::decode_bytes(bytes[i * size_of::<T>()..(i + 1) * size_of::<T>()]),
+            ),
+        )
+    }
 
     open spec fn read_result(bytes: Seq<u8>, value: Self) -> bool {
-        IntoBytesSpec::object_bytes(&value) == bytes
+        T::obeys_into_bytes_spec() ==> IntoBytesSpec::object_bytes(&value) == bytes
     }
 
     open spec fn obeys_from_bytes_spec() -> bool {

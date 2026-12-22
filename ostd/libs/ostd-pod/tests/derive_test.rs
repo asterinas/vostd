@@ -99,6 +99,14 @@ trusted_zerocopy_pod!(Data);
 
 /* #[ktest] */
 #[verus_spec]
+fn pod_derive_from_first_bytes() {
+    let bytes = [1u8, 0, 0, 0, 0, 0, 0, 0, 0xff];
+    let first = u64::from_first_bytes(&bytes);
+    proof! { assert(pod_bytes(first) == bytes@[..size_of::<u64>()]); }
+}
+
+/* #[ktest] */
+#[verus_spec]
 fn pod_derive_zeroed() {
     let zeroed = Data::new_zeroed();
     assert_eq!(zeroed.x, 0);
