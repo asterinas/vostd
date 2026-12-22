@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797858253772,
+  "lastUpdate": 1797974236425,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -21360,6 +21360,96 @@ window.BENCHMARK_DATA = {
             "value": 1459211,
             "unit": "rlimit",
             "extra": "smt-run=300ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "etyyuiope@qq.com",
+            "name": "Hiroki Chen",
+            "username": "hiroki-chen"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b3fc975679b39efe8f82b190b0bb594d175eb9b2",
+          "message": "prove: TLB flush queue traversal and reset (#1037)\n\n* Verify TLB flush queue traversal and reset\n\n* Keep TLB verification scoped to flush queue\n\n* Call arch TLB flush directly in OpsStack::flush_all\n\nRestore the original `tlb_flush_all_excluding_global()` call instead of\nrouting through `TlbFlushOp::All.perform_on_current()`, so the executable\ncode matches upstream. Declare the primitive inside `verus!` as\n`external_body` on RISC-V and LoongArch, as on x86, so verified code can\ncall it on every target.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* Declare the Arm TLB full flush in verus! and fix formatting\n\nOpsStack::flush_all calls tlb_flush_all_excluding_global from verified code,\nso the Arm port added on main needs the same external_body declaration as the\nother architectures. The function body is unchanged.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T15:54:54-05:00",
+          "tree_id": "60a8c4d2b1aa6b327dc99f3ebddea7088a614074",
+          "url": "https://github.com/asterinas/vostd/commit/b3fc975679b39efe8f82b190b0bb594d175eb9b2"
+        },
+        "date": 1797974235786,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1103016841,
+            "unit": "rlimit",
+            "extra": "verified=5546 errors=0 smt-run=245,545ms wall=209,501ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 307529270,
+            "unit": "rlimit",
+            "extra": "smt-run=80,273ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 139375375,
+            "unit": "rlimit",
+            "extra": "smt-run=29,118ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 128011340,
+            "unit": "rlimit",
+            "extra": "smt-run=15,026ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=2,569ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,511ms"
+          },
+          {
+            "name": "rlimit: utf8",
+            "value": 4462254,
+            "unit": "rlimit",
+            "extra": "smt-run=1,133ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=741ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2027793,
+            "unit": "rlimit",
+            "extra": "smt-run=477ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=555ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1459211,
+            "unit": "rlimit",
+            "extra": "smt-run=354ms"
           }
         ]
       }
