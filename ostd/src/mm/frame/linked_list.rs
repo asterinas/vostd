@@ -1090,6 +1090,11 @@ impl<'a, M: AnyFrameMeta + Repr<MetaSlotSmall>> CursorMut<'a, M> {
         let prev_ptr = (#[verus_spec(with Tracked(&frame_own))]
         frame.meta()).prev;
 
+        proof {
+            assert(prev_ptr is Some <==> owner.index > 0);
+            assert(next_ptr is Some <==> owner.index < owner.list_own.list.len());
+        }
+
         if let Some(prev) = prev_ptr {
             let ghost prev_idx = meta_to_index(owner.list_own.list[owner.index - 1].slot_vaddr);
             proof {
