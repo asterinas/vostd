@@ -52,6 +52,7 @@ pub axiom fn vm_space_new_embedded<'a>(tracked regions: &mut MetaRegionOwners) -
         // `empty_with_owner`'s ensures.
         old(regions).contains(vm_space_root_idx(res)),
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         final(regions).slot_owners[vm_space_root_idx(res)].usage is PageTable,
         final(regions).ref_count(vm_space_root_idx(res)) != REF_COUNT_UNUSED,
         forall|i: int|
@@ -91,6 +92,7 @@ pub(super) proof fn new_vm_space_step<'a>(tracked regions: &mut MetaRegionOwners
         // `empty_with_owner`'s ensures.
         old(regions).contains(vm_space_root_idx(res)),
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         final(regions).slot_owners[vm_space_root_idx(res)].usage is PageTable,
         final(regions).ref_count(vm_space_root_idx(res)) != REF_COUNT_UNUSED,
         forall|i: int|

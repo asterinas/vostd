@@ -168,6 +168,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             regions0.inv(),
             regions0.contains(changed_idx),
             regions1.slots == regions0.slots,
+            regions1.parentage == regions0.parentage,
             regions1.slot_owners.dom() =~= regions0.slot_owners.dom(),
             forall|i: int|
                 #![trigger regions1.slot_owners[i]]
@@ -428,6 +429,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             regions0.inv(),
             regions0.contains(changed_idx),
             regions1.slots == regions0.slots,
+            regions1.parentage == regions0.parentage,
             regions1.slot_owners.dom() =~= regions0.slot_owners.dom(),
             forall|i: int|
                 #![trigger regions1.slot_owners[i]]
@@ -520,6 +522,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             PageTableOwner(owner_before_replace.cur_subtree())@.mappings == set![target],
             owner_before_replace.cur_subtree().value().path == removed_path,
             regions1.slots == regions0.slots,
+            regions1.parentage == regions0.parentage,
             regions1.slot_owners.dom() =~= regions0.slot_owners.dom(),
             forall|i: int|
                 #![trigger regions1.slot_owners[i]]

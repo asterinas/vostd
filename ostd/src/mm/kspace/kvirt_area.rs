@@ -237,6 +237,7 @@ fn collect_largest_pages(va: Vaddr, pa: Paddr, len: usize) -> alloc::vec::Vec<(P
         final(kernel_owner)@->0.metaregion_sound(*regions),
         res.relates_owner(*final(kernel_owner)@->0, *regions),
         guards.unlocked((final(kernel_owner)@->0).0.value().node().slot_vaddr()),
+        !guards.held.contains_key((final(kernel_owner)@->0).0.value().node().slot_vaddr()),
 )]
 pub(crate) fn get_kernel_page_table<'rcu>() -> &'static PageTable<KernelPtConfig> {
     KERNEL_PAGE_TABLE.get().unwrap()
@@ -386,6 +387,14 @@ impl KVirtArea {
             old(regions).inv(),
             owner.pt_owner.metaregion_sound(*old(regions)),
             owner.pt_owner.0.value().node().relate_guard(root_guard),
+            // No node of the kernel page table has a live guard.
+            owner.pt_owner.0.subtree_satisfies(
+                owner.pt_owner.0.value().path,
+                crate::specs::mm::page_table::cursor::owners::node_unguarded::<KernelPtConfig>(
+                    *old(guards),
+                ),
+            ),
+            old(guards).held.dom() == Set::<usize>::empty(),
             !self.query_panic_condition(owner, addr, *old(regions)),
         ensures
             final(regions).inv(),
@@ -490,6 +499,14 @@ impl KVirtArea {
             owner.inv(),
             owner.pt_owner.metaregion_sound(*old(regions)),
             owner.pt_owner.0.value().node().relate_guard(root_guard),
+            // No node of the kernel page table has a live guard.
+            owner.pt_owner.0.subtree_satisfies(
+                owner.pt_owner.0.value().path,
+                crate::specs::mm::page_table::cursor::owners::node_unguarded::<KernelPtConfig>(
+                    *old(guards),
+                ),
+            ),
+            old(guards).held.dom() == Set::<usize>::empty(),
             // For each frame, the map contains an appropriate owner keyed by
             // that frame's paddr. Duplicates in `frames` share the same owner.
             forall|i: int|
@@ -743,6 +760,14 @@ impl KVirtArea {
             owner.inv(),
             owner.pt_owner.metaregion_sound(*old(regions)),
             owner.pt_owner.0.value().node().relate_guard(root_guard),
+            // No node of the kernel page table has a live guard.
+            owner.pt_owner.0.subtree_satisfies(
+                owner.pt_owner.0.value().path,
+                crate::specs::mm::page_table::cursor::owners::node_unguarded::<KernelPtConfig>(
+                    *old(guards),
+                ),
+            ),
+            old(guards).held.dom() == Set::<usize>::empty(),
             pa_range.start < pa_range.end ==> pa_range.end <= CurrentArch::ARCH_MAX_PADDR,
             forall|pa: Paddr, level: PagingLevel|
                 1 <= level <= KernelPtConfig::HIGHEST_TRANSLATION_LEVEL ==>

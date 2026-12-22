@@ -95,6 +95,7 @@ pub axiom fn frame_from_in_use_embedded(
             &&& so.usage is Frame
         },
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         forall|c: CursorOwner<'_, UserPtConfig>|
             #![auto]
             c.metaregion_sound(*old(regions)) ==> c.metaregion_sound(*final(regions)),
@@ -119,6 +120,7 @@ pub axiom fn frame_drop_embedded(tracked regions: &mut MetaRegionOwners, paddr: 
                 regions,
             ).slot_owners[i],
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         final(regions).slot_owners.dom() == old(regions).slot_owners.dom(),
         final(regions).slot_owner(paddr).slot_vaddr == old(regions).slot_owner(paddr).slot_vaddr,
         final(regions).slot_owner(paddr).usage == old(regions).slot_owner(paddr).usage,
@@ -198,6 +200,7 @@ pub(super) proof fn from_in_use_step(
             &&& so.usage is Frame
         },
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         forall|c: CursorOwner<'_, UserPtConfig>|
             #![auto]
             c.metaregion_sound(*old(regions)) ==> c.metaregion_sound(*final(regions)),
@@ -230,6 +233,7 @@ pub(super) proof fn drop_step(tracked regions: &mut MetaRegionOwners, tracked en
     ensures
         final(regions).inv(),
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         forall|i: int|
             #![trigger final(regions).slot_owners[i]]
             i != frame_to_index(entry.paddr) ==> final(regions).slot_owners[i] == old(

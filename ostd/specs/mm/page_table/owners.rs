@@ -80,7 +80,7 @@ pub proof fn lemma_vaddr_strict_bound<C: PageTableConfig>(path: TreePath<NR_ENTR
     lemma_page_size_spec_values::<C>();
 }
 
-/// The VA of any path is within the cell selected by its top-level index.
+/// The VA of any path is within the slot selected by its top-level index.
 pub proof fn lemma_vaddr_top_index_cell<C: PageTableConfig>(path: TreePath<NR_ENTRIES>)
     requires
         path.inv(),
@@ -248,32 +248,14 @@ pub proof fn sibling_paths_disjoint<C: PageTableConfig>(
 }
 
 impl<C: PageTableConfig, const L: usize> TreeNodeValue<L> for EntryOwner<C> {
-    open spec fn default(lv: nat) -> Self {
-        Self {
-            kind: EntryOwnerKind::Absent,
-            node_permission: None,
-            path: TreePath::new(Seq::empty()),
-            parent_level: (C::NR_LEVELS + 1 - lv) as PagingLevel,
-        }
-    }
-
-    proof fn lemma_default_preserves_inv() {
-    }
-
     open spec fn la_inv(self, lv: nat) -> bool {
         self.is_node() ==> lv < L - 1
-    }
-
-    proof fn lemma_default_preserves_la_inv() {
     }
 
     // PT-specific per-edge facts now live in `PageTableOwner::pt_inv` /
     // `CursorContinuation::pt_inv_children`.
     open spec fn rel_children(self, i: int, child: Option<Self>) -> bool {
         true
-    }
-
-    proof fn lemma_default_preserves_rel_children(self, lv: nat) {
     }
 }
 
@@ -313,7 +295,14 @@ pub open spec fn allocated_empty_node_owner<C: PageTableConfig>(
     // depth + 1.
     &&& owner.level() == tree_level_for::<C>(level)
     &&& owner.value().node().inv()
-    &&& !owner.value().node().children_perm.value().all(|child: C::E| child.is_present())
+    &&& !owner.value().node().ptes().all(
+        |child: C::E| child.is_present(),
+    )
+    // Nor does any slot hold a child-node token or a frame permission (as `PageTablePageMeta::new`
+    // establishes for the lock bundle's half of the slot snapshots).
+    &&& forall|i: int|
+        0 <= i < NR_ENTRIES ==> (#[trigger] owner.value().node().slot_view@[i]) == (
+        crate::specs::mm::frame::meta_owners::SlotSnapshot { node: None, frame: None })
     &&& forall|i: int|
         0 <= i < NR_ENTRIES ==> {
             &&& #[trigger] owner.has_child(i)
@@ -324,7 +313,7 @@ pub open spec fn allocated_empty_node_owner<C: PageTableConfig>(
     &&& forall|i: int|
         #![auto]
         0 <= i < NR_ENTRIES ==> owner.child(i).value().match_pte(
-            owner.value().node().children_perm.value()[i],
+            owner.value().node().ptes()[i],
             owner.child(i).value().parent_level,
         )
     &&& forall|i: int|
@@ -332,12 +321,11 @@ pub open spec fn allocated_empty_node_owner<C: PageTableConfig>(
         0 <= i < NR_ENTRIES ==> owner.child(i).value().parent_level
             == owner.value().node().level()
     // The freshly-allocated PT node is zero-filled, so every PTE in
-    // `children_perm` is the absent PTE. (Stronger than the existing
+    // `ptes()` is the absent PTE. (Stronger than the existing
     // "not all are present" clause; needed by `split_if_mapped_huge`'s
     // loop invariant which inspects each slot's PTE.)
     &&& forall|j: int|
-        0 <= j < NR_ENTRIES ==> #[trigger] owner.value().node().children_perm.value()[j]
-            == C::E::new_absent()
+        0 <= j < NR_ENTRIES ==> #[trigger] owner.value().node().ptes()[j] == C::E::new_absent()
 }
 
 /// Grandchildren of a freshly-allocated PT node are all `None`. The absent
@@ -523,6 +511,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
     pub open spec fn pt_edge_at(parent: OwnerSubtree<C>, i: int) -> bool {
         &&& parent.has_child(i)
         &&& parent.child(i).value().is_node() ==> parent.child(i).value().node_permission is Some
+        &&& parent.child(i).value().slot_snapshot() == parent.value().node().slot_view@[i]
         &&& parent.child(i).value().path.len() == parent.value().node().tree_level
             + 1
         // The child either matches its PTE as an owned node/frame/absent
@@ -533,11 +522,11 @@ impl<C: PageTableConfig> PageTableOwner<C> {
         // `view_rec`. The top-level guard keeps deeper consumers on pure
         // `match_pte`, so borrowing never appears below the root.
         &&& (parent.child(i).value().match_pte(
-            parent.value().node().children_perm.value()[i],
+            parent.value().node().ptes()[i],
             parent.value().node().level(),
         ) || (parent.value().node().level() == C::NR_LEVELS && leading_bits_spec::<C>() == 0
             && parent.child(i).value().borrowed_match_pte(
-            parent.value().node().children_perm.value()[i],
+            parent.value().node().ptes()[i],
             parent.value().node().level(),
         )))
         &&& parent.child(i).value().path == parent.value().path.push_tail(i)
@@ -556,14 +545,100 @@ impl<C: PageTableConfig> PageTableOwner<C> {
         } else if self.0.value().is_node() {
             forall|i: int|
                 #![trigger self.0.has_child(i)]
-                0 <= i < NR_ENTRIES ==> Self::pt_edge_at(self.0, i) && PageTableOwner(
-                    self.0.child(i),
-                ).pt_inv_at_depth((depth - 1) as nat)
+                0 <= i < NR_ENTRIES && self.0.has_child(i) ==> Self::pt_edge_at(self.0, i)
+                    && PageTableOwner(self.0.child(i)).pt_inv_at_depth((depth - 1) as nat)
         } else {
             forall|i: int|
                 #![trigger self.0.has_child(i)]
                 0 <= i < NR_ENTRIES ==> !self.0.has_child(i)
         }
+    }
+
+    /// [`Self::pt_inv`] reads a subtree's root only through its node and path,
+    /// so a root that agrees on those, over the same children, keeps it.
+    pub proof fn lemma_pt_inv_root_value(t0: OwnerSubtree<C>, t1: OwnerSubtree<C>)
+        requires
+            Self(t0).pt_inv(),
+            Self(t0).pt_complete(),
+            t1.inv(),
+            t1.level() == t0.level(),
+            t1.children() == t0.children(),
+            t1.value().is_node() == t0.value().is_node(),
+            t1.value().is_node() ==> t1.value().node() == t0.value().node(),
+            t1.value().path == t0.value().path,
+        ensures
+            Self(t1).pt_inv(),
+            Self(t1).pt_complete(),
+    {
+        let depth = (INC_LEVELS - t1.level()) as nat;
+        if t0.value().is_node() {
+            // Triggered on `child` too: unfolding `t1`'s invariant mentions
+            // `has_child` only inside `pt_edge_at`.
+            assert forall|i: int|
+                #![trigger t1.has_child(i)]
+                #![trigger t1.child(i)]
+                0 <= i < NR_ENTRIES implies Self::pt_edge_at(t1, i) && PageTableOwner(
+                t1.child(i),
+            ).pt_inv_at_depth((depth - 1) as nat) by {
+                Self(t0).pt_inv_unroll(i);
+                assert(t0.has_child(i));
+                assert(t1.child(i) == t0.child(i));
+                assert(t0.child(i).level() == t0.level() + 1);
+            }
+        } else {
+            assert forall|i: int|
+                #![trigger t1.has_child(i)]
+                0 <= i < NR_ENTRIES implies !t1.has_child(i) by {
+                Self(t0).pt_inv_non_node(i);
+            }
+        }
+        if t0.value().is_node() {
+            assert(depth > 0);
+            assert forall|i: int|
+                #![trigger t1.has_child(i)]
+                0 <= i < NR_ENTRIES implies t1.has_child(i) && PageTableOwner(
+                t1.child(i),
+            ).pt_complete_at((depth - 1) as nat) by {
+                assert(t1.has_child(i) == t0.has_child(i));
+                assert(t1.child(i) == t0.child(i));
+            }
+        } else {
+            Self(t1).lemma_non_node_pt_complete_at(depth);
+        }
+        // Unfold `t1` after establishing the opaque child invariants.
+        reveal(PageTableOwner::pt_inv_at_depth);
+    }
+
+    /// Every slot of every node below `self` is actually here: nothing has
+    /// been lent out.
+    pub open spec fn pt_complete_at(self, depth: nat) -> bool
+        decreases depth,
+    {
+        if depth == 0 {
+            true
+        } else if self.0.value().is_node() {
+            forall|i: int|
+                #![trigger self.0.has_child(i)]
+                0 <= i < NR_ENTRIES ==> self.0.has_child(i) && PageTableOwner(
+                    self.0.child(i),
+                ).pt_complete_at((depth - 1) as nat)
+        } else {
+            true
+        }
+    }
+
+    /// [`Self::pt_complete_at`] over this subtree.
+    pub open spec fn pt_complete(self) -> bool {
+        self.pt_complete_at((INC_LEVELS - self.0.level()) as nat)
+    }
+
+    /// A subtree that is not a node is trivially complete.
+    pub proof fn lemma_non_node_pt_complete_at(self, depth: nat)
+        requires
+            !self.0.value().is_node(),
+        ensures
+            self.pt_complete_at(depth),
+    {
     }
 
     /// PT-specific tree invariant. Wraps `self.0.inv()` (the ghost
@@ -575,14 +650,42 @@ impl<C: PageTableConfig> PageTableOwner<C> {
         &&& self.pt_inv_at_depth((INC_LEVELS - self.0.level()) as nat)
     }
 
+    /// [`Self::pt_inv_unroll`] for a slot that is known to be present,
+    /// without requiring that every slot is. This is the form a holder of a
+    /// tree with something lent out can use.
+    #[verifier::spinoff_prover]
+    pub proof fn pt_inv_unroll_present(self, i: int)
+        requires
+            self.pt_inv(),
+            self.0.value().is_node(),
+            0 <= i < NR_ENTRIES,
+            self.0.has_child(i),
+        ensures
+            Self::pt_edge_at(self.0, i),
+            PageTableOwner(self.0.child(i)).pt_inv(),
+    {
+        reveal(PageTableOwner::pt_inv_at_depth);
+        let depth = (INC_LEVELS - self.0.level()) as nat;
+        assert(<EntryOwner<C> as TreeNodeValue<INC_LEVELS>>::la_inv(
+            self.0.value(),
+            self.0.level(),
+        ));
+        assert(self.0.inv_children());
+        assert(self.0.level() < INC_LEVELS - 1);
+        assert(self.0.child(i).level() == self.0.level() + 1);
+    }
+
+    #[verifier::spinoff_prover]
     pub proof fn pt_inv_unroll(self, i: int)
         requires
             self.pt_inv(),
+            self.pt_complete(),
             self.0.value().is_node(),
             0 <= i < NR_ENTRIES,
         ensures
             Self::pt_edge_at(self.0, i),
             PageTableOwner(self.0.child(i)).pt_inv(),
+            PageTableOwner(self.0.child(i)).pt_complete(),
     {
         // la_inv + is_node() gives tree_level < L-1, so depth > 0 and the
         // node branch of pt_inv_at_depth fires.
@@ -598,9 +701,101 @@ impl<C: PageTableConfig> PageTableOwner<C> {
         assert(self.0.child(i).level() == self.0.level() + 1);
     }
 
+    /// Hands the subtree at slot `i` to another holder.
+    pub proof fn tracked_lend_child(tracked t: OwnerSubtree<C>, i: int) -> (tracked res: (
+        OwnerSubtree<C>,
+        OwnerSubtree<C>,
+    ))
+        requires
+            PageTableOwner(t).pt_inv(),
+            PageTableOwner(t).pt_complete(),
+            t.value().is_node(),
+            0 <= i < NR_ENTRIES,
+        ensures
+            res.0 == t.remove(i),
+            res.1 == t.child(i),
+            !res.0.has_child(i),
+            PageTableOwner(res.0).pt_inv(),
+            PageTableOwner(res.1).pt_inv(),
+            PageTableOwner(res.1).pt_complete(),
+    {
+        let ghost t0 = t;
+        let ghost lv = t.level();
+        let ghost depth = (INC_LEVELS - lv) as nat;
+        PageTableOwner(t).pt_inv_unroll(i);
+        let tracked (value, mut children) = t.tracked_into_parts();
+        let tracked child = children.tracked_remove(i).tracked_unwrap();
+        children.tracked_insert(i, None);
+        assert(children =~= t0.children().update(i, None));
+        let tracked rest = OwnerSubtree::<C>::tracked_new(value, lv, children);
+        assert(rest == t0.remove(i));
+        assert(rest.inv());
+        assert(rest.value() == t0.value());
+        assert(rest.value().is_node());
+        assert(depth > 0);
+        assert forall|j: int|
+            #![trigger rest.has_child(j)]
+            0 <= j < NR_ENTRIES && rest.has_child(j) implies Self::pt_edge_at(rest, j)
+            && PageTableOwner(rest.child(j)).pt_inv_at_depth((depth - 1) as nat) by {
+            assert(j != i);
+            assert(rest.child(j) == t0.child(j));
+            PageTableOwner(t0).pt_inv_unroll(j);
+        }
+        reveal(PageTableOwner::pt_inv_at_depth);
+        (rest, child)
+    }
+
+    /// Puts a lent-out subtree back at slot `i`, the inverse of
+    /// [`Self::tracked_lend_child`].
+    pub proof fn tracked_return_child(
+        tracked rest: OwnerSubtree<C>,
+        i: int,
+        tracked child: OwnerSubtree<C>,
+    ) -> (tracked res: OwnerSubtree<C>)
+        requires
+            PageTableOwner(rest).pt_inv(),
+            PageTableOwner(child).pt_inv(),
+            PageTableOwner(child).pt_complete(),
+            rest.value().is_node(),
+            0 <= i < NR_ENTRIES,
+            !rest.has_child(i),
+            child.level() == rest.level() + 1,
+            Self::pt_edge_at(rest.insert(i, child), i),
+        ensures
+            res == rest.insert(i, child),
+            PageTableOwner(res).pt_inv(),
+    {
+        let ghost r0 = rest;
+        let ghost lv = rest.level();
+        let ghost depth = (INC_LEVELS - lv) as nat;
+        let ghost old_children = rest.children();
+        let tracked (value, mut children) = rest.tracked_into_parts();
+        let tracked _ = children.tracked_remove(i);
+        children.tracked_insert(i, Some(child));
+        assert(children =~= old_children.update(i, Some(child)));
+        let tracked res = OwnerSubtree::<C>::tracked_new(value, lv, children);
+        assert(res == r0.insert(i, child));
+        assert(res.value() == r0.value());
+        assert(res.value().is_node());
+        assert(depth > 0);
+        assert(res.inv());
+        assert forall|j: int|
+            #![trigger res.has_child(j)]
+            0 <= j < NR_ENTRIES && res.has_child(j) implies Self::pt_edge_at(res, j)
+            && PageTableOwner(res.child(j)).pt_inv_at_depth((depth - 1) as nat) by {
+            if j != i {
+                assert(res.child(j) == r0.child(j));
+                PageTableOwner(r0).pt_inv_unroll_present(j);
+            }
+        }
+        reveal(PageTableOwner::pt_inv_at_depth);
+        res
+    }
+
     pub proof fn pt_inv_non_node(self, i: int)
         requires
             self.pt_inv(),
+            self.pt_complete(),
             !self.0.value().is_node(),
             0 <= i < NR_ENTRIES,
         ensures
@@ -622,6 +817,31 @@ impl<C: PageTableConfig> PageTableOwner<C> {
         reveal(PageTableOwner::pt_inv_at_depth);
     }
 
+    /// A node whose every slot holds a present non-node child is complete.
+    pub proof fn lemma_node_of_leaves_pt_complete(owner: OwnerSubtree<C>, depth: nat)
+        requires
+            owner.value().is_node(),
+            depth > 0,
+            forall|i: int|
+                0 <= i < NR_ENTRIES ==> #[trigger] owner.has_child(i) && !owner.child(
+                    i,
+                ).value().is_node(),
+        ensures
+            PageTableOwner(owner).pt_complete_at(depth),
+    {
+        // Fuel 2 lets each child's `pt_complete_at` unfold to its non-node
+        // case; the quantifier is phrased over the definition's own terms so
+        // its trigger matches the unfolded body.
+        reveal_with_fuel(PageTableOwner::pt_complete_at, 2);
+        assert forall|i: int|
+            #![trigger PageTableOwner(owner).0.has_child(i)]
+            0 <= i < NR_ENTRIES implies PageTableOwner(owner).0.has_child(i) && !PageTableOwner(
+                owner,
+            ).0.child(i).value().is_node() by {
+            assert(owner.has_child(i));
+        }
+    }
+
     /// A fresh node with correctly rebased absent or frame children satisfies `pt_inv`.
     #[verifier::spinoff_prover]
     pub proof fn lemma_fresh_node_pt_inv(owner: OwnerSubtree<C>)
@@ -635,17 +855,32 @@ impl<C: PageTableConfig> PageTableOwner<C> {
                     &&& !owner.child(i).value().is_node()
                     &&& owner.child(i).value().path.len() == owner.value().node().tree_level + 1
                     &&& owner.child(i).value().match_pte(
-                        owner.value().node().children_perm.value()[i],
+                        owner.value().node().ptes()[i],
                         owner.value().node().level(),
                     )
                     &&& owner.child(i).value().path == owner.value().path.push_tail(i)
                     &&& owner.child(i).value().parent_level == owner.value().node().level()
                 },
             allocated_empty_node_grandchildren_none(owner),
+            // No slot holds a child-node token or a frame permission: the
+            // children are not nodes, and frames among them are untracked.
+            forall|i: int|
+                0 <= i < NR_ENTRIES && #[trigger] owner.child(i).value().is_frame() ==> owner.child(
+                    i,
+                ).value().frame_permission() is None,
+            forall|i: int|
+                0 <= i < NR_ENTRIES ==> (#[trigger] owner.value().node().slot_view@[i]) == (
+                crate::specs::mm::frame::meta_owners::SlotSnapshot { node: None, frame: None }),
         ensures
             PageTableOwner(owner).pt_inv(),
+            PageTableOwner(owner).pt_complete(),
     {
+        C::lemma_paging_consts_properties();
         let depth = (INC_LEVELS - owner.level()) as nat;
+        // Nothing is lent out: every slot is here, and a non-node child is
+        // complete for free.
+        assert(depth > 0);
+        Self::lemma_node_of_leaves_pt_complete(owner, depth);
         let parent = PageTableOwner(owner);
         reveal_with_fuel(PageTableOwner::pt_inv_at_depth, 2);
         if !parent.pt_inv_at_depth(depth) {
@@ -654,6 +889,11 @@ impl<C: PageTableConfig> PageTableOwner<C> {
                     owner.child(i),
                 ).pt_inv_at_depth((depth - 1) as nat));
             assert(owner.has_child(i));
+            // A non-node, untracked entry claims nothing, as its slot records.
+            assert(owner.child(i).inv());
+            assert(owner.child(i).value().inv());
+            assert(owner.value().node().slot_view@[i] == (
+            crate::specs::mm::frame::meta_owners::SlotSnapshot { node: None, frame: None }));
             PageTableOwner(owner.child(i)).lemma_non_node_pt_inv_at_depth((depth - 1) as nat);
             assert(Self::pt_edge_at(owner, i));
         }
@@ -895,6 +1135,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
     pub proof fn lemma_view_rec_vaddr_range(self, path: TreePath<NR_ENTRIES>, m: Mapping)
         requires
             self.pt_inv(),
+            self.pt_complete(),
             path.inv(),
             path.len() <= C::NR_LEVELS,
             path.len() == self.0.level(),
@@ -960,6 +1201,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
     )
         requires
             self.pt_inv(),
+            self.pt_complete(),
             path.inv(),
             1 <= path.len() <= C::NR_LEVELS,
             path.len() == self.0.level(),
@@ -995,6 +1237,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
     )
         requires
             PageTableOwner(subtree).pt_inv(),
+            PageTableOwner(subtree).pt_complete(),
             subtree.value().path == path,
         ensures
             subtree.subtree_satisfies(path, Self::path_correct_pred()),
@@ -1038,6 +1281,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
     )
         requires
             self.pt_inv(),
+            self.pt_complete(),
             path.inv(),
             path.len() <= C::NR_LEVELS,
             path.len() == self.0.level(),
@@ -1108,6 +1352,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
     )
         requires
             self.pt_inv(),
+            self.pt_complete(),
             path.inv(),
             path.len() <= C::NR_LEVELS,
             path.len() == self.0.level(),
@@ -1166,6 +1411,7 @@ impl<C: PageTableConfig> PageTableOwner<C> {
     pub proof fn lemma_view_rec_mapping_page_size(self, path: TreePath<NR_ENTRIES>)
         requires
             self.pt_inv(),
+            self.pt_complete(),
             path.len() <= C::NR_LEVELS,
             path.len() == self.0.level(),
             self.0.value().parent_level == (C::NR_LEVELS + 1 - self.0.level()) as PagingLevel,
@@ -1220,9 +1466,11 @@ impl<C: PageTableConfig> PageTableOwner<C> {
     }
 
     /// Every mapping in `view_rec` satisfies `Mapping::inv()`.
+    #[verifier::spinoff_prover]
     pub proof fn lemma_view_rec_mapping_inv(self, path: TreePath<NR_ENTRIES>)
         requires
             self.pt_inv(),
+            self.pt_complete(),
             path.inv(),
             path.len() <= C::NR_LEVELS,
             path.len() == self.0.level(),
@@ -1333,11 +1581,11 @@ impl<C: PageTableConfig> PageTableOwner<C> {
     {
     }
 
-    /// A node with `nr_children == 0` has no present PTEs, so all children are
-    /// absent and the subtree contributes no mappings.
+    /// A node with no present PTEs (e.g. one whose `nr_children` is 0, by
+    /// [`NodeOwner::count_consistent`]) has only absent children, so the
+    /// subtree contributes no mappings.
     ///
-    /// `count_consistent` ties `nr_children` to `count_present(children_perm)`,
-    /// so `nr_children == 0` forces every PTE absent. `pt_edge_at` (from
+    /// No present PTEs forces every PTE absent. `pt_edge_at` (from
     /// `pt_inv`) then forces each ghost child `is_absent` — its `view_rec` is
     /// `∅` — and `lemma_view_rec_contains` lifts that to the whole node's
     /// `view_rec`. (At the top level the `borrowed` edge disjunct is ruled out:
@@ -1346,16 +1594,17 @@ impl<C: PageTableConfig> PageTableOwner<C> {
     pub proof fn lemma_view_rec_nr_children_zero_empty(self, path: TreePath<NR_ENTRIES>)
         requires
             self.pt_inv(),
+            self.pt_complete(),
             self.0.value().is_node(),
-            self.0.value().node().meta_own.nr_children.value() == 0,
-            self.0.value().node().count_consistent(),
+            crate::specs::mm::page_table::node::owners::count_present(self.0.value().node().ptes())
+                == 0,
             path.len() <= C::NR_LEVELS,
             path.len() == self.0.level(),
         ensures
             self.view_rec(path) == set![],
     {
         if path.len() < C::NR_LEVELS {
-            let cp = self.0.value().node().children_perm.value();
+            let cp = self.0.value().node().ptes();
             // `count_consistent` + `nr_children == 0` ⟹ no present PTEs.
             self.lemma_view_rec_contains(path);
             assert forall|m: Mapping| self.view_rec(path).contains(m) implies false by {
@@ -1408,6 +1657,10 @@ impl<C: PageTableConfig> PageTableOwner<C> {
             r0.slot_owners == r1.slot_owners,
             forall|k: int| r0.slots.contains_key(k) ==> #[trigger] r1.slots.contains_key(k),
             forall|k: int| r0.slots.contains_key(k) ==> r0.slots[k] == #[trigger] r1.slots[k],
+            // Who is whose child did not change either.
+            r0.parentage_auth() == r1.parentage_auth(),
+            forall|p: Paddr|
+                r0.parentage@.contains_key(p) == #[trigger] r1.parentage@.contains_key(p),
         ensures
             self.metaregion_sound(r1),
     {
@@ -1432,6 +1685,10 @@ impl<C: PageTableConfig> PageTableOwner<C> {
             r0.slot_owners == r1.slot_owners,
             forall|k: int| r0.slots.contains_key(k) ==> #[trigger] r1.slots.contains_key(k),
             forall|k: int| r0.slots.contains_key(k) ==> r0.slots[k] == #[trigger] r1.slots[k],
+            // Who is whose child did not change either.
+            r0.parentage_auth() == r1.parentage_auth(),
+            forall|p: Paddr|
+                r0.parentage@.contains_key(p) == #[trigger] r1.parentage@.contains_key(p),
         ensures
             subtree.subtree_satisfies(path, Self::metaregion_sound_pred(r1)),
         decreases INC_LEVELS - subtree.level(),
@@ -1476,6 +1733,12 @@ impl<C: PageTableConfig> PageTableOwner<C> {
                     e.meta_slot_paddr() is Some ==> frame_to_index(e.meta_slot_paddr()->0)
                         != changed_idx,
             ),
+            // Parentage may move only at the one slot that changed, which no
+            // entry of this subtree references.
+            r0.parentage_auth() == r1.parentage_auth(),
+            forall|p: Paddr|
+                frame_to_index(p) != changed_idx ==> (r0.parentage@.contains_key(p)
+                    == #[trigger] r1.parentage@.contains_key(p)),
         ensures
             subtree.subtree_satisfies(path, Self::metaregion_sound_pred(r1)),
         decreases INC_LEVELS - subtree.level(),
@@ -1661,7 +1924,12 @@ impl<C: PageTableConfig> PageTableOwner<C> {
 impl<C: PageTableConfig> Inv for PageTableOwner<C> {
     open spec fn inv(self) -> bool {
         &&& self.0.inv()
-        &&& self.pt_inv_at_depth((INC_LEVELS - self.0.level()) as nat)
+        &&& self.pt_inv_at_depth(
+            (INC_LEVELS - self.0.level()) as nat,
+        )
+        // A whole page table has nothing lent out. A subtree handed to
+        // another holder leaves this invariant until it is returned.
+        &&& self.pt_complete()
         &&& self.0.value().is_node()
         &&& self.0.value().path.len() <= C::NR_LEVELS
         &&& self.0.value().path.inv()

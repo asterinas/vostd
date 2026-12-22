@@ -505,6 +505,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedListOwner<M> {
         requires
             self.relate_region(regions1),
             regions2.slots == regions1.slots,
+            regions2.parentage == regions1.parentage,
             forall|i: int|
                 #![trigger self.list[i]]
                 0 <= i < self.list.len() ==> {

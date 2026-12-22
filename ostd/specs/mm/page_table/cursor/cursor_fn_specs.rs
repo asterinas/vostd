@@ -77,8 +77,11 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
         &&& regions.inv()
         &&& owner.children_not_locked(guards)
         &&& owner.nodes_locked(guards)
+        &&& guards.held_bundles_wf(owner.held_bundles)
         &&& owner.metaregion_sound(regions)
         &&& !owner.popped_too_high
+        &&& owner.level <= owner.guard_level
+        &&& owner.held_tree_wf()
     }
 
     pub open spec fn query_some_condition(self, owner: CursorOwner<'rcu, C>) -> bool {

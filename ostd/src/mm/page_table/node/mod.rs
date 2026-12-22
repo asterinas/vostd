@@ -31,12 +31,21 @@ mod child_specs;
 #[path = "../../../../specs/mm/page_table/node/entry.rs"]
 mod entry_specs;
 
-use vstd::{atomic::PAtomicU8, cell::pcell_maybe_uninit, prelude::*};
-use vstd_extra::{array_ptr, cast_ptr::*, ghost_tree::*, ownership::*};
+use vstd::{
+    atomic::PAtomicU8,
+    atomic_ghost::AtomicInvariantPredicate,
+    atomic_with_ghost,
+    cell::pcell_maybe_uninit,
+    prelude::*,
+    resource::ghost_var::{GhostVar, GhostVarAuth},
+};
+use vstd_extra::{
+    array_ptr, cast_ptr::*, drop_tracking::DropObligation, ghost_tree::*, ownership::*,
+};
 
 use crate::specs::mm::{
-    frame::{mapping::*, meta_owners::*},
-    page_table::node::owners::*,
+    frame::{mapping::*, meta_owners::*, meta_region_owners::MetaRegionOwners},
+    page_table::{node::owners::*, permissions::PtBundle},
 };
 
 use crate::mm::{frame::meta::mapping::meta_to_frame, page_table::*};
@@ -64,6 +73,8 @@ use crate::{
     task::atomic_mode::InAtomicMode,
 };
 
+use crate::specs::mm::frame::frame_specs::FrameRawPerms;
+
 verus! {
 
 /// The metadata of any kinds of page table pages.
@@ -81,7 +92,7 @@ pub struct PageTablePageMeta<C: PageTableConfig> {
     /// referenced by page tables of different levels.
     pub level: PagingLevel,
     /// The lock for the page table page.
-    pub lock: PAtomicU8,
+    pub lock: PageTableLock,
     pub _phantom: PhantomData<C>,
 }
 
@@ -168,7 +179,7 @@ unsafe impl<C: PageTableConfig> AnyFrameMeta for PageTablePageMeta<C> {
                     frame.drop(Tracked(regions));
                 } else {
                     proof_decl! {
-                        let tracked item_perm: Option<C::Perm>;
+                        let tracked item_perm: Option<FrameRawPerms>;
                     }
                     // SAFETY: The PTE points to a mapped item. The ownership
                     // of the item is transferred here then dropped.
@@ -235,6 +246,7 @@ impl<C: PageTableConfig> PageTableNode<C> {
         ensures
             final(regions).inv(),
             allocated_empty_node_owner(owner@, level),
+            !guards.held.contains_key(owner@.value().node().slot_vaddr()),
             allocated_empty_node_grandchildren_none(owner@),
             res.slot_vaddr() == owner@.value().node().slot_vaddr(),
             res.inv(),
@@ -335,10 +347,11 @@ impl<'a, C: PageTableConfig> PageTableNodeRef<'a, C> {
         guards0: Guards,
         guards1: Guards,
     ) -> bool {
-        &&& OwnerSubtree::implies(
-            CursorOwner::<'rcu, C>::node_unlocked(guards0),
-            CursorOwner::<'rcu, C>::node_unlocked_except(guards1, addr),
-        )
+        &&& forall|b: Range<Vaddr>| #[trigger]
+            OwnerSubtree::implies(
+                CursorOwner::<'rcu, C>::node_unlocked(guards0, b),
+                CursorOwner::<'rcu, C>::node_unlocked_except(guards1, addr, b),
+            )
         &&& forall|i: usize| guards0.lock_held(i) ==> guards1.lock_held(i)
         &&& forall|i: usize| guards0.unlocked(i) && i != addr ==> guards1.unlocked(i)
     }
@@ -348,26 +361,100 @@ impl<'a, C: PageTableConfig> PageTableNodeRef<'a, C> {
     /// An atomic mode guard is required to
     ///  1. prevent deadlocks;
     ///  2. provide a lifetime (`'rcu`) that the nodes are guaranteed to outlive.
-    /// # Verification Design
-    /// As of when we verified this library, we didn't have a spin lock implementation, so we axiomatize
-    /// what happens when it's successful.
-    #[verifier::external_body]
+    ///
+    /// # Verified Properties
+    /// ## Preconditions
+    /// - `owner` is the owner of this node, and its metadata's lock is well-formed
+    ///   for it (as in [`NodeOwner::metaregion_sound_node`]).
+    /// - No guard for this node exists.
+    /// ## Postconditions
+    /// - Returns the lock's bundle, whose payload holds the permissions for the node's
+    ///   `nr_children` and `stray` bundles, its PTE array, and the authoritative half
+    ///   of its PTE model, which agrees with `owner` ([`NodeOwner::holds`]).
+    /// - The returned guard is recorded in `guards`, and the bundle as held.
+    /// ## Key Verification Step
+    /// The bundle is extracted from the lock's atomic invariant when the
+    /// compare-and-exchange succeeds, as in `SpinLock::acquire_lock`.
     #[verus_spec(res =>
-        with Tracked(guards): Tracked<&mut Guards>,
-            Tracked(metadata_perm): Tracked<&MetadataPerm>,
+        with Tracked(owner): Tracked<&NodeOwner<C>>,
+            Tracked(guards): Tracked<&mut Guards>,
+            Tracked(metadata_perm): Tracked<&MetadataPerm>
+            -> bundle: Tracked<PtBundle>,
         requires
+            self@.invariants(*owner),
             self.external_meta_wf(*metadata_perm),
-            self@.tracked_metadata_perm@ is Some ==> self.inv(),
-            old(guards).unlocked(self.slot_vaddr()),
+            *metadata_perm == owner.metadata,
+            self@.tracked_metadata_perm@ matches Some(p) ==> self.inv() && owner.matches_permission(p),
+            owner.meta_value().lock_wf(),
+            owner.pte_view.id() == owner.meta_value().lock.constant().consts.pte_model_id,
+            owner.slot_view.id() == owner.meta_value().lock.constant().consts.slot_model_id,
+            lock_key_wf(owner.meta_value(), owner.slot_index),
+            old(guards).unlocked(owner.slot_vaddr()),
+            // This thread does not hold the lock already.
+            !old(guards).held.contains_key(owner.slot_vaddr()),
         ensures
-            final(guards).lock_held(self.slot_vaddr()),
-            Self::locks_preserved_except(self.slot_vaddr(), *old(guards), *final(guards)),
+            final(guards).lock_held(owner.slot_vaddr()),
+            final(guards).held == old(guards).held.insert(owner.slot_vaddr(), bundle@.lock_const()),
+            Self::locks_preserved_except(owner.slot_vaddr(), *old(guards), *final(guards)),
             res.inner == self,
+            owner.relate_guard(res),
+            bundle@.lock_const() == owner.meta_value().lock.constant(),
+            bundle@.inv_bundle(),
+            bundle@.key() == owner.paddr(),
+            owner.holds(bundle@),
+            owner.count_consistent(bundle@),
     )]
+    #[verifier::exec_allows_no_decreases_clause]
     pub fn lock<'rcu>(self, _guard: &'rcu dyn InAtomicMode) -> PageTableGuard<'rcu, C> where
         'a: 'rcu,
      {
-        unimplemented!()
+        #[verus_spec(with
+            Tracked(Some(metadata_perm)),
+        )]
+        let meta = self.meta();
+
+        proof_decl!{
+            let tracked mut payload: Option<PtBundle> = None;
+        }
+        loop
+            invariant_except_break
+                payload is None,
+            invariant
+                meta == owner.meta_value(),
+                meta.lock_wf(),
+            ensures
+                payload is Some,
+                PtLockPred::atomic_inv(meta.lock.constant(), 0, payload),
+        {
+            let res =
+                atomic_with_ghost! {
+                meta.lock => compare_exchange(0, 1);
+                returning res;
+                ghost g => {
+                    if res is Ok {
+                        payload = Some(g.tracked_take());
+                    }
+                }
+            };
+            if res.is_ok() {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+
+        let guard = PageTableGuard::<'rcu, C> { inner: self };
+
+        proof_decl!{
+            let tracked payload = payload.tracked_unwrap();
+        }
+        proof {
+            reveal(lock_key_wf);
+            owner.tracked_lemma_holds(&payload);
+            guards.guards = guards.guards.insert(owner.slot_vaddr());
+            guards.held = guards.held.insert(owner.slot_vaddr(), payload.lock_const());
+        }
+        proof_with!{ |= Tracked(payload) }
+        guard
     }
 
     /// Creates a new [`PageTableGuard`] without checking if the page table lock is held.
@@ -386,6 +473,7 @@ impl<'a, C: PageTableConfig> PageTableNodeRef<'a, C> {
             old(guards).unlocked(self.slot_vaddr()),
         ensures
             final(guards).lock_held(self.slot_vaddr()),
+            final(guards).held == old(guards).held,
             Self::locks_preserved_except(self.slot_vaddr(), *old(guards), *final(guards)),
             res.inner == self,
     )]
@@ -419,12 +507,14 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
         with Tracked(owner): Tracked<&NodeOwner<C>>,
              Tracked(child_owner): Tracked<&EntryOwner<C>>,
              Tracked(regions): Tracked<&MetaRegionOwners>,
+             Tracked(perm): Tracked<&array_ptr::PointsTo<usize, NR_ENTRIES>>,
         requires
             owner.inv(),
+            owner.is_pte_perm(*perm),
             child_owner.inv(),
             owner.relate_guard(*old(self)),
             child_owner.match_pte(
-                owner.children_perm.value()[idx as int],
+                owner.ptes()[idx as int],
                 child_owner.parent_level,
             ),
             regions.inv(),
@@ -446,7 +536,7 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
         // SAFETY: The index is within the bound. `Entry::new_at` returns an
         // entry whose node is the guard value we were handed.
         unsafe {
-            #[verus_spec(with Tracked(child_owner), Tracked(owner), Tracked(regions))]
+            #[verus_spec(with Tracked(child_owner), Tracked(owner), Tracked(regions), Tracked(perm))]
             Entry::new_at(self, idx)
         }
     }
@@ -460,14 +550,16 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
     /// ## Safety
     /// - We require the caller to provide a permission token to ensure that this function is only called on a valid page table node.
     #[verus_spec(nr =>
-        with Tracked(nr_children_perm): Tracked<&pcell_maybe_uninit::PointsTo<u16>>,
-            Tracked(metadata_perm): Tracked<&MetadataPerm>,
+        with Tracked(owner) : Tracked<&NodeOwner<C>>,
+             Tracked(bundle) : Tracked<&PtBundle>,
+             Tracked(metadata_perm): Tracked<&MetadataPerm>,
         requires
-            nr_children_perm.is_init(),
-            nr_children_perm.id() == typed_meta_value::<PageTablePageMeta<C>>(*metadata_perm).nr_children.id(),
+            owner.holds(*bundle),
+            self.inner@.invariants(*owner),
             self.inner.external_meta_wf(*metadata_perm),
+            *metadata_perm == owner.metadata,
         returns
-            nr_children_perm.value(),
+            bundle.value().meta.nr_children.value(),
     )]
     pub fn nr_children(&self) -> u16 {
         #[verus_spec(with
@@ -475,7 +567,7 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
         )]
         let meta = self.meta();
 
-        *meta.nr_children.borrow(Tracked(nr_children_perm))
+        *meta.nr_children.borrow(Tracked(&bundle.tracked_borrow_value().meta.nr_children))
     }
 
     /// Returns if the page table node is detached from its parent.
@@ -514,13 +606,15 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
     #[verus_spec(
         with Tracked(owner): Tracked<&NodeOwner<C>>,
              Tracked(regions): Tracked<&MetaRegionOwners>,
+             Tracked(perm): Tracked<&array_ptr::PointsTo<usize, NR_ENTRIES>>,
         requires
             self.inner@.invariants(*owner),
+            owner.is_pte_perm(*perm),
             regions.inv(),
             regions.contains(owner.slot_index),
             idx < NR_ENTRIES,
         returns
-            owner.children_perm.value()[idx as int],
+            owner.ptes()[idx as int],
     )]
     pub unsafe fn read_pte(&self, idx: usize) -> C::E {
         // debug_assert!(idx < nr_subpage_per_huge::<C>());
@@ -532,7 +626,7 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
         // - The page table node is alive. The index is inside the bound, so the page table entry is valid.
         // - All page table entries are aligned and accessed with atomic operations only.
         unsafe {
-            #[verus_spec(with Tracked(&owner.children_perm))]
+            #[verus_spec(with Tracked(perm))]
             load_pte(ptr.add(idx), Ordering::Relaxed)
         }
     }
@@ -552,20 +646,71 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
     #[verus_spec(
         with Tracked(owner): Tracked<&mut NodeOwner<C>>,
              Tracked(regions): Tracked<&MetaRegionOwners>,
+             Tracked(bundle): Tracked<&mut PtBundle>,
+             Tracked(ticket): Tracked<
+                 Option<crate::specs::mm::page_table::permissions::PtParentage>,
+             >,
         requires
             old(self).inner@.invariants(*old(owner)),
+            old(owner).holds(*old(bundle)),
             regions.inv(),
             regions.contains(old(owner).slot_index),
             idx < NR_ENTRIES,
+            // Either this closes a rewiring of slot `idx` -- its old ticket
+            // already taken out, its new one handed in here together with the
+            // PTE that must agree with it -- or the PTE keeps pointing where
+            // it did and the slot's ticket stays put.
+            ticket matches Some(t) ==> {
+                // Needed to read `child_key` out of the PTE just written: it
+                // is the lock constant that says how a raw PTE names its
+                // child. Only a write that touches an edge needs it.
+                &&& old(owner).meta_value().lock_wf()
+                &&& crate::specs::mm::page_table::permissions::tickets_wf_except(*old(bundle), idx as int)
+                &&& old(bundle).value().slot_auth@[idx as int].node is Some
+                &&& pte.is_present()
+                &&& !pte.is_last(old(owner).level())
+                &&& old(owner).level() > 1
+                &&& t.paddr() == pte.paddr()
+                &&& t.auth() == old(bundle).value().parentage_auth
+                &&& t.level() == old(bundle).level() + 1
+            },
+            ticket is None ==> {
+                &&& crate::specs::mm::page_table::permissions::tickets_match(*old(bundle))
+                &&& crate::specs::mm::page_table::permissions::tickets_complete(*old(bundle))
+                &&& old(bundle).has_edge(idx as int) ==> {
+                    &&& old(owner).meta_value().lock_wf()
+                    &&& pte.is_present()
+                    &&& !pte.is_last(old(owner).level())
+                    &&& Some(pte.paddr()) == old(bundle).edge(idx as int)
+                }
+            },
         ensures
+            // ...so the bundle is assembled again.
+            crate::specs::mm::page_table::permissions::tickets_match(*final(bundle)),
+            crate::specs::mm::page_table::permissions::tickets_complete(*final(bundle)),
             final(owner).inv(),
             final(owner).level() == old(owner).level(),
-            final(owner).meta_own == old(owner).meta_own,
+            final(owner).holds(*final(bundle)),
+            final(bundle).value().meta == old(bundle).value().meta,
+            final(bundle).lock_const() == old(bundle).lock_const(),
+            // Writing a PTE moves only this slot's ticket.
+            final(bundle).tickets() == if ticket is Some {
+                old(bundle).tickets().insert(idx as int, ticket->Some_0)
+            } else {
+                old(bundle).tickets()
+            },
+            final(bundle).level() == old(bundle).level(),
+            // Which authority answers for this node's children is fixed when
+            // the node is created; a PTE write never re-parents the node.
+            final(bundle).auth() == old(bundle).auth(),
+            final(bundle).value().slot_auth == old(bundle).value().slot_auth,
+            final(owner).pte_view.id() == old(owner).pte_view.id(),
+            final(owner).slot_view == old(owner).slot_view,
             final(owner).metadata == old(owner).metadata,
             final(owner).metadata_id == old(owner).metadata_id,
             final(owner).slot_index == old(owner).slot_index,
             final(owner).tree_level == old(owner).tree_level,
-            final(owner).children_perm.value() == old(owner).children_perm.value().update(
+            final(owner).ptes() == old(owner).ptes().update(
                 idx as int,
                 pte,
             ),
@@ -582,11 +727,143 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
         // - The page table node is alive. The index is inside the bound, so the page table entry is valid.
         // - All page table entries are aligned and accessed with atomic operations only.
         unsafe {
-            #[verus_spec(with Tracked(&mut owner.children_perm))]
+            #[verus_spec(with Tracked(bundle.tracked_borrow_mut_ptes()))]
             store_pte(ptr.add(idx), pte, Ordering::Release)
         }
         proof {
-            assert(owner.children_perm.wf());
+            reveal(PageTablePageMeta::lock_consts_wf);
+            assert(bundle.value().ptes.wf());
+            lemma_decode_update::<C::E>(old(owner).pte_view@, idx as int, pte);
+            owner.tracked_sync_pte_model(bundle);
+            let ghost before_install = *bundle;
+            // Slot `idx` was left ticket-free for exactly this moment: its
+            // `child_key` now reads out the new PTE's target, so installing
+            // the ticket here is what restores `tickets_match`.
+            if ticket is Some || old(bundle).has_edge(idx as int) {
+                C::E::lemma_page_table_entry_properties();
+                lemma_raw_decode::<C::E>(pte);
+                assert(before_install.value().pte_auth@[idx as int] == pte.as_usize_spec());
+                assert(before_install.value().pt_level == old(owner).level());
+                assert(before_install.value().child_of == raw_child_of_fn::<C::E>());
+                assert(before_install.value().child_key(idx as int) == Some(pte.paddr()));
+            }
+            bundle.tracked_put_ticket(idx as int, ticket);
+            assert(bundle.auth() == old(bundle).auth());
+            assert(crate::specs::mm::page_table::permissions::tickets_complete(*bundle)) by {
+                assert forall|i: int| #[trigger] bundle.tickets().contains_key(i) implies 0 <= i
+                    < NR_ENTRIES && bundle.value().slot_auth@[i].node is Some by {
+                    if i != idx {
+                        assert(old(bundle).tickets().contains_key(i));
+                    }
+                }
+                assert forall|i: int|
+                    0 <= i < NR_ENTRIES && (
+                    #[trigger] bundle.value().slot_auth@[i]).node is Some implies bundle.tickets().contains_key(
+                i) by {
+                    if i != idx {
+                        assert(old(bundle).value().slot_auth@[i].node is Some);
+                    }
+                }
+            }
+            assert(crate::specs::mm::page_table::permissions::tickets_match(*bundle)) by {
+                assert forall|i: int|
+                    #![trigger bundle.tickets().contains_key(i)]
+                    bundle.has_edge(i) implies {
+                    &&& 0 <= i < NR_ENTRIES
+                    &&& bundle.value().child_key(i) == bundle.edge(i)
+                    &&& bundle.tickets()[i].level() == bundle.level() + 1
+                } by {
+                    if i != idx {
+                        assert(old(bundle).tickets().contains_key(i));
+                        assert(before_install.value().child_key(i) == old(bundle).value().child_key(
+                            i,
+                        ));
+                    }
+                }
+            }
+            assert(crate::specs::mm::page_table::permissions::tickets_from(*bundle)) by {
+                assert forall|i: int|
+                    0 <= i < NR_ENTRIES && #[trigger] bundle.has_edge(
+                        i,
+                    ) implies bundle.tickets()[i].auth() == bundle.auth() by {
+                    if i != idx {
+                        assert(old(bundle).has_edge(i));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Unlocks the page table node, returning its lock bundle to the lock.
+    ///
+    /// This is the body of the original `Drop` implementation of
+    /// `PageTableGuard` (commented out below), as an explicit method, since
+    /// Verus does not verify `Drop`.
+    ///
+    /// # Verified Properties
+    /// ## Preconditions
+    /// - `bundle` is this node's lock bundle and agrees with `owner`
+    ///   ([`NodeOwner::holds`]), and `nr_children` counts the present PTEs
+    ///   ([`NodeOwner::count_consistent`]), as the lock's invariant requires.
+    /// - The guard has been redeemed from the [`Guards`] ledger: `obl` is its
+    ///   drop obligation (see [`TrackDrop::tracked_redeem`]). A caller holding a
+    ///   guard recorded in the ledger redeems it first.
+    /// ## Postconditions
+    /// - The bundle has moved back into the lock, and is no longer recorded as
+    ///   held in `guards`.
+    /// ## Key Verification Step
+    /// The lock cannot already hold a bundle, since it would have the same lock
+    /// identity as `bundle` ([`PtBundle::lemma_distinct`]).
+    ///
+    /// [`PtBundle::lemma_distinct`]: crate::specs::mm::page_table::permissions::PtBundle::lemma_distinct
+    #[verus_spec(
+        with Tracked(owner): Tracked<&NodeOwner<C>>,
+             Tracked(bundle): Tracked<PtBundle>,
+             Tracked(guards): Tracked<&mut Guards>,
+             Tracked(obl): Tracked<DropObligation<usize>>,
+             Tracked(metadata_perm): Tracked<&MetadataPerm>,
+        requires
+            owner.relate_guard(self),
+            owner.inv(),
+            self.inner.external_meta_wf(*metadata_perm),
+            *metadata_perm == owner.metadata,
+            owner.meta_value().lock_wf(),
+            lock_key_wf(owner.meta_value(), owner.slot_index),
+            owner.holds(bundle),
+            owner.count_consistent(bundle),
+            // The bundle must be fully reassembled before it goes back in
+            // the lock: whoever rewired a slot owes its ticket back.
+            crate::specs::mm::page_table::permissions::tickets_match(bundle),
+            crate::specs::mm::page_table::permissions::tickets_complete(bundle),
+            obl.value() == owner.slot_vaddr(),
+        ensures
+            final(guards).guards == old(guards).guards,
+            final(guards).held == old(guards).held.remove(owner.slot_vaddr()),
+    )]
+    pub fn unlock(self) {
+        #[verus_spec(with
+            Tracked(Some(metadata_perm)),
+        )]
+        let meta = self.meta();
+
+        proof_decl! {
+            let tracked mut bundle = bundle;
+        }
+        proof {
+            owner.lemma_holds_inv_bundle(bundle);
+            guards.held = guards.held.remove(owner.slot_vaddr());
+        }
+        atomic_with_ghost! {
+            meta.lock => store(0);
+            ghost g => {
+                // The lock cannot already hold a bundle: it would have the same
+                // identity as ours.
+                if g is Some {
+                    let tracked other = g.tracked_take();
+                    bundle.lemma_distinct(&other);
+                }
+                g = Some(bundle);
+            }
         }
     }
 
@@ -629,15 +906,80 @@ impl<'rcu, C: PageTableConfig> Deref for PageTableGuard<'rcu, C> {
     }
 }*/
 
+#[verus_verify]
 impl<C: PageTableConfig> PageTablePageMeta<C> {
+    /// Creates the metadata of a new, empty page table node.
+    ///
+    /// The lock starts free, holding the node's [`PtBundle`]: the permissions
+    /// for `nr_children` and `stray`, the permission for the PTE array of the
+    /// (zeroed) frame, `ptes`, and the authoritative half of the PTE model. The
+    /// other half, recording that all PTEs are absent, is returned for the
+    /// node's owner. The ghost `paddr`, the address of the frame the metadata
+    /// will describe, is the lock's key.
+    #[verus_spec(res =>
+        with
+            Ghost(paddr): Ghost<Paddr>,
+            Ghost(parentage_auth): Ghost<vstd::resource::Loc>,
+            Tracked(ptes): Tracked<array_ptr::PointsTo<usize, NR_ENTRIES>>,
+            -> views: Tracked<(GhostVar<PteRaws>, GhostVar<SlotSnapshots>)>,
+        requires
+            1 <= level <= NR_LEVELS,
+            // The node's frame, zeroed: every PTE is absent.
+            ptes.wf(),
+            ptes.is_init_all(),
+            ptes.value() == pte_raws(Seq::new(NR_ENTRIES as nat, |_i: int| C::E::new_absent_spec())),
+            ptes.addr() == paddr_to_vaddr(paddr),
+        ensures
+            res.lock_wf(),
+            res.level == level,
+            res.lock.constant().key == paddr,
+            views@.0.id() == res.lock.constant().consts.pte_model_id,
+            views@.0@ == pte_raws(Seq::new(NR_ENTRIES as nat, |_i: int| C::E::new_absent_spec())),
+            views@.1.id() == res.lock.constant().consts.slot_model_id,
+            views@.1@ == Seq::new(NR_ENTRIES as nat, |_i: int| SlotSnapshot { node: None, frame: None }),
+    )]
     pub fn new(level: PagingLevel) -> Self {
-        Self {
-            nr_children: pcell_maybe_uninit::PCell::new(0).0,
-            stray: pcell_maybe_uninit::PCell::new(false).0,
-            level,
-            lock: PAtomicU8::new(0).0,
-            _phantom: PhantomData,
+        let (nr_children, Tracked(nr_children_perm)) = pcell_maybe_uninit::PCell::new(0);
+        let (stray, Tracked(stray_perm)) = pcell_maybe_uninit::PCell::new(false);
+        let ghost absent = Seq::new(NR_ENTRIES as nat, |_i: int| C::E::new_absent_spec());
+        let tracked (pte_auth, pte_view) = GhostVarAuth::<PteRaws>::new(pte_raws(absent));
+        let tracked (slot_auth, slot_view) = GhostVarAuth::<SlotSnapshots>::new(
+            Seq::new(NR_ENTRIES as nat, |_i: int| SlotSnapshot { node: None, frame: None }),
+        );
+        proof {
+            C::E::lemma_page_table_entry_properties();
+            lemma_count_present_upto_all_absent::<C::E>(absent, NR_ENTRIES as int);
+            lemma_count_where_pte_raws::<C::E>(absent, NR_ENTRIES as int);
         }
+        let tracked payload = PtLockPayload {
+            paddr,
+            pt_level: level,
+            is_present: |r: usize| raw_is_present::<C::E>(r),
+            child_of: raw_child_of_fn::<C::E>(),
+            meta: PageMetaOwner { nr_children: nr_children_perm, stray: stray_perm },
+            // A freshly allocated node is attached by its caller, not stray.
+            stray: false,
+            pte_auth,
+            slot_auth,
+            node_tokens: Map::tracked_empty(),
+            parentage_auth,
+            frame_perms: Map::tracked_empty(),
+            ptes,
+        };
+        let tracked bundle = PtBundle::tracked_new(payload);
+        let ghost k = bundle.lock_const();
+        let res = Self {
+            lock: PageTableLock::new(Ghost(k), 0, Tracked(Some(bundle))),
+            nr_children,
+            stray,
+            level,
+            _phantom: PhantomData,
+        };
+        proof {
+            reveal(PageTablePageMeta::lock_consts_wf);
+        }
+        proof_with!{ |= Tracked((pte_view, slot_view)) }
+        res
     }
 
     /// The PTE value that `read_once::<C::E>` would produce at cursor `c`

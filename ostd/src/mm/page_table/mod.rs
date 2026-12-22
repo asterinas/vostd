@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::{arithmetic::power2::*, prelude::*, std_specs::clone::*};
+use vstd_extra::drop_tracking::TrackDrop;
 use vstd_extra::prelude::*;
 
 use crate::specs::{
@@ -46,6 +47,8 @@ mod test;
 
 //pub(crate) mod boot_pt;
 
+use crate::specs::mm::frame::frame_specs::FrameRawPerms;
+
 verus! {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -75,6 +78,7 @@ pub trait RCClone: Sized {
             self.clone_ensures(*old(perm), *final(perm), res),
             final(perm).inv(),
             final(perm).slots == old(perm).slots,
+            final(perm).parentage == old(perm).parentage,
             final(perm).slot_owners.dom() == old(perm).slot_owners.dom(),
     ;
 }
@@ -132,15 +136,11 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
     /// [`item_into_raw`]: PageTableConfig::item_into_raw
     type Item: RCClone;
 
-    /// Verification-only type of the permission carried by a tracked item.
-    /// An untracked item carries `None` in its raw representation.
-    type Perm;
-
     spec fn item_into_raw_spec(item: Self::Item) -> (
         Paddr,
         PagingLevel,
         PageProperty,
-        Tracked<Option<Self::Perm>>,
+        Tracked<Option<FrameRawPerms>>,
     );
 
     /// Consumes the item and returns the physical address, the paging level,
@@ -153,7 +153,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
         Paddr,
         PagingLevel,
         PageProperty,
-        Tracked<Option<Self::Perm>>,
+        Tracked<Option<FrameRawPerms>>,
     ))
         requires
             Self::item_well_formed(item),
@@ -172,7 +172,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
         paddr: Paddr,
         level: PagingLevel,
         prop: PageProperty,
-        perm: Tracked<Option<Self::Perm>>,
+        perm: Tracked<Option<FrameRawPerms>>,
     ) -> Self::Item;
 
     /// Restores the item from the physical address and the paging level.
@@ -204,7 +204,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
         paddr: Paddr,
         level: PagingLevel,
         prop: PageProperty,
-        perm: Tracked<Option<Self::Perm>>,
+        perm: Tracked<Option<FrameRawPerms>>,
     ) -> (res: Self::Item)
         requires
             Self::raw_item_well_formed((paddr, level, prop, perm)),
@@ -219,13 +219,13 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
 
     /// Predicate that captures the well-formedness of raw items.
     spec fn raw_item_well_formed(
-        item: (Paddr, PagingLevel, PageProperty, Tracked<Option<Self::Perm>>),
+        item: (Paddr, PagingLevel, PageProperty, Tracked<Option<FrameRawPerms>>),
     ) -> bool;
 
     /// Relates an item's optional permission to the global metadata region.
     spec fn perm_well_formed_with_region(
         pa: Paddr,
-        perm: Tracked<Option<Self::Perm>>,
+        perm: Tracked<Option<FrameRawPerms>>,
         regions: MetaRegionOwners,
     ) -> bool;
 
@@ -238,7 +238,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
 
     proof fn lemma_perm_well_formed_with_region_preserved(
         pa: Paddr,
-        perm: Tracked<Option<Self::Perm>>,
+        perm: Tracked<Option<FrameRawPerms>>,
         old_regions: MetaRegionOwners,
         new_regions: MetaRegionOwners,
     )
@@ -257,7 +257,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
         level: PagingLevel,
         old_prop: PageProperty,
         new_prop: PageProperty,
-        perm: Tracked<Option<Self::Perm>>,
+        perm: Tracked<Option<FrameRawPerms>>,
     )
         requires
             perm@ is Some ==> valid_frame_paddr(pa),
@@ -275,7 +275,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
         prop: PageProperty,
         child_pa: Paddr,
         child_idx: usize,
-        perm: Tracked<Option<Self::Perm>>,
+        perm: Tracked<Option<FrameRawPerms>>,
     )
         requires
             perm@ is Some ==> valid_frame_paddr(pa),
@@ -295,7 +295,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
         pa: Paddr,
         level: PagingLevel,
         prop: PageProperty,
-        perm: Tracked<Option<Self::Perm>>,
+        perm: Tracked<Option<FrameRawPerms>>,
     )
         requires
             Self::raw_item_well_formed((pa, level, prop, perm)),
@@ -309,7 +309,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
         pa: Paddr,
         level: PagingLevel,
         prop: PageProperty,
-        perm: Tracked<Option<Self::Perm>>,
+        perm: Tracked<Option<FrameRawPerms>>,
     )
         requires
             perm@ is Some ==> valid_frame_paddr(pa),
@@ -323,7 +323,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
         pa: Paddr,
         level: PagingLevel,
         prop: PageProperty,
-        perm: Tracked<Option<Self::Perm>>,
+        perm: Tracked<Option<FrameRawPerms>>,
     )
         requires
             perm@ is Some ==> valid_frame_paddr(pa),
@@ -343,7 +343,7 @@ pub unsafe trait PageTableConfig: Clone + Debug + Send + Sync + 'static {
         pa: Paddr,
         level: PagingLevel,
         prop: PageProperty,
-        perm: Tracked<Option<Self::Perm>>,
+        perm: Tracked<Option<FrameRawPerms>>,
     )
         requires
             perm@ is Some ==> valid_frame_paddr(pa),
@@ -822,10 +822,10 @@ impl PageTable<KernelPtConfig> {
     /// not a page table node (i.e., is absent or maps a huge frame).
     pub open spec fn create_user_pt_panic_condition(root_owner: NodeOwner<KernelPtConfig>) -> bool {
         exists|i: usize|
-            #![trigger root_owner.children_perm.value()[i as int]]
+            #![trigger root_owner.ptes()[i as int]]
             KernelPtConfig::TOP_LEVEL_INDEX_RANGE.start <= i
                 < KernelPtConfig::TOP_LEVEL_INDEX_RANGE.end && {
-                let pte = root_owner.children_perm.value()[i as int];
+                let pte = root_owner.ptes()[i as int];
                 ||| !pte.is_present()
                 ||| pte.is_last(root_owner.level())
             }
@@ -850,6 +850,7 @@ impl PageTable<KernelPtConfig> {
             kernel_owner.metaregion_sound(*old(regions)),
             // The kernel root is not currently locked.
             old(guards).unlocked(kernel_owner.0.value().node().slot_vaddr()),
+            !old(guards).held.contains_key(kernel_owner.0.value().node().slot_vaddr()),
         ensures
             final(regions).inv(),
     )]
@@ -882,6 +883,7 @@ impl PageTable<KernelPtConfig> {
                 = kernel_owner.0.tracked_borrow_value().tracked_borrow_node();
             let tracked mut new_pt_owner_val: PageTableOwner<UserPtConfig>
                 = new_pt_owner.tracked_take();
+            let ghost fresh_subtree = new_pt_owner_val.0;
             let tracked mut new_node_owner: NodeOwner<UserPtConfig> = {
                 let tracked new_pt_value = new_pt_owner_val.0.tracked_borrow_mut_value();
                 new_pt_value.tracked_take_node()
@@ -894,15 +896,30 @@ impl PageTable<KernelPtConfig> {
         proof {
             assert(kernel_owner.0.value().is_node());
             assert(kernel_owner.0.value().metaregion_sound(*regions));
+            // The new root is freshly allocated, so no slot of it owns a
+            // child token -- the kernel halves it is about to point at stay
+            // owned by the kernel page table.
+            assert forall|j: int| 0 <= j < NR_ENTRIES implies (
+            #[trigger] new_node_owner.slot_view@[j]).node is None by {
+                assert(fresh_subtree.value().node().slot_view@[j].node is None);
+            }
+        }
+        // The lock bundles are held here, apart from the page table owners: the
+        // kernel root's provides the permission to read its PTEs, and is given
+        // back when its guard is dropped below. The new root's stays held: its
+        // guard is not dropped (see the note at the end).
+        proof_decl! {
+            let tracked root_lock_bundle: crate::specs::mm::page_table::permissions::PtBundle;
+            let tracked mut new_lock_bundle: crate::specs::mm::page_table::permissions::PtBundle;
         }
         let mut root_node = {
             let root_ref = self.root.borrow();
-            #[verus_spec(with Tracked(guards), Tracked(regions.tracked_borrow_slot_owner(root_ref.start_paddr_spec()).metadata_perm.tracked_borrow()))]
+            #[verus_spec(with Tracked(root_owner), Tracked(guards), Tracked(regions.tracked_borrow_slot_owner(root_ref.start_paddr_spec()).metadata_perm.tracked_borrow()) => Tracked(root_lock_bundle))]
             root_ref.lock(&preempt_guard)
         };
         let mut new_node: PageTableGuard<'_, UserPtConfig> = {
             let new_ref = new_root.borrow();
-            #[verus_spec(with Tracked(guards), Tracked(regions.tracked_borrow_slot_owner(new_ref.start_paddr_spec()).metadata_perm.tracked_borrow()))]
+            #[verus_spec(with Tracked(&new_node_owner), Tracked(guards), Tracked(regions.tracked_borrow_slot_owner(new_ref.start_paddr_spec()).metadata_perm.tracked_borrow()) => Tracked(new_lock_bundle))]
             new_ref.lock(&preempt_guard)
         };
         for i in KernelPtConfig::TOP_LEVEL_INDEX_RANGE
@@ -914,23 +931,35 @@ impl PageTable<KernelPtConfig> {
                 // Lock postcondition for the kernel root.
                 *root_owner == kernel_owner.0.value().node(),
                 root_owner.relate_guard(root_node),
+                root_owner.holds(root_lock_bundle),
+                root_owner.count_consistent(root_lock_bundle),
+                root_owner.is_pte_perm(root_lock_bundle.value().ptes),
+                guards.lock_held(root_owner.slot_vaddr()),
                 // Tree-wide soundness of the kernel page table.
                 kernel_owner.metaregion_sound(*regions),
                 // The new node owner's invariants and guard relation.
                 new_node_owner.inv(),
+                new_node_owner.holds(new_lock_bundle),
+                // Each `write_pte` gives these back, and the next one needs
+                // them. The borrowed slots own no child token -- the kernel
+                // page table keeps it -- so none of them is ticketed.
+                crate::specs::mm::page_table::permissions::tickets_match(new_lock_bundle),
+                crate::specs::mm::page_table::permissions::tickets_complete(new_lock_bundle),
+                forall|j: int|
+                    0 <= j < NR_ENTRIES ==> (#[trigger] new_node_owner.slot_view@[j]).node is None,
                 new_node_owner.relate_guard(new_node),
                 regions.contains(new_node_owner.slot_index),
         {
             proof {
                 let kern_node = kernel_owner.0.value().node();
                 assert forall|j: usize|
-                    #![trigger kern_node.children_perm.value()[j as int]]
+                    #![trigger kern_node.ptes()[j as int]]
                     KernelPtConfig::TOP_LEVEL_INDEX_RANGE.start <= j
                         < KernelPtConfig::TOP_LEVEL_INDEX_RANGE.end implies {
-                    let pte = kern_node.children_perm.value()[j as int];
+                    let pte = kern_node.ptes()[j as int];
                     pte.is_present() && !pte.is_last(kern_node.level())
                 } by {
-                    let pte = kern_node.children_perm.value()[j as int];
+                    let pte = kern_node.ptes()[j as int];
                     if !pte.is_present() || pte.is_last(kern_node.level()) {
                         assert(Self::create_user_pt_panic_condition(kern_node));
                     }
@@ -942,10 +971,7 @@ impl PageTable<KernelPtConfig> {
                     kernel_owner.0.tracked_borrow_child(i as int);
                 entry_owner = child_subtree.tracked_borrow_value();
                 let kern_node = kernel_owner.0.value().node();
-                assert(entry_owner.match_pte(
-                    kern_node.children_perm.value()[i as int],
-                    entry_owner.parent_level,
-                ));
+                assert(entry_owner.match_pte(kern_node.ptes()[i as int], entry_owner.parent_level));
                 assert(entry_owner.parent_level == kern_node.level());
                 assert(child_subtree.inv());
                 assert(entry_owner.inv());
@@ -963,7 +989,10 @@ impl PageTable<KernelPtConfig> {
                 assert(entry_owner.metaregion_sound(*regions));
             }
 
-            #[verus_spec(with Tracked(root_owner), Tracked(entry_owner), Tracked(&*regions))]
+            // The kernel root's PTE array permission comes from the lock bundle
+            // taken above, since the kernel page table's owner is shared.
+            #[verus_spec(with Tracked(root_owner), Tracked(entry_owner), Tracked(&*regions),
+                Tracked(&root_lock_bundle.tracked_borrow_value().ptes))]
             let root_entry = root_node.entry(i);
             let ghost pre_to_ref_regions: MetaRegionOwners = *regions;
             #[verus_spec(with Tracked(entry_owner), Tracked(regions.tracked_borrow_slot_owner(root_entry.node.inner.start_paddr_spec()).metadata_perm.tracked_borrow()), Tracked(&*regions))]
@@ -971,7 +1000,7 @@ impl PageTable<KernelPtConfig> {
 
             proof {
                 let kern_node = kernel_owner.0.value().node();
-                let pte = kern_node.children_perm.value()[i as int];
+                let pte = kern_node.ptes()[i as int];
 
                 assert(pte.is_present() && !pte.is_last(kern_node.level())) by {
                     if !pte.is_present() || pte.is_last(kern_node.level()) {
@@ -980,7 +1009,7 @@ impl PageTable<KernelPtConfig> {
                         assert(exists|j: usize|
                             KernelPtConfig::TOP_LEVEL_INDEX_RANGE.start <= j
                                 < KernelPtConfig::TOP_LEVEL_INDEX_RANGE.end && {
-                                let p = #[trigger] kern_node.children_perm.value()[j as int];
+                                let p = #[trigger] kern_node.ptes()[j as int];
                                 ||| !p.is_present()
                                 ||| p.is_last(kern_node.level())
                             });
@@ -1002,12 +1031,30 @@ impl PageTable<KernelPtConfig> {
             proof {
                 assert(regions.contains(new_node_owner.slot_index));
             }
+            proof {
+                assert(new_lock_bundle.value().slot_auth@[i as int].node is None);
+                assert(!new_lock_bundle.has_edge(i as int));
+            }
             unsafe {
-                #[verus_spec(with Tracked(&mut new_node_owner), Tracked(&*regions))]
+                // A borrowed slot -- the user root's kernel half -- owns
+                // neither the child's token nor its edge: the ticket stays
+                // with the kernel page table.
+                #[verus_spec(with Tracked(&mut new_node_owner), Tracked(&*regions), Tracked(&mut new_lock_bundle), Tracked(None))]
                 new_node.write_pte(i, pte)
             };
         }
 
+        // Upstream, `root_node` is dropped here, which unlocks the kernel root.
+        proof_decl! {
+            let tracked root_obl = root_node.tracked_redeem(guards);
+        }
+        #[verus_spec(with Tracked(root_owner), Tracked(root_lock_bundle), Tracked(guards), Tracked(root_obl), Tracked(regions.tracked_borrow_slot_owner(root_node.inner.start_paddr_spec()).metadata_perm.tracked_borrow()))]
+        root_node.unlock();
+
+        // Upstream also drops `new_node` here. It cannot be unlocked: the lock's
+        // invariant says `nr_children` counts the present PTEs, but the loop above
+        // copies the kernel's PTEs into the new root without counting them (as
+        // upstream does), so the new root's bundle stays held.
         PageTable::<UserPtConfig> { root: new_root }
     }/*
     /// Protect the given virtual address range in the kernel page table.
@@ -1075,14 +1122,25 @@ impl<C: PageTableConfig> PageTable<C> {
             final(owner)@ is Some,
             final(owner)@->0.inv(),
             (final(owner)@->0).0.value().is_node(),
+            !final(guards).held.contains_key((final(owner)@->0).0.value().node().slot_vaddr()),
             r.root.slot_vaddr() == (final(owner)@->0).0.value().node().slot_vaddr(),
             (final(owner)@->0).0.value().metaregion_sound(*final(regions)),
             r.relates_owner(final(owner)@->0, *final(regions)),
+            // A fresh page table's slots own nothing: no child-node token in
+            // any slot, and so -- by `PtBundle::tickets_complete` -- no
+            // parentage ticket either. A caller pointing one of these slots
+            // at a *borrowed* sub-table needs this: it is what says the slot
+            // is not quietly rewiring an edge it already owned.
+            forall|j: int|
+                0 <= j < NR_ENTRIES ==> ((#[trigger] (
+                    final(owner)@->0
+                ).0.value().node().slot_view@[j]).node is None),
             final(regions).inv(),
             final(guards).unlocked((final(owner)@->0).0.value().node().slot_vaddr()),
             // Allocating a fresh node does not change the lock set, so any node
             // that was (un)locked before remains so.
             final(guards).guards == old(guards).guards,
+            final(guards).held == old(guards).held,
             old(regions).contains(
                 frame_to_index(
                     (final(owner)@->0).0.value().meta_slot_paddr()->0)),
@@ -1166,8 +1224,12 @@ impl<C: PageTableConfig> PageTable<C> {
             Cursor::<C>::cursor_new_input_valid(*va)
                 ==> Cursor::<C>::cursor_new_success_conditions(*va),
             owner.0.value().node().relate_guard(root_guard),
+            // No node of the page table has a live guard.
+            owner.0.subtree_satisfies(owner.0.value().path, node_unguarded::<C>(*old(guards))),
+            old(guards).held.dom() == Set::<usize>::empty(),
         ensures
             final(regions).slots == old(regions).slots,
+            final(regions).parentage == old(regions).parentage,
             forall|idx: int| #![trigger final(regions).slot_owners[idx]]
                 old(regions).contains(idx) && old(regions).ref_count(idx) != REF_COUNT_UNUSED ==>
                     final(regions).slot_owners[idx] == old(regions).slot_owners[idx],
@@ -1225,8 +1287,12 @@ impl<C: PageTableConfig> PageTable<C> {
             Cursor::<C>::cursor_new_input_valid(*va)
                 ==> Cursor::<C>::cursor_new_success_conditions(*va),
             owner.0.value().node().relate_guard(root_guard),
+            // No node of the page table has a live guard.
+            owner.0.subtree_satisfies(owner.0.value().path, node_unguarded::<C>(*old(guards))),
+            old(guards).held.dom() == Set::<usize>::empty(),
         ensures
             final(regions).slots == old(regions).slots,
+            final(regions).parentage == old(regions).parentage,
             forall|idx: int| #![trigger final(regions).slot_owners[idx]]
                 old(regions).contains(idx) && old(regions).ref_count(idx) != REF_COUNT_UNUSED ==>
                     final(regions).slot_owners[idx] == old(regions).slot_owners[idx],
@@ -1544,6 +1610,14 @@ pub trait PageTableEntryTrait:
         ensures
             self.paddr() % PAGE_SIZE == 0,
     ;
+
+    /// A PTE is determined by its raw value. The ghost PTE model kept by a
+    /// node's lock ([`crate::specs::mm::frame::meta_owners::PteRaws`]) records
+    /// raw values, since the lock's type cannot depend on the configuration.
+    proof fn lemma_as_usize_injective(self, other: Self)
+        ensures
+            self.as_usize_spec() == other.as_usize_spec() ==> self == other,
+    ;
 }
 
 /// Loads a page table entry with an atomic instruction.
@@ -1562,13 +1636,13 @@ pub trait PageTableEntryTrait:
 /// integer. Importantly, it does not include any data that is unsafe to duplicate.
 #[verifier::external_body]
 #[verus_spec(
-    with Tracked(perm): Tracked<&vstd_extra::array_ptr::PointsTo<E, NR_ENTRIES>>
+    with Tracked(perm): Tracked<&vstd_extra::array_ptr::PointsTo<usize, NR_ENTRIES>>
     requires
         perm.is_init(ptr.index as int),
         perm.addr() == ptr.addr(),
         0 <= ptr.index < NR_ENTRIES,
     returns
-        perm.value()[ptr.index as int],
+        crate::specs::mm::page_table::node::owners::raw_decode::<E>(perm.value()[ptr.index as int]),
 )]
 pub unsafe fn load_pte<E: PageTableEntryTrait>(
     ptr: vstd_extra::array_ptr::ArrayPtr<E, NR_ENTRIES>,
@@ -1591,15 +1665,18 @@ pub unsafe fn load_pte<E: PageTableEntryTrait>(
 /// and the pointer is in bounds.
 #[verifier::external_body]
 #[verus_spec(
-    with Tracked(perm): Tracked<&mut vstd_extra::array_ptr::PointsTo<E, NR_ENTRIES>>
+    with Tracked(perm): Tracked<&mut vstd_extra::array_ptr::PointsTo<usize, NR_ENTRIES>>
     requires
         old(perm).addr() == ptr.addr(),
         0 <= ptr.index < NR_ENTRIES,
         old(perm).is_init_all(),
     ensures
         final(perm).wf(),
-        final(perm).value()[ptr.index as int] == new_val,
-        final(perm).value() == old(perm).value().update(ptr.index as int, new_val),
+        final(perm).value()[ptr.index as int] == new_val.as_usize_spec(),
+        final(perm).value() == old(perm).value().update(
+            ptr.index as int,
+            new_val.as_usize_spec(),
+        ),
         final(perm).addr() == old(perm).addr(),
         final(perm).is_init_all(),
 )]

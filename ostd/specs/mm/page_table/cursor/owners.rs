@@ -16,7 +16,12 @@ use crate::specs::{
             meta_owners::MetaSlotStorage,
             meta_region_owners::MetaRegionOwners,
         },
-        page_table::{owners::*, vaddr_range_proofs::*, *},
+        page_table::{
+            owners::*,
+            permissions::{PtBundle, tickets_complete, tickets_from, tickets_match},
+            vaddr_range_proofs::*,
+            *,
+        },
     },
 };
 
@@ -31,6 +36,8 @@ use crate::mm::{
     page_table::*,
 };
 use core::marker::PhantomData;
+
+use crate::specs::mm::frame::frame_specs::FrameRawPerms;
 
 verus! {
 
@@ -281,11 +288,12 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
             {
                 child is Some ==> {
                     &&& child->0.value().is_node() ==> child->0.value().node_permission is Some
+                    &&& child->0.value().slot_snapshot() == self.entry_own.node().slot_view@[i]
                     &&& child->0.value().parent_level == self.level()
                     &&& child->0.level() == self.tree_level + 1
                     &&& child->0.value().path.len() == self.entry_own.node().tree_level + 1
                     &&& child->0.value().match_pte(
-                        self.entry_own.node().children_perm.value()[i],
+                        self.entry_own.node().ptes()[i],
                         self.entry_own.node().level(),
                     )
                     &&& child->0.value().path == self.path().push_tail(i)
@@ -298,7 +306,10 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
     }
 
     pub open spec fn pt_inv_children_pred() -> spec_fn(int, Option<OwnerSubtree<C>>) -> bool {
-        |i: int, child: Option<OwnerSubtree<C>>| child is Some ==> PageTableOwner(child->0).pt_inv()
+        |i: int, child: Option<OwnerSubtree<C>>|
+            child is Some ==> PageTableOwner(child->0).pt_inv() && PageTableOwner(
+                child->0,
+            ).pt_complete()
     }
 
     pub open spec fn pt_inv_children(self) -> bool {
@@ -312,6 +323,7 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
             self.children[i] is Some,
         ensures
             PageTableOwner(self.children[i]->0).pt_inv(),
+            PageTableOwner(self.children[i]->0).pt_complete(),
     {
     }
 
@@ -323,11 +335,12 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
         ensures
             self.children[i]->0.value().is_node()
                 ==> self.children[i]->0.value().node_permission is Some,
+            self.children[i]->0.value().slot_snapshot() == self.entry_own.node().slot_view@[i],
             self.children[i]->0.value().parent_level == self.level(),
             self.children[i]->0.level() == self.tree_level + 1,
             self.children[i]->0.value().path.len() == self.entry_own.node().tree_level + 1,
             self.children[i]->0.value().match_pte(
-                self.entry_own.node().children_perm.value()[i],
+                self.entry_own.node().ptes()[i],
                 self.entry_own.node().level(),
             ),
             self.children[i]->0.value().path == self.path().push_tail(i),
@@ -372,8 +385,12 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
         self.idx = (self.idx + 1) as usize;
     }
 
+    /// The cursor holds this node's lock: its guard is recorded in `guards`,
+    /// and so is its lock bundle (which the cursor keeps in
+    /// [`CursorOwner::held_bundles`]).
     pub open spec fn node_locked(self, guards: Guards) -> bool {
-        guards.lock_held(self.guard.inner.slot_vaddr())
+        &&& guards.lock_held(self.guard.inner.slot_vaddr())
+        &&& self.entry_own.node().held_in(guards)
     }
 
     pub open spec fn view_mappings(self) -> Set<Mapping> {
@@ -466,11 +483,9 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
             child_value.path.len() == parent_owner.tree_level + 1,
         ensures
             child_value.is_node() ==> child_value.node_permission is Some,
+            child_value.slot_snapshot() == parent_owner.slot_view@[idx as int],
             child_value.path.len() == parent_owner.tree_level + 1,
-            child_value.match_pte(
-                parent_owner.children_perm.value()[idx as int],
-                parent_owner.level(),
-            ),
+            child_value.match_pte(parent_owner.ptes()[idx as int], parent_owner.level()),
             child_value.path == entry_own.path.push_tail(idx as int),
             child_value.parent_level == parent_owner.level(),
     {
@@ -515,9 +530,11 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
             self.entry_own.node().tree_level == parent_old.tree_level,
             // Other PTEs preserved (operation only touched the entry at idx)
             forall|j: int|
+                0 <= j < NR_ENTRIES && j != self.idx ==> #[trigger] self.entry_own.node().ptes()[j]
+                    == parent_old.ptes()[j],
+            forall|j: int|
                 0 <= j < NR_ENTRIES && j != self.idx
-                    ==> #[trigger] self.entry_own.node().children_perm.value()[j]
-                    == parent_old.children_perm.value()[j],
+                    ==> #[trigger] self.entry_own.node().slot_view@[j] == parent_old.slot_view@[j],
             // Children at j != idx untouched
             forall|j: int|
                 0 <= j < NR_ENTRIES && j != self.idx ==> #[trigger] self.children[j]
@@ -534,6 +551,8 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
             self.children[self.idx as int]->0.inv(),
             self.children[self.idx as int]->0.value().is_node()
                 ==> self.children[self.idx as int]->0.value().node_permission is Some,
+            self.children[self.idx as int]->0.value().slot_snapshot()
+                == self.entry_own.node().slot_view@[self.idx as int],
             self.children[self.idx as int]->0.value().parent_level == self.level(),
             self.children[self.idx as int]->0.value().path == self.path().push_tail(
                 self.idx as int,
@@ -542,7 +561,7 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
             self.children[self.idx as int]->0.value().path.len() == self.entry_own.node().tree_level
                 + 1,
             self.children[self.idx as int]->0.value().match_pte(
-                self.entry_own.node().children_perm.value()[self.idx as int],
+                self.entry_own.node().ptes()[self.idx as int],
                 self.entry_own.node().level(),
             ),
             // The new child satisfies the PT-specific tree invariant. This is
@@ -550,6 +569,7 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
             // replace each establish it differently) so it's lifted to a
             // precondition rather than discharged here.
             PageTableOwner(self.children[self.idx as int]->0).pt_inv(),
+            PageTableOwner(self.children[self.idx as int]->0).pt_complete(),
         ensures
             self.inv(),
     {
@@ -559,7 +579,7 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
         tracked &self,
         paddr: Paddr,
         prop: PageProperty,
-        tracked permission: Option<C::Perm>,
+        permission: Option<FrameRawPerms>,
     ) -> (tracked res: OwnerSubtree<C>)
         requires
             self.inv(),
@@ -601,9 +621,37 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
     }
 }
 
+/// No node in the subtree has a live guard.
+pub open spec fn node_unguarded<C: PageTableConfig>(guards: Guards) -> spec_fn(
+    EntryOwner<C>,
+    TreePath<NR_ENTRIES>,
+) -> bool {
+    |e: EntryOwner<C>, p: TreePath<NR_ENTRIES>|
+        e.is_node() ==> {
+            &&& guards.unlocked(e.node().slot_vaddr())
+            &&& !guards.held.contains_key(e.node().slot_vaddr())
+        }
+}
+
+/// No node strictly below the root of `t` has a live guard.
+pub open spec fn children_unguarded<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    guards: Guards,
+) -> bool {
+    forall|i: int|
+        0 <= i < NR_ENTRIES && #[trigger] t.has_child(i) ==> t.child(i).subtree_satisfies(
+            t.value().path.push_tail(i),
+            node_unguarded::<C>(guards),
+        )
+}
+
 pub tracked struct CursorOwner<'rcu, C: PageTableConfig> {
     pub ghost level: PagingLevel,
     pub continuations: Map<int, CursorContinuation<'rcu, C>>,
+    /// The lock bundles of the nodes the cursor has locked, by node address.
+    /// They are recorded in `Guards::held` ([`Guards::held_bundles_wf`]); the page
+    /// table tree in `continuations` does not hold them.
+    pub held_bundles: Map<usize, PtBundle>,
     pub ghost va: Vaddr,
     pub ghost barrier_va: Range<Vaddr>,
     pub ghost guard_level: PagingLevel,
@@ -703,11 +751,13 @@ impl<'rcu, C: PageTableConfig> Inv for CursorOwner<'rcu, C> {
                 &&& self.continuations[2].entry_own.path.len()
                     == self.continuations[3].entry_own.node().tree_level + 1
                 &&& self.continuations[2].entry_own.match_pte(
-                    self.continuations[3].entry_own.node().children_perm.value()[self.continuations[3].idx as int],
+                    self.continuations[3].entry_own.node().ptes()[self.continuations[3].idx as int],
                     self.continuations[3].entry_own.node().level(),
                 )
                 &&& self.continuations[2].entry_own.parent_level
                     == self.continuations[3].entry_own.node().level()
+                &&& self.continuations[2].entry_own.slot_snapshot()
+                    == self.continuations[3].entry_own.node().slot_view@[self.continuations[3].idx as int]
             }
         }
         &&& self.level <= 2 <= C::NR_LEVELS ==> {
@@ -730,11 +780,13 @@ impl<'rcu, C: PageTableConfig> Inv for CursorOwner<'rcu, C> {
                 &&& self.continuations[1].entry_own.path.len()
                     == self.continuations[2].entry_own.node().tree_level + 1
                 &&& self.continuations[1].entry_own.match_pte(
-                    self.continuations[2].entry_own.node().children_perm.value()[self.continuations[2].idx as int],
+                    self.continuations[2].entry_own.node().ptes()[self.continuations[2].idx as int],
                     self.continuations[2].entry_own.node().level(),
                 )
                 &&& self.continuations[1].entry_own.parent_level
                     == self.continuations[2].entry_own.node().level()
+                &&& self.continuations[1].entry_own.slot_snapshot()
+                    == self.continuations[2].entry_own.node().slot_view@[self.continuations[2].idx as int]
             }
         }
         &&& self.level <= 1 <= C::NR_LEVELS ==> {
@@ -759,33 +811,59 @@ impl<'rcu, C: PageTableConfig> Inv for CursorOwner<'rcu, C> {
                 &&& self.continuations[0].entry_own.path.len()
                     == self.continuations[1].entry_own.node().tree_level + 1
                 &&& self.continuations[0].entry_own.match_pte(
-                    self.continuations[1].entry_own.node().children_perm.value()[self.continuations[1].idx as int],
+                    self.continuations[1].entry_own.node().ptes()[self.continuations[1].idx as int],
                     self.continuations[1].entry_own.node().level(),
                 )
                 &&& self.continuations[0].entry_own.parent_level
                     == self.continuations[1].entry_own.node().level()
+                &&& self.continuations[0].entry_own.slot_snapshot()
+                    == self.continuations[1].entry_own.node().slot_view@[self.continuations[1].idx as int]
             }
         }
     }
 }
 
 impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
-    pub open spec fn node_unlocked(guards: Guards) -> (spec_fn(
-        EntryOwner<C>,
-        TreePath<NR_ENTRIES>,
-    ) -> bool) {
-        |owner: EntryOwner<C>, path: TreePath<NR_ENTRIES>|
-            owner.is_node() ==> guards.unlocked(owner.node().slot_vaddr())
+    /// Whether the VA range of the entry at `path` overlaps `barrier`. An
+    /// entry's range is the part of the address space its parent maps through it.
+    pub open spec fn overlaps_barrier(
+        owner: EntryOwner<C>,
+        path: TreePath<NR_ENTRIES>,
+        barrier: Range<Vaddr>,
+    ) -> bool {
+        &&& (vaddr_of::<C>(path) as int) < barrier.end
+        &&& barrier.start < vaddr_of::<C>(path) as int + page_size::<C>(owner.parent_level) as int
     }
 
-    pub open spec fn node_unlocked_except(guards: Guards, addr: usize) -> (spec_fn(
+    /// A node below the cursor's path has no live guard, and if its VA range
+    /// overlaps the cursor's `barrier` range the cursor holds its lock bundle:
+    /// those are the nodes [`dfs_acquire_lock`] locked when the cursor was
+    /// created, and the nodes the cursor has allocated in the range since.
+    /// Nodes outside the range may be locked by other cursors.
+    ///
+    /// [`dfs_acquire_lock`]: crate::mm::page_table::cursor::locking
+    pub open spec fn node_unlocked(guards: Guards, barrier: Range<Vaddr>) -> (spec_fn(
         EntryOwner<C>,
         TreePath<NR_ENTRIES>,
     ) -> bool) {
         |owner: EntryOwner<C>, path: TreePath<NR_ENTRIES>|
-            owner.is_node() ==> owner.node().slot_vaddr() != addr ==> guards.unlocked(
-                owner.node().slot_vaddr(),
-            )
+            owner.is_node() ==> {
+                &&& guards.unlocked(owner.node().slot_vaddr())
+                &&& Self::overlaps_barrier(owner, path, barrier) ==> owner.node().held_in(guards)
+            }
+    }
+
+    /// [`Self::node_unlocked`], except that the node at `addr` may have a guard.
+    pub open spec fn node_unlocked_except(
+        guards: Guards,
+        addr: usize,
+        barrier: Range<Vaddr>,
+    ) -> (spec_fn(EntryOwner<C>, TreePath<NR_ENTRIES>) -> bool) {
+        |owner: EntryOwner<C>, path: TreePath<NR_ENTRIES>|
+            owner.is_node() ==> {
+                &&& owner.node().slot_vaddr() != addr ==> guards.unlocked(owner.node().slot_vaddr())
+                &&& Self::overlaps_barrier(owner, path, barrier) ==> owner.node().held_in(guards)
+            }
     }
 
     pub open spec fn map_full_tree(
@@ -797,8 +875,170 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             self.level - 1 <= i < C::NR_LEVELS ==> { self.continuations[i].map_children(f) }
     }
 
+    /// The cursor holds the lock bundle of its current node.
+    pub proof fn lemma_cur_node_locked(self, guards: Guards)
+        requires
+            self.nodes_locked(guards),
+            guards.held_bundles_wf(self.held_bundles),
+            1 <= self.level <= self.guard_level,
+        ensures
+            self.cur_node_bundle_ok(),
+    {
+        assert(self.continuations[self.level - 1].node_locked(guards));
+    }
+
+    /// Every frame at or above the cursor's own has a slot index in range.
+    pub proof fn lemma_frame_indices_bounded(self)
+        ensures
+            self.inv() ==> forall|i: int|
+                #![trigger self.continuations[i]]
+                self.level - 1 <= i < C::NR_LEVELS ==> self.continuations[i].idx < NR_ENTRIES,
+    {
+        C::lemma_paging_consts_properties();
+        if self.inv() {
+            assert forall|i: int|
+                #![trigger self.continuations[i]]
+                self.level - 1 <= i < C::NR_LEVELS implies self.continuations[i].idx
+                < NR_ENTRIES by {
+                assert(self.continuations[i].inv());
+            }
+        }
+    }
+
+    /// The cursor's node is none of the nodes above it.
+    pub proof fn lemma_spine_avoids_cur_node(self)
+        requires
+            self.inv(),
+            self.level <= self.guard_level,
+        ensures
+            forall|i: int|
+                #![trigger self.continuations[i]]
+                self.level <= i < C::NR_LEVELS
+                    ==> self.continuations[i].entry_own.node().slot_vaddr() != self.cur_node_addr(),
+    {
+        C::lemma_paging_consts_properties();
+        assert forall|i: int|
+            #![trigger self.continuations[i]]
+            self.level <= i
+                < C::NR_LEVELS implies self.continuations[i].entry_own.node().slot_vaddr()
+            != self.cur_node_addr() by {
+            assert(self.continuations[i].inv());
+            assert(self.continuations[self.level - 1].inv());
+        }
+    }
+
+    /// One frame of the spine is held.
+    pub proof fn tracked_lemma_frame_held(
+        tracked &self,
+        i: int,
+        guards: Guards,
+        regions: MetaRegionOwners,
+    )
+        requires
+            self.inv(),
+            self.nodes_locked(guards),
+            guards.held_bundles_wf(self.held_bundles),
+            self.metaregion_sound(regions),
+            self.level - 1 <= i < self.guard_level,
+        ensures
+            self.continuations[i].entry_own.is_node(),
+            self.continuations[i].idx < NR_ENTRIES,
+            self.continuations[i].children.len() == NR_ENTRIES,
+            node_bundle_ok(self.continuations[i].entry_own.node(), self.held_bundles),
+    {
+        C::lemma_paging_consts_properties();
+        let ghost node = self.continuations[i].entry_own.node();
+        assert(self.continuations[i].inv());
+        self.lemma_cont_entry_metaregion_at(regions, i);
+        assert(self.continuations[i].node_locked(guards));
+        node.lemma_held_bundle(guards, self.held_bundles);
+        let tracked cont = self.continuations.tracked_borrow(i);
+        let tracked n = cont.entry_own.tracked_borrow_node();
+        n.tracked_lemma_holds(self.held_bundles.tracked_borrow(node.slot_vaddr()));
+    }
+
+    /// The whole spine is held, from the cursor's own frame up to the guard.
+    pub proof fn tracked_lemma_spine_held(tracked &self, guards: Guards, regions: MetaRegionOwners)
+        requires
+            self.inv(),
+            self.nodes_locked(guards),
+            guards.held_bundles_wf(self.held_bundles),
+            self.metaregion_sound(regions),
+        ensures
+            forall|i: int|
+                self.level - 1 <= i < self.guard_level ==> {
+                    &&& (#[trigger] self.continuations[i]).entry_own.is_node()
+                    &&& self.continuations[i].idx < NR_ENTRIES
+                    &&& self.continuations[i].children.len() == NR_ENTRIES
+                    &&& node_bundle_ok(self.continuations[i].entry_own.node(), self.held_bundles)
+                },
+    {
+        C::lemma_paging_consts_properties();
+        if self.level - 1 <= 0 < self.guard_level {
+            self.tracked_lemma_frame_held(0, guards, regions);
+        }
+        if self.level - 1 <= 1 < self.guard_level {
+            self.tracked_lemma_frame_held(1, guards, regions);
+        }
+        if self.level - 1 <= 2 < self.guard_level {
+            self.tracked_lemma_frame_held(2, guards, regions);
+        }
+        if self.level - 1 <= 3 < self.guard_level {
+            self.tracked_lemma_frame_held(3, guards, regions);
+        }
+        assert forall|i: int| self.level - 1 <= i < self.guard_level implies {
+            &&& (#[trigger] self.continuations[i]).entry_own.is_node()
+            &&& node_bundle_ok(self.continuations[i].entry_own.node(), self.held_bundles)
+        } by {
+            assert(0 <= i < 4);
+        }
+    }
+
+    /// The address of the cursor's current node.
+    pub open spec fn cur_node_addr(self) -> usize {
+        self.continuations[self.level - 1].entry_own.node().slot_vaddr()
+    }
+
+    /// The cursor holds the lock bundle of its current node, ready to be
+    /// unlocked.
+    pub open spec fn cur_node_bundle_ok(self) -> bool {
+        let node = self.continuations[self.level - 1].entry_own.node();
+        &&& self.held_bundles.contains_key(node.slot_vaddr())
+        &&& self.held_bundles[node.slot_vaddr()].lock_const() == node.meta_value().lock.constant()
+        &&& self.held_bundles[node.slot_vaddr()].inv_bundle()
+    }
+
+    /// While the cursor is in its barrier range, the entry it points to overlaps
+    /// the barrier range, so if it is a node the cursor holds its lock bundle.
+    pub proof fn lemma_cur_entry_overlaps_barrier(self)
+        requires
+            self.inv(),
+            self.in_barrier_va(),
+        ensures
+            Self::overlaps_barrier(
+                self.cur_entry_owner(),
+                self.continuations[self.level - 1].path().push_tail(self.index() as int),
+                self.barrier_va,
+            ),
+    {
+        let cont = self.continuations[self.level - 1];
+        self.cur_va_in_subtree_range();
+        self.lemma_inv_continuation(self.level - 1);
+        cont.lemma_inv_children_rel_unroll(self.index() as int);
+        C::lemma_paging_consts_properties();
+        crate::specs::arch::lemma_arch_specific_consts_properties::<C>();
+        crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_page_size_is_pow2_pte_index_bit_offset::<
+            C,
+        >(self.level);
+        crate::specs::mm::page_table::cursor::page_size_lemmas::lemma_page_size_spec_values::<C>();
+        vstd::arithmetic::power2::lemma2_to64();
+        assert(self.cur_entry_owner().parent_level == self.level);
+        assert(page_size::<C>(self.level) == page_size::<PagingConsts>(self.level));
+        assert(self.cur_subtree().value().path == cont.path().push_tail(self.index() as int));
+    }
+
     pub open spec fn children_not_locked(self, guards: Guards) -> bool {
-        self.map_full_tree(Self::node_unlocked(guards))
+        self.map_full_tree(Self::node_unlocked(guards, self.barrier_va))
     }
 
     pub proof fn lemma_children_not_locked_unroll(self, guards: Guards)
@@ -808,7 +1048,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             forall|i: int|
                 #![trigger self.continuations[i]]
                 self.level - 1 <= i < C::NR_LEVELS ==> self.continuations[i].map_children(
-                    Self::node_unlocked(guards),
+                    Self::node_unlocked(guards, self.barrier_va),
                 ),
     {
         C::lemma_paging_consts_properties();
@@ -817,7 +1057,11 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
 
     pub open spec fn only_current_locked(self, guards: Guards) -> bool {
         self.map_full_tree(
-            Self::node_unlocked_except(guards, self.cur_entry_owner().node().slot_vaddr()),
+            Self::node_unlocked_except(
+                guards,
+                self.cur_entry_owner().node().slot_vaddr(),
+                self.barrier_va,
+            ),
         )
     }
 
@@ -832,14 +1076,15 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             self.only_current_locked(guards0),
             guards0.lock_held(guard.inner.slot_vaddr()),
             guards1.guards == guards0.guards.remove(guard.inner.slot_vaddr()),
+            guards1.held == guards0.held,
             self.cur_entry_owner().is_node(),
             guard.inner.slot_vaddr() == self.cur_entry_owner().node().slot_vaddr(),
         ensures
             self.children_not_locked(guards1),
     {
         let current_addr = self.cur_entry_owner().node().slot_vaddr();
-        let f = Self::node_unlocked_except(guards0, current_addr);
-        let g = Self::node_unlocked(guards1);
+        let f = Self::node_unlocked_except(guards0, current_addr, self.barrier_va);
+        let g = Self::node_unlocked(guards1, self.barrier_va);
 
         self.lemma_map_children_implies(f, g);
     }
@@ -1019,6 +1264,10 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
         }
     }
 
+    pub open spec fn held_tree_wf(self) -> bool {
+        held_nodes_wf(self.restore_to_level(self.guard_level).as_subtree(), self.held_bundles)
+    }
+
     pub open spec fn cur_entry_owner(self) -> EntryOwner<C> {
         self.cur_subtree().value()
     }
@@ -1103,6 +1352,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
                     == old_regions.slot_owners[i],
             // slots map unchanged
             new_regions.slots == old_regions.slots,
+            new_regions.parentage == old_regions.parentage,
             new_regions.inv(),
             // obligation ledger unchanged (clone bumps a ref count only)
             // rc overflow guard: old rc is a normal shared count; the bumped rc fits
@@ -1529,6 +1779,12 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             forall|k: int|
                 regions0.slots.contains_key(k) ==> regions0.slots[k]
                     == #[trigger] regions1.slots[k],
+            // Who is whose child did not change either.
+            regions0.parentage_auth() == regions1.parentage_auth(),
+            forall|p: Paddr|
+                regions0.parentage@.contains_key(p) == #[trigger] regions1.parentage@.contains_key(
+                    p,
+                ),
         ensures
             self.metaregion_sound(regions1),
     {
@@ -1554,6 +1810,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             self.metaregion_sound(regions0),
             regions0.inv(),
             regions1.slots == regions0.slots,
+            regions1.parentage == regions0.parentage,
             regions1.slot_owners.dom() == regions0.slot_owners.dom(),
             regions1.ref_count(idx) == regions0.ref_count(idx) + 1,
             regions1.slot_owners[idx].ref_count_perm.id()
@@ -1626,6 +1883,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
                 C::NR_LEVELS - 1,
                 CursorContinuation::new(owner_subtree, idx, guard),
             ),
+            held_bundles: Map::empty(),
             va,
             barrier_va,
             guard_level: C::NR_LEVELS,
@@ -1650,9 +1908,11 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
         let tracked continuation = CursorContinuation::tracked_new(owner_subtree, idx, guard);
         let tracked mut continuations = Map::tracked_empty();
         continuations.tracked_insert(C::NR_LEVELS - 1, continuation);
+        let tracked held_bundles = Map::tracked_empty();
         Self {
             level: C::NR_LEVELS,
             continuations,
+            held_bundles,
             va,
             barrier_va,
             guard_level: C::NR_LEVELS,
@@ -1870,6 +2130,1706 @@ impl<'rcu, C: PageTableConfig> OwnerOf for Cursor<'rcu, C> {
                 &&& owner.continuations[0].guard == self.path[0]->0
             }
             &&& 1 > self.guard_level ==> self.path[0] is None
+        }
+    }
+}
+
+} // verus!
+verus! {
+
+// ---------------------------------------------------------------------------
+// The held-tree predicates. These say what a thread's held bundles amount to,
+// over the owner tree they belong to.
+// ---------------------------------------------------------------------------
+/// Spec-level ceiling division: `ceil(x / d)` for non-negative `x` and positive `d`.
+pub open spec fn ceil_div(x: int, d: int) -> int
+    recommends
+        d > 0,
+        x >= 0,
+{
+    (x + d - 1) / d
+}
+
+/// The node's lock bundle is in `bundles`, agrees with the node ([`NodeOwner::holds`]),
+/// and counts the node's children ([`NodeOwner::count_consistent`]):
+/// whoever holds `bundles` has locked the node.
+pub open spec fn node_bundle_ok<C: PageTableConfig>(
+    node: NodeOwner<C>,
+    bundles: Map<usize, PtBundle>,
+) -> bool {
+    &&& bundles.contains_key(node.slot_vaddr())
+    &&& node.holds(bundles[node.slot_vaddr()])
+    &&& node.count_consistent(bundles[node.slot_vaddr()])
+    &&& tickets_match(bundles[node.slot_vaddr()])
+    &&& tickets_complete(bundles[node.slot_vaddr()])
+}
+
+/// The owner has the child at slot `i`, it is a page table node, and this thread holds its bundle.
+pub open spec fn child_node_held<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    bundles: Map<usize, PtBundle>,
+    i: int,
+) -> bool {
+    &&& t.has_child(i)
+    &&& t.child(i).value().is_node()
+    &&& node_bundle_ok(t.child(i).value().node(), bundles)
+}
+
+/// In a given subtree, all nodes held by the the current thread have valid edges to their
+/// parents and are governed by the same authority.
+pub open spec fn held_nodes_wf_rec<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    bundles: Map<usize, PtBundle>,
+    depth: nat,
+) -> bool
+    decreases depth,
+{
+    &&& node_bundle_ok(t.value().node(), bundles)
+    &&& depth > 0 ==> forall|i: int|
+        #![trigger t.has_child(i)]
+        0 <= i < NR_ENTRIES && child_node_held(t, bundles, i) ==> {
+            &&& bundles[t.value().node().slot_vaddr()].has_edge(i)
+            &&& bundles[t.child(i).value().node().slot_vaddr()].auth()
+                == bundles[t.value().node().slot_vaddr()].auth()
+            &&& held_nodes_wf_rec(t.child(i), bundles, (depth - 1) as nat)
+        }
+}
+
+/// [`held_nodes_wf_rec`] over a node subtree.
+pub open spec fn held_nodes_wf<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    bundles: Map<usize, PtBundle>,
+) -> bool {
+    held_nodes_wf_rec(t, bundles, t.value().node().level() as nat)
+}
+
+/// Within a subtree, the current thread holds all nodes within a virtual address range.
+pub open spec fn held_complete_in_range<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    bundles: Map<usize, PtBundle>,
+    node_va: int,
+    va_start: int,
+    va_end: int,
+    depth: nat,
+) -> bool
+    decreases depth,
+{
+    depth > 0 && t.value().is_node() && t.value().node().level() > 1 ==> {
+        let ps = page_size::<C>(t.value().node().level()) as int;
+        forall|i: int|
+            #![trigger t.child(i)]
+            0 <= i < NR_ENTRIES && (va_start - node_va) / ps <= i < ceil_div(va_end - node_va, ps)
+                ==> {
+                let cva = node_va + i * ps;
+                &&& (bundles[t.value().node().slot_vaddr()].value().child_key(i) is Some
+                    <==> child_node_held(t, bundles, i))
+                &&& child_node_held(t, bundles, i) ==> held_complete_in_range::<C>(
+                    t.child(i),
+                    bundles,
+                    cva,
+                    if va_start < cva {
+                        cva
+                    } else {
+                        va_start
+                    },
+                    if va_end < cva + ps {
+                        va_end
+                    } else {
+                        cva + ps
+                    },
+                    (depth - 1) as nat,
+                )
+            }
+    }
+}
+
+/// If the root is locked, the owner tree plus the bundles this thread holds form a
+/// well-formed held tree, complete over the range.
+pub open spec fn dfs_held_wf<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    bundles: Map<usize, PtBundle>,
+    node_va: Vaddr,
+    va_range: Range<Vaddr>,
+) -> bool {
+    node_bundle_ok(t.value().node(), bundles) ==> {
+        &&& held_nodes_wf(t, bundles)
+        &&& held_complete_in_range::<C>(
+            t,
+            bundles,
+            node_va as int,
+            va_range.start as int,
+            va_range.end as int,
+            t.value().node().level() as nat,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Framing the held-tree property.
+//
+// Every cursor operation that mutates `bundles` has to put `held_nodes_wf` back
+// together afterwards. Most of them do not touch the subtree at all -- they
+// lock a sibling, or rewrite a bundle for a node that is nowhere under `t` --
+// and for those the property should come back for free.
+// ---------------------------------------------------------------------------
+/// Two bundle maps hold the same thing at one address: either neither has it, or
+/// both do and the bundles are equal.
+pub open spec fn bundle_agrees_at(
+    addr: usize,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+) -> bool {
+    &&& cells0.contains_key(addr) <==> cells1.contains_key(addr)
+    &&& cells0.contains_key(addr) ==> cells0[addr] == cells1[addr]
+}
+
+/// A weaker equivalence relation over bundles: they agree on the bundle's edges and parentage
+/// authority, and on whether it is held.
+pub open spec fn bundle_equiv_at<C: PageTableConfig>(
+    node: NodeOwner<C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+) -> bool {
+    let a = node.slot_vaddr();
+    &&& node_bundle_ok(node, cells1) ==> node_bundle_ok(node, cells0)
+    &&& cells0.contains_key(a) && cells1.contains_key(a) ==> {
+        &&& forall|i: int| #[trigger] cells1[a].has_edge(i) == cells0[a].has_edge(i)
+        &&& cells1[a].auth() == cells0[a].auth()
+    }
+}
+
+/// The addresses [`held_nodes_wf_rec`] reads out of `bundles`, from `t` down to
+/// `depth`, hold the same bundle in both maps.
+pub open spec fn bundles_agree_below<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    depth: nat,
+) -> bool
+    decreases depth,
+{
+    let addr = t.value().node().slot_vaddr();
+    &&& bundle_agrees_at(addr, cells0, cells1)
+    &&& depth > 0 ==> forall|i: int|
+        #![trigger t.has_child(i)]
+        0 <= i < NR_ENTRIES && t.has_child(i) && t.child(i).value().is_node()
+            ==> bundles_agree_below(t.child(i), cells0, cells1, (depth - 1) as nat)
+}
+
+/// [`bundles_agree_below`] composes, which lets a caller whose operation touches multiple
+/// bundles discharge them one at a time.
+pub proof fn lemma_bundles_agree_below_trans<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    cells2: Map<usize, PtBundle>,
+    depth: nat,
+)
+    requires
+        bundles_agree_below(t, cells0, cells1, depth),
+        bundles_agree_below(t, cells1, cells2, depth),
+    ensures
+        bundles_agree_below(t, cells0, cells2, depth),
+    decreases depth,
+{
+    if depth > 0 {
+        assert forall|i: int|
+            #![trigger t.has_child(i)]
+            0 <= i < NR_ENTRIES && t.has_child(i) && t.child(
+                i,
+            ).value().is_node() implies bundles_agree_below(
+            t.child(i),
+            cells0,
+            cells2,
+            (depth - 1) as nat,
+        ) by {
+            lemma_bundles_agree_below_trans(t.child(i), cells0, cells1, cells2, (depth - 1) as nat);
+        }
+    }
+}
+
+/// **Frame lemma 1: independence.** A change to `bundles` that leaves every address under
+/// `t` alone cannot disturb the held-tree property.
+pub proof fn lemma_held_nodes_wf_rec_frame<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    depth: nat,
+)
+    requires
+        held_nodes_wf_rec(t, cells0, depth),
+        bundles_agree_below(t, cells0, cells1, depth),
+    ensures
+        held_nodes_wf_rec(t, cells1, depth),
+    decreases depth,
+{
+    let addr = t.value().node().slot_vaddr();
+    assert(node_bundle_ok(t.value().node(), cells1));
+    if depth > 0 {
+        assert forall|i: int| 0 <= i < NR_ENTRIES && child_node_held(t, cells1, i) implies {
+            &&& cells1[addr].has_edge(i)
+            &&& cells1[t.child(i).value().node().slot_vaddr()].auth() == cells1[addr].auth()
+            &&& held_nodes_wf_rec(t.child(i), cells1, (depth - 1) as nat)
+        } by {
+            assert(t.has_child(i));
+            assert(bundles_agree_below(t.child(i), cells0, cells1, (depth - 1) as nat));
+            assert(child_node_held(t, cells0, i));
+            lemma_held_nodes_wf_rec_frame(t.child(i), cells0, cells1, (depth - 1) as nat);
+        }
+    }
+}
+
+/// `(t0, cells0)` and `(t1, cells1)` agree on everything [`held_nodes_wf_rec`] reads
+/// of them, down to `depth`.
+pub open spec fn held_nodes_agree<C: PageTableConfig>(
+    t0: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    t1: OwnerSubtree<C>,
+    cells1: Map<usize, PtBundle>,
+    depth: nat,
+) -> bool
+    decreases depth,
+{
+    let a = t0.value().node().slot_vaddr();
+    &&& t1.value().node().slot_vaddr() == a
+    &&& node_bundle_ok(t1.value().node(), cells1) ==> node_bundle_ok(t0.value().node(), cells0)
+    &&& cells0.contains_key(a) && cells1.contains_key(a) ==> {
+        &&& forall|i: int| #[trigger] cells1[a].has_edge(i) == cells0[a].has_edge(i)
+        &&& cells1[a].auth() == cells0[a].auth()
+    }
+    &&& depth > 0 ==> forall|i: int|
+        #![trigger t0.has_child(i)]
+        0 <= i < NR_ENTRIES ==> {
+            &&& t1.has_child(i) == t0.has_child(i)
+            &&& t0.has_child(i) ==> {
+                &&& t1.child(i).value().is_node() == t0.child(i).value().is_node()
+                &&& t0.child(i).value().is_node() ==> {
+                    &&& node_bundle_ok(t1.child(i).value().node(), cells1) ==> node_bundle_ok(
+                        t0.child(i).value().node(),
+                        cells0,
+                    )
+                    &&& child_node_held(t0, cells0, i) ==> held_nodes_agree(
+                        t0.child(i),
+                        cells0,
+                        t1.child(i),
+                        cells1,
+                        (depth - 1) as nat,
+                    )
+                }
+            }
+        }
+}
+
+/// **Frame lemma 2: congruence.** Rewriting nodes and their bundles together
+/// preserves `held_nodes_wf`, so long as the rewrite leaves every node
+/// address, every parent's edges and authority, and the node/non-node shape
+/// of every child alone. Stonger but more expensive than frame lemma 1.
+pub proof fn lemma_held_nodes_wf_rec_congruent<C: PageTableConfig>(
+    t0: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    t1: OwnerSubtree<C>,
+    cells1: Map<usize, PtBundle>,
+    depth: nat,
+)
+    requires
+        held_nodes_wf_rec(t0, cells0, depth),
+        node_bundle_ok(t1.value().node(), cells1),
+        held_nodes_agree(t0, cells0, t1, cells1, depth),
+    ensures
+        held_nodes_wf_rec(t1, cells1, depth),
+    decreases depth,
+{
+    let a = t0.value().node().slot_vaddr();
+    if depth > 0 {
+        assert forall|i: int| 0 <= i < NR_ENTRIES && child_node_held(t1, cells1, i) implies {
+            &&& cells1[t1.value().node().slot_vaddr()].has_edge(i)
+            &&& cells1[t1.child(i).value().node().slot_vaddr()].auth() == cells1[a].auth()
+            &&& held_nodes_wf_rec(t1.child(i), cells1, (depth - 1) as nat)
+        } by {
+            assert(t0.has_child(i));
+            assert(t0.child(i).value().is_node());
+            assert(held_nodes_agree(t0.child(i), cells0, t1.child(i), cells1, (depth - 1) as nat));
+            assert(child_node_held(t0, cells0, i));
+            assert(node_bundle_ok(t1.child(i).value().node(), cells1));
+            lemma_held_nodes_wf_rec_congruent(
+                t0.child(i),
+                cells0,
+                t1.child(i),
+                cells1,
+                (depth - 1) as nat,
+            );
+        }
+    }
+}
+
+/// A change that only moves `bundles` is the `t0 == t1` case of [`held_nodes_agree`].
+pub proof fn lemma_bundles_agree_below_agrees<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    depth: nat,
+)
+    requires
+        bundles_agree_below(t, cells0, cells1, depth),
+    ensures
+        held_nodes_agree(t, cells0, t, cells1, depth),
+    decreases depth,
+{
+    if depth > 0 {
+        assert forall|i: int| #![trigger t.has_child(i)] 0 <= i < NR_ENTRIES implies {
+            &&& t.has_child(i) == t.has_child(i)
+            &&& t.has_child(i) ==> {
+                &&& t.child(i).value().is_node() == t.child(i).value().is_node()
+                &&& t.child(i).value().is_node() ==> {
+                    &&& node_bundle_ok(t.child(i).value().node(), cells1) ==> node_bundle_ok(
+                        t.child(i).value().node(),
+                        cells0,
+                    )
+                    &&& child_node_held(t, cells0, i) ==> held_nodes_agree(
+                        t.child(i),
+                        cells0,
+                        t.child(i),
+                        cells1,
+                        (depth - 1) as nat,
+                    )
+                }
+            }
+        } by {
+            if t.has_child(i) && t.child(i).value().is_node() {
+                lemma_bundles_agree_below_agrees(t.child(i), cells0, cells1, (depth - 1) as nat);
+            }
+        }
+    }
+}
+
+/// Putting agreeing children back into the same continuation yields agreeing trees.
+pub proof fn lemma_restore_agrees<'rcu, C: PageTableConfig>(
+    cont: CursorContinuation<'rcu, C>,
+    c0: CursorContinuation<'rcu, C>,
+    c1: CursorContinuation<'rcu, C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    depth: nat,
+)
+    requires
+        cont.idx < NR_ENTRIES,
+        cont.children.len() == NR_ENTRIES,
+        bundle_equiv_at(cont.entry_own.node(), cells0, cells1),
+        c1.entry_own.is_node() == c0.entry_own.is_node(),
+        held_nodes_agree(c0.as_subtree(), cells0, c1.as_subtree(), cells1, depth),
+        forall|i: int|
+            #![trigger cont.children[i]]
+            0 <= i < NR_ENTRIES && i != cont.idx && cont.children[i] is Some
+                && cont.children[i]->0.value().is_node() ==> held_nodes_agree(
+                cont.children[i]->0,
+                cells0,
+                cont.children[i]->0,
+                cells1,
+                depth,
+            ),
+    ensures
+        held_nodes_agree(
+            cont.restore(c0).0.as_subtree(),
+            cells0,
+            cont.restore(c1).0.as_subtree(),
+            cells1,
+            depth + 1,
+        ),
+{
+    let t0 = cont.restore(c0).0.as_subtree();
+    let t1 = cont.restore(c1).0.as_subtree();
+    assert(t0.value() == cont.entry_own);
+    assert(t1.value() == cont.entry_own);
+    assert forall|i: int| #![trigger t0.has_child(i)] 0 <= i < NR_ENTRIES implies {
+        &&& t1.has_child(i) == t0.has_child(i)
+        &&& t0.has_child(i) ==> {
+            &&& t1.child(i).value().is_node() == t0.child(i).value().is_node()
+            &&& t0.child(i).value().is_node() ==> {
+                &&& node_bundle_ok(t1.child(i).value().node(), cells1) ==> node_bundle_ok(
+                    t0.child(i).value().node(),
+                    cells0,
+                )
+                &&& child_node_held(t0, cells0, i) ==> held_nodes_agree(
+                    t0.child(i),
+                    cells0,
+                    t1.child(i),
+                    cells1,
+                    depth,
+                )
+            }
+        }
+    } by {
+        if i == cont.idx as int {
+            assert(t0.child(i) == c0.as_subtree());
+            assert(t1.child(i) == c1.as_subtree());
+        } else {
+            assert(t0.child(i) == t1.child(i));
+            assert(t0.has_child(i) == (cont.children[i] is Some));
+        }
+    }
+}
+
+/// [`CursorOwner::restore_to_level`] carries the root frame's entry owner
+/// straight through, at every level: `restore` only rewrites `children`.
+pub proof fn lemma_restore_to_level_root<'rcu, C: PageTableConfig>(
+    o: CursorOwner<'rcu, C>,
+    level: PagingLevel,
+)
+    requires
+        1 <= o.level <= level,
+    ensures
+        o.restore_to_level(level).entry_own == o.continuations[level - 1].entry_own,
+{
+    if level <= o.level {
+        assert(level == o.level);
+    }
+}
+
+pub open spec fn frames_agree_above<'rcu, C: PageTableConfig>(
+    o: CursorOwner<'rcu, C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    level: PagingLevel,
+    depth: nat,
+) -> bool
+    decreases level,
+{
+    level > o.level ==> {
+        let cont = o.continuations[level - 1];
+        let d = (depth + level - 1 - o.level) as nat;
+        &&& cont.idx < NR_ENTRIES
+        &&& cont.children.len() == NR_ENTRIES
+        &&& bundle_equiv_at(cont.entry_own.node(), cells0, cells1)
+        &&& forall|i: int|
+            #![trigger cont.children[i]]
+            0 <= i < NR_ENTRIES && i != cont.idx && cont.children[i] is Some
+                && cont.children[i]->0.value().is_node() ==> held_nodes_agree(
+                cont.children[i]->0,
+                cells0,
+                cont.children[i]->0,
+                cells1,
+                d,
+            )
+        &&& frames_agree_above(o, cells0, cells1, (level - 1) as PagingLevel, depth)
+    }
+}
+
+/// **Frame lemma 3: reassembly congruence.** Agreement at the frame the
+/// cursor is standing on propagates up to the reassembled tree at any level
+/// above it.
+pub proof fn lemma_restore_to_level_agrees<'rcu, C: PageTableConfig>(
+    o0: CursorOwner<'rcu, C>,
+    o1: CursorOwner<'rcu, C>,
+    level: PagingLevel,
+    depth: nat,
+)
+    requires
+        o0.level == o1.level,
+        1 <= o0.level <= level,
+        forall|i: int|
+            o0.level <= i < level ==> #[trigger] o1.continuations[i] == o0.continuations[i],
+        o1.continuations[o0.level - 1].entry_own.is_node() == o0.continuations[o0.level
+            - 1].entry_own.is_node(),
+        held_nodes_agree(
+            o0.continuations[o0.level - 1].as_subtree(),
+            o0.held_bundles,
+            o1.continuations[o0.level - 1].as_subtree(),
+            o1.held_bundles,
+            depth,
+        ),
+        frames_agree_above(o0, o0.held_bundles, o1.held_bundles, level, depth),
+    ensures
+        held_nodes_agree(
+            o0.restore_to_level(level).as_subtree(),
+            o0.held_bundles,
+            o1.restore_to_level(level).as_subtree(),
+            o1.held_bundles,
+            (depth + level - o0.level) as nat,
+        ),
+    decreases level,
+{
+    if level <= o0.level {
+        assert(level == o0.level);
+    } else {
+        let lower = (level - 1) as PagingLevel;
+        lemma_restore_to_level_agrees(o0, o1, lower, depth);
+        let cont = o0.continuations[level - 1];
+        assert(o1.continuations[level - 1] == cont);
+
+        lemma_restore_to_level_root(o0, lower);
+        lemma_restore_to_level_root(o1, lower);
+        if lower > o0.level {
+            assert(o1.continuations[lower - 1] == o0.continuations[lower - 1]);
+        }
+        lemma_restore_agrees(
+            cont,
+            o0.restore_to_level(lower),
+            o1.restore_to_level(lower),
+            o0.held_bundles,
+            o1.held_bundles,
+            (depth + lower - o0.level) as nat,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Grafting: hanging a freshly held node on a new edge.
+//
+// Splitting a huge page, allocating a node into an absent slot, and replacing
+// an entry *extend* the held tree, so the new tree disagrees with the old.
+// So the composition goes the other way round here. Instead of
+// pushing agreement up the reassembly and applying frame lemma 2 at the guard
+// level, the graft lemma establishes `held_nodes_wf_rec` at the bottom frame
+// directly, and `lemma_restore_to_level_preserves` carries *that* up, which it
+// can do because every frame above the bottom one is untouched.
+// ---------------------------------------------------------------------------
+/// **The grafting lemma.** Hanging a freshly held page table node on a new
+/// edge of a node of the held tree keeps the held tree well formed.
+pub proof fn lemma_graft_preserves_held_nodes_wf_rec<C: PageTableConfig>(
+    t0: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    t1: OwnerSubtree<C>,
+    cells1: Map<usize, PtBundle>,
+    i: int,
+    depth: nat,
+)
+    requires
+        held_nodes_wf_rec(t0, cells0, depth),
+        depth > 0,
+        0 <= i < NR_ENTRIES,
+        // The root: the same node, re-held after the write.
+        t1.value().node().slot_vaddr() == t0.value().node().slot_vaddr(),
+        node_bundle_ok(t1.value().node(), cells1),
+        // The root's bundle: slot `i` gained an edge, nothing else moved.
+        cells1[t0.value().node().slot_vaddr()].has_edge(i),
+        forall|j: int|
+            #![trigger cells1[t0.value().node().slot_vaddr()].has_edge(j)]
+            j != i ==> cells1[t0.value().node().slot_vaddr()].has_edge(j)
+                == cells0[t0.value().node().slot_vaddr()].has_edge(j),
+        cells1[t0.value().node().slot_vaddr()].auth()
+            == cells0[t0.value().node().slot_vaddr()].auth(),
+        // Slot `i`: the grafted node, held, under the root's authority.
+        t1.has_child(i),
+        t1.child(i).value().is_node(),
+        node_bundle_ok(t1.child(i).value().node(), cells1),
+        cells1[t1.child(i).value().node().slot_vaddr()].auth()
+            == cells1[t0.value().node().slot_vaddr()].auth(),
+        held_nodes_wf_rec(t1.child(i), cells1, (depth - 1) as nat),
+        // Every other slot: untouched, and `bundles` agrees over it.
+        forall|j: int|
+            #![trigger t1.has_child(j)]
+            0 <= j < NR_ENTRIES && j != i ==> {
+                &&& t1.has_child(j) == t0.has_child(j)
+                &&& t0.has_child(j) ==> t1.child(j) == t0.child(j)
+                &&& t0.has_child(j) && t0.child(j).value().is_node() ==> bundles_agree_below(
+                    t0.child(j),
+                    cells0,
+                    cells1,
+                    (depth - 1) as nat,
+                )
+            },
+    ensures
+        held_nodes_wf_rec(t1, cells1, depth),
+{
+    let a = t0.value().node().slot_vaddr();
+    assert forall|j: int| 0 <= j < NR_ENTRIES && child_node_held(t1, cells1, j) implies {
+        &&& cells1[t1.value().node().slot_vaddr()].has_edge(j)
+        &&& cells1[t1.child(j).value().node().slot_vaddr()].auth() == cells1[a].auth()
+        &&& held_nodes_wf_rec(t1.child(j), cells1, (depth - 1) as nat)
+    } by {
+        if j != i {
+            // The slot is untouched, so its bundle is the one it had, and what
+            // the holder has on the new side it had on the old side too.
+            assert(t1.has_child(j));
+            assert(t1.child(j) == t0.child(j));
+            assert(bundle_agrees_at(t0.child(j).value().node().slot_vaddr(), cells0, cells1));
+            assert(child_node_held(t0, cells0, j));
+            lemma_held_nodes_wf_rec_frame(t0.child(j), cells0, cells1, (depth - 1) as nat);
+        }
+    }
+}
+
+/// A change to the current bundle does not change bundles outside the 'spine'
+pub proof fn lemma_off_spine_bundles_agree_rewrite<'rcu, C: PageTableConfig>(
+    o: CursorOwner<'rcu, C>,
+    guards: Guards,
+    cells1: Map<usize, PtBundle>,
+    a: usize,
+)
+    requires
+        o.inv(),
+        o.children_not_locked(guards),
+        guards.lock_held(a),
+        cells1 == o.held_bundles.insert(a, cells1[a]),
+    ensures
+        forall|i: int, j: int, d: nat|
+            #![trigger bundles_agree_below(o.continuations[i].children[j]->0, o.held_bundles, cells1, d)]
+            o.level - 1 <= i < C::NR_LEVELS && 0 <= j < NR_ENTRIES
+                && o.continuations[i].children[j] is Some
+                && o.continuations[i].children[j]->0.value().is_node() ==> bundles_agree_below(
+                o.continuations[i].children[j]->0,
+                o.held_bundles,
+                cells1,
+                d,
+            ),
+{
+    C::lemma_paging_consts_properties();
+    o.lemma_children_not_locked_unroll(guards);
+    assert forall|i: int, j: int, d: nat|
+        #![trigger bundles_agree_below(o.continuations[i].children[j]->0, o.held_bundles, cells1, d)]
+        o.level - 1 <= i < C::NR_LEVELS && 0 <= j < NR_ENTRIES
+            && o.continuations[i].children[j] is Some
+            && o.continuations[i].children[j]->0.value().is_node() implies bundles_agree_below(
+        o.continuations[i].children[j]->0,
+        o.held_bundles,
+        cells1,
+        d,
+    ) by {
+        o.lemma_inv_continuation(i);
+        let cont = o.continuations[i];
+        let sub = cont.children[j]->0;
+        let pj = cont.path().push_tail(j);
+        cont.lemma_map_children_unroll(
+            CursorOwner::<'rcu, C>::node_unlocked(guards, o.barrier_va),
+            j,
+        );
+        lemma_unguarded_subtree_avoids(sub, guards, o.barrier_va, a, pj);
+        lemma_avoids_addr_bundles_agree(sub, o.held_bundles, cells1, a, pj, d);
+    }
+}
+
+/// Grafting a new node does not change bundles outside of the path from the root to the current node.
+pub proof fn lemma_off_spine_bundles_agree_graft<'rcu, C: PageTableConfig>(
+    o: CursorOwner<'rcu, C>,
+    regions: MetaRegionOwners,
+    cells1: Map<usize, PtBundle>,
+    fresh: NodeOwner<C>,
+)
+    requires
+        o.inv(),
+        o.metaregion_sound(regions),
+        regions.ref_count(frame_to_index(fresh.paddr())) == REF_COUNT_UNUSED,
+        cells1 == o.held_bundles.insert(fresh.slot_vaddr(), cells1[fresh.slot_vaddr()]),
+    ensures
+        forall|i: int, j: int, d: nat|
+            #![trigger bundles_agree_below(o.continuations[i].children[j]->0, o.held_bundles, cells1, d)]
+            o.level - 1 <= i < C::NR_LEVELS && 0 <= j < NR_ENTRIES
+                && o.continuations[i].children[j] is Some
+                && o.continuations[i].children[j]->0.value().is_node() ==> bundles_agree_below(
+                o.continuations[i].children[j]->0,
+                o.held_bundles,
+                cells1,
+                d,
+            ),
+{
+    C::lemma_paging_consts_properties();
+    assert forall|i: int, j: int, d: nat|
+        #![trigger bundles_agree_below(o.continuations[i].children[j]->0, o.held_bundles, cells1, d)]
+        o.level - 1 <= i < C::NR_LEVELS && 0 <= j < NR_ENTRIES
+            && o.continuations[i].children[j] is Some
+            && o.continuations[i].children[j]->0.value().is_node() implies bundles_agree_below(
+        o.continuations[i].children[j]->0,
+        o.held_bundles,
+        cells1,
+        d,
+    ) by {
+        o.lemma_inv_continuation(i);
+        reveal(CursorOwner::path_metaregion_sound);
+        let cont = o.continuations[i];
+        let sub = cont.children[j]->0;
+        let pj = cont.path().push_tail(j);
+        cont.lemma_map_children_unroll(PageTableOwner::<C>::metaregion_sound_pred(regions), j);
+        lemma_unused_slot_subtree_avoids(sub, regions, fresh, pj);
+        lemma_avoids_addr_bundles_agree(sub, o.held_bundles, cells1, fresh.slot_vaddr(), pj, d);
+    }
+}
+
+/// Releasing locks does not change bundles outside of the path from the root to the current node.
+pub proof fn lemma_off_spine_bundles_agree_release<'rcu, C: PageTableConfig>(
+    o: CursorOwner<'rcu, C>,
+    cells1: Map<usize, PtBundle>,
+    gone: spec_fn(usize) -> bool,
+)
+    requires
+        o.inv(),
+        forall|x: usize| #[trigger]
+            cells1.contains_key(x) ==> o.held_bundles.contains_key(x) && cells1[x]
+                == o.held_bundles[x],
+        forall|x: usize| #[trigger]
+            o.held_bundles.contains_key(x) && !cells1.contains_key(x) ==> gone(x),
+        forall|i: int|
+            o.level - 1 <= i < C::NR_LEVELS ==> (#[trigger] o.continuations[i]).map_children(
+                avoids_addrs::<C>(gone),
+            ),
+    ensures
+        forall|i: int, j: int, d: nat|
+            #![trigger bundles_agree_below(o.continuations[i].children[j]->0, o.held_bundles, cells1, d)]
+            o.level - 1 <= i < C::NR_LEVELS && 0 <= j < NR_ENTRIES
+                && o.continuations[i].children[j] is Some
+                && o.continuations[i].children[j]->0.value().is_node() ==> bundles_agree_below(
+                o.continuations[i].children[j]->0,
+                o.held_bundles,
+                cells1,
+                d,
+            ),
+{
+    C::lemma_paging_consts_properties();
+    assert forall|i: int, j: int, d: nat|
+        #![trigger bundles_agree_below(o.continuations[i].children[j]->0, o.held_bundles, cells1, d)]
+        o.level - 1 <= i < C::NR_LEVELS && 0 <= j < NR_ENTRIES
+            && o.continuations[i].children[j] is Some
+            && o.continuations[i].children[j]->0.value().is_node() implies bundles_agree_below(
+        o.continuations[i].children[j]->0,
+        o.held_bundles,
+        cells1,
+        d,
+    ) by {
+        o.lemma_inv_continuation(i);
+        let cont = o.continuations[i];
+        let sub = cont.children[j]->0;
+        let pj = cont.path().push_tail(j);
+        cont.lemma_map_children_unroll(avoids_addrs::<C>(gone), j);
+        lemma_avoids_set_bundles_agree(sub, o.held_bundles, cells1, gone, pj, d);
+    }
+}
+
+/// **The detaching lemma.** Taking a page table node off a node of the held
+/// tree -- retiring its edge, and putting something that is not a node in its
+/// place -- keeps the held tree well formed.
+pub proof fn lemma_detach_preserves_held_nodes_wf_rec<C: PageTableConfig>(
+    t0: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    t1: OwnerSubtree<C>,
+    cells1: Map<usize, PtBundle>,
+    i: int,
+    depth: nat,
+)
+    requires
+        held_nodes_wf_rec(t0, cells0, depth),
+        depth > 0,
+        0 <= i < NR_ENTRIES,
+        // The root: the same node, re-held after the write.
+        t1.value().node().slot_vaddr() == t0.value().node().slot_vaddr(),
+        node_bundle_ok(t1.value().node(), cells1),
+        // The root's bundle: no other slot's edge moved, and the node was not
+        // re-parented.
+        forall|j: int|
+            #![trigger cells1[t0.value().node().slot_vaddr()].has_edge(j)]
+            j != i ==> cells1[t0.value().node().slot_vaddr()].has_edge(j)
+                == cells0[t0.value().node().slot_vaddr()].has_edge(j),
+        cells1[t0.value().node().slot_vaddr()].auth()
+            == cells0[t0.value().node().slot_vaddr()].auth(),
+        // Slot `i` is not a child the holder has any more.
+        !child_node_held(t1, cells1, i),
+        // Every other slot: untouched, and `bundles` agrees over it.
+        forall|j: int|
+            #![trigger t1.has_child(j)]
+            0 <= j < NR_ENTRIES && j != i ==> {
+                &&& t1.has_child(j) == t0.has_child(j)
+                &&& t0.has_child(j) ==> t1.child(j) == t0.child(j)
+                &&& t0.has_child(j) && t0.child(j).value().is_node() ==> bundles_agree_below(
+                    t0.child(j),
+                    cells0,
+                    cells1,
+                    (depth - 1) as nat,
+                )
+            },
+    ensures
+        held_nodes_wf_rec(t1, cells1, depth),
+{
+    let a = t0.value().node().slot_vaddr();
+    assert forall|j: int| 0 <= j < NR_ENTRIES && child_node_held(t1, cells1, j) implies {
+        &&& cells1[t1.value().node().slot_vaddr()].has_edge(j)
+        &&& cells1[t1.child(j).value().node().slot_vaddr()].auth() == cells1[a].auth()
+        &&& held_nodes_wf_rec(t1.child(j), cells1, (depth - 1) as nat)
+    } by {
+        // `j == i` cannot arise: the holder does not have that child.
+        assert(t1.has_child(j));
+        assert(t1.child(j) == t0.child(j));
+        assert(bundle_agrees_at(t0.child(j).value().node().slot_vaddr(), cells0, cells1));
+        assert(child_node_held(t0, cells0, j));
+        lemma_held_nodes_wf_rec_frame(t0.child(j), cells0, cells1, (depth - 1) as nat);
+    }
+}
+
+pub open spec fn frames_untouched_above<'rcu, C: PageTableConfig>(
+    o: CursorOwner<'rcu, C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    level: PagingLevel,
+    depth: nat,
+) -> bool
+    decreases level,
+{
+    level > o.level ==> {
+        let cont = o.continuations[level - 1];
+        let d = (depth + level - 1 - o.level) as nat;
+        &&& cont.idx < NR_ENTRIES
+        &&& cont.children.len() == NR_ENTRIES
+        &&& bundle_agrees_at(cont.entry_own.node().slot_vaddr(), cells0, cells1)
+        &&& forall|i: int|
+            #![trigger cont.children[i]]
+            0 <= i < NR_ENTRIES && i != cont.idx && cont.children[i] is Some
+                && cont.children[i]->0.value().is_node() ==> bundles_agree_below(
+                cont.children[i]->0,
+                cells0,
+                cells1,
+                d,
+            )
+        &&& frames_untouched_above(o, cells0, cells1, (level - 1) as PagingLevel, depth)
+    }
+}
+
+/// The inverse of [`lemma_restore_to_level_preserves`]: if `held_nodes_wf_red` holds on the
+/// reassembled tree, it holds on the cursor's current subtree.
+pub proof fn lemma_restore_to_level_descends<'rcu, C: PageTableConfig>(
+    o: CursorOwner<'rcu, C>,
+    level: PagingLevel,
+    depth: nat,
+)
+    requires
+        1 <= o.level <= level,
+        held_nodes_wf_rec(
+            o.restore_to_level(level).as_subtree(),
+            o.held_bundles,
+            (depth + level - o.level) as nat,
+        ),
+        forall|i: int|
+            o.level - 1 <= i < level ==> {
+                &&& (#[trigger] o.continuations[i]).entry_own.is_node()
+                &&& o.continuations[i].idx < NR_ENTRIES
+                &&& o.continuations[i].children.len() == NR_ENTRIES
+                &&& node_bundle_ok(o.continuations[i].entry_own.node(), o.held_bundles)
+            },
+    ensures
+        held_nodes_wf_rec(o.continuations[o.level - 1].as_subtree(), o.held_bundles, depth),
+    decreases level,
+{
+    if level > o.level {
+        let lower = (level - 1) as PagingLevel;
+        let cont = o.continuations[level - 1];
+        lemma_restore_to_level_root(o, lower);
+        let t = o.restore_to_level(level).as_subtree();
+        let c = o.restore_to_level(lower).as_subtree();
+        assert(t.value() == cont.entry_own);
+        assert(t.child(cont.idx as int) == c);
+        assert(node_bundle_ok(o.continuations[lower - 1].entry_own.node(), o.held_bundles));
+        assert(child_node_held(t, o.held_bundles, cont.idx as int));
+        lemma_restore_to_level_descends(o, lower, depth);
+    }
+}
+
+/// [`frames_untouched_above`] as a flat statement about the frames, rather
+/// than a recursive one.
+pub proof fn lemma_frames_untouched_above_flat<'rcu, C: PageTableConfig>(
+    o: CursorOwner<'rcu, C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    level: PagingLevel,
+    depth: nat,
+)
+    requires
+        level <= C::NR_LEVELS,
+        forall|i: int|
+            o.level <= i < C::NR_LEVELS ==> {
+                &&& (#[trigger] o.continuations[i]).idx < NR_ENTRIES
+                &&& o.continuations[i].children.len() == NR_ENTRIES
+                &&& bundle_agrees_at(
+                    o.continuations[i].entry_own.node().slot_vaddr(),
+                    cells0,
+                    cells1,
+                )
+                &&& forall|j: int|
+                    #![trigger o.continuations[i].children[j]]
+                    0 <= j < NR_ENTRIES && j != o.continuations[i].idx
+                        && o.continuations[i].children[j] is Some
+                        && o.continuations[i].children[j]->0.value().is_node()
+                        ==> bundles_agree_below(
+                        o.continuations[i].children[j]->0,
+                        cells0,
+                        cells1,
+                        (depth + i - o.level) as nat,
+                    )
+            },
+    ensures
+        frames_untouched_above(o, cells0, cells1, level, depth),
+    decreases level,
+{
+    if level > o.level {
+        lemma_frames_untouched_above_flat(o, cells0, cells1, (level - 1) as PagingLevel, depth);
+    }
+}
+
+/// Where [`lemma_restore_to_level_agrees`] pushes *agreement* up the continuation
+/// stack for frame lemma 2 to consume at  the top, this pushes the held-tree property itself.
+pub proof fn lemma_restore_to_level_preserves<'rcu, C: PageTableConfig>(
+    o0: CursorOwner<'rcu, C>,
+    o1: CursorOwner<'rcu, C>,
+    level: PagingLevel,
+    depth: nat,
+)
+    requires
+        o0.level == o1.level,
+        1 <= o0.level <= level,
+        forall|i: int|
+            o0.level <= i < level ==> #[trigger] o1.continuations[i] == o0.continuations[i],
+        held_nodes_wf_rec(
+            o0.restore_to_level(level).as_subtree(),
+            o0.held_bundles,
+            (depth + level - o0.level) as nat,
+        ),
+        held_nodes_wf_rec(o1.continuations[o0.level - 1].as_subtree(), o1.held_bundles, depth),
+        // Every frame the reassembly passes through, and the bottom one, is a node whose
+        // bundle the thread had before the graft.
+        forall|i: int|
+            o0.level - 1 <= i < level ==> {
+                &&& (#[trigger] o0.continuations[i]).entry_own.is_node()
+                &&& node_bundle_ok(o0.continuations[i].entry_own.node(), o0.held_bundles)
+            },
+        // The bottom frame is at the same address, and the graft did not
+        // re-parent it.
+        o1.continuations[o0.level - 1].entry_own.node().slot_vaddr() == o0.continuations[o0.level
+            - 1].entry_own.node().slot_vaddr(),
+        o1.held_bundles[o0.continuations[o0.level - 1].entry_own.node().slot_vaddr()].auth()
+            == o0.held_bundles[o0.continuations[o0.level - 1].entry_own.node().slot_vaddr()].auth(),
+        frames_untouched_above(o0, o0.held_bundles, o1.held_bundles, level, depth),
+    ensures
+        held_nodes_wf_rec(
+            o1.restore_to_level(level).as_subtree(),
+            o1.held_bundles,
+            (depth + level - o0.level) as nat,
+        ),
+    decreases level,
+{
+    if level <= o0.level {
+        assert(level == o0.level);
+    } else {
+        let lower = (level - 1) as PagingLevel;
+        let d = (depth + lower - o0.level) as nat;
+        let cont = o0.continuations[level - 1];
+        let a = cont.entry_own.node().slot_vaddr();
+        lemma_restore_to_level_root(o0, lower);
+        lemma_restore_to_level_root(o1, lower);
+        assert(o1.continuations[level - 1] == cont);
+        let t0 = o0.restore_to_level(level).as_subtree();
+        let t1 = o1.restore_to_level(level).as_subtree();
+        let c0 = o0.restore_to_level(lower).as_subtree();
+        let c1 = o1.restore_to_level(lower).as_subtree();
+        assert(t0.value() == cont.entry_own);
+        assert(t1.value() == cont.entry_own);
+        // The old side descends one step, which is where the spine hypothesis
+        // is spent: without it `held_nodes_wf_rec` would say nothing below here.
+        assert(node_bundle_ok(o0.continuations[lower - 1].entry_own.node(), o0.held_bundles));
+        assert(t0.child(cont.idx as int) == c0);
+        assert(child_node_held(t0, o0.held_bundles, cont.idx as int));
+        assert(held_nodes_wf_rec(c0, o0.held_bundles, d));
+        lemma_restore_to_level_preserves(o0, o1, lower, depth);
+        assert forall|j: int|
+            0 <= j < NR_ENTRIES && child_node_held(t1, o1.held_bundles, j) implies {
+            &&& o1.held_bundles[a].has_edge(j)
+            &&& o1.held_bundles[t1.child(j).value().node().slot_vaddr()].auth()
+                == o1.held_bundles[a].auth()
+            &&& held_nodes_wf_rec(t1.child(j), o1.held_bundles, d)
+        } by {
+            if j == cont.idx as int {
+                assert(t0.child(j) == c0);
+                assert(t1.child(j) == c1);
+                assert(child_node_held(t0, o0.held_bundles, j));
+            } else {
+                assert(t0.child(j) == t1.child(j));
+                assert(t0.has_child(j) == (cont.children[j] is Some));
+                assert(bundles_agree_below(t0.child(j), o0.held_bundles, o1.held_bundles, d));
+                assert(bundle_agrees_at(
+                    t0.child(j).value().node().slot_vaddr(),
+                    o0.held_bundles,
+                    o1.held_bundles,
+                ));
+                assert(child_node_held(t0, o0.held_bundles, j));
+                lemma_held_nodes_wf_rec_frame(t0.child(j), o0.held_bundles, o1.held_bundles, d);
+            }
+        }
+    }
+}
+
+/// No node in the subtree this is applied over sits at address `a`.
+pub open spec fn avoids_addr<C: PageTableConfig>(a: usize) -> (spec_fn(
+    EntryOwner<C>,
+    TreePath<NR_ENTRIES>,
+) -> bool) {
+    |owner: EntryOwner<C>, path: TreePath<NR_ENTRIES>|
+        owner.is_node() ==> owner.node().slot_vaddr() != a
+}
+
+/// **Injectivity, from the guards.** A subtree none of whose nodes is guarded
+/// avoids the address of any node that is.
+pub proof fn lemma_unguarded_subtree_avoids<'rcu, C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    guards: Guards,
+    barrier: Range<Vaddr>,
+    a: usize,
+    p: TreePath<NR_ENTRIES>,
+)
+    requires
+        t.inv(),
+        guards.lock_held(a),
+        t.subtree_satisfies(p, CursorOwner::<'rcu, C>::node_unlocked(guards, barrier)),
+    ensures
+        t.subtree_satisfies(p, avoids_addr::<C>(a)),
+{
+    t.lemma_subtree_satisfies_implies(
+        p,
+        CursorOwner::<'rcu, C>::node_unlocked(guards, barrier),
+        avoids_addr::<C>(a),
+    );
+}
+
+/// No node in the subtree this is applied over sits at any address in `gone`.
+pub open spec fn avoids_addrs<C: PageTableConfig>(gone: spec_fn(usize) -> bool) -> (spec_fn(
+    EntryOwner<C>,
+    TreePath<NR_ENTRIES>,
+) -> bool) {
+    |owner: EntryOwner<C>, path: TreePath<NR_ENTRIES>|
+        owner.is_node() ==> !gone(owner.node().slot_vaddr())
+}
+
+/// Returning a detached subtree's bundles to their locks does not touch a subtree
+/// that avoids those addresses.
+pub proof fn lemma_avoids_set_bundles_agree<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    gone: spec_fn(usize) -> bool,
+    p: TreePath<NR_ENTRIES>,
+    depth: nat,
+)
+    requires
+        t.inv(),
+        t.value().is_node(),
+        forall|a: usize| #[trigger]
+            cells1.contains_key(a) ==> cells0.contains_key(a) && cells1[a] == cells0[a],
+        forall|a: usize| #[trigger] cells0.contains_key(a) && !cells1.contains_key(a) ==> gone(a),
+        t.subtree_satisfies(p, avoids_addrs::<C>(gone)),
+    ensures
+        bundles_agree_below(t, cells0, cells1, depth),
+    decreases depth,
+{
+    assert(bundle_agrees_at(t.value().node().slot_vaddr(), cells0, cells1));
+    if depth > 0 {
+        assert forall|i: int|
+            #![trigger t.has_child(i)]
+            0 <= i < NR_ENTRIES && t.has_child(i) && t.child(
+                i,
+            ).value().is_node() implies bundles_agree_below(
+            t.child(i),
+            cells0,
+            cells1,
+            (depth - 1) as nat,
+        ) by {
+            assert(t.level() < INC_LEVELS - 1) by {
+                if t.level() == INC_LEVELS - 1 {
+                    assert(t.children()[i] is None);
+                }
+            };
+            t.lemma_subtree_satisfies_unroll_once(p, avoids_addrs::<C>(gone), i);
+            lemma_avoids_set_bundles_agree(
+                t.child(i),
+                cells0,
+                cells1,
+                gone,
+                p.push_tail(i),
+                (depth - 1) as nat,
+            );
+        }
+    }
+}
+
+/// **Injectivity, from the metadata region.** A subtree of live page table
+/// nodes avoids the address of a slot that is not in use.
+pub proof fn lemma_unused_slot_subtree_avoids<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    regions: MetaRegionOwners,
+    fresh: NodeOwner<C>,
+    p: TreePath<NR_ENTRIES>,
+)
+    requires
+        t.inv(),
+        regions.ref_count(frame_to_index(fresh.paddr())) == REF_COUNT_UNUSED,
+        t.subtree_satisfies(p, PageTableOwner::<C>::metaregion_sound_pred(regions)),
+    ensures
+        t.subtree_satisfies(p, avoids_addr::<C>(fresh.slot_vaddr())),
+{
+    assert(OwnerSubtree::<C>::implies(
+        PageTableOwner::<C>::metaregion_sound_pred(regions),
+        avoids_addr::<C>(fresh.slot_vaddr()),
+    )) by {
+        assert forall|e: EntryOwner<C>, q: TreePath<NR_ENTRIES>|
+            e.inv() && #[trigger] PageTableOwner::<C>::metaregion_sound_pred(regions)(
+                e,
+                q,
+            ) implies avoids_addr::<C>(fresh.slot_vaddr())(e, q) by {
+            if e.is_node() && e.node().slot_vaddr() == fresh.slot_vaddr() {
+                // Same slot address, so the same slot index, so the same
+                // reference count -- which the region says is both in use and
+                // not.
+                assert(e.meta_slot_paddr()->0 == fresh.paddr());
+            }
+        }
+    };
+    t.lemma_subtree_satisfies_implies(
+        p,
+        PageTableOwner::<C>::metaregion_sound_pred(regions),
+        avoids_addr::<C>(fresh.slot_vaddr()),
+    );
+}
+
+/// Rewriting a bundle does not touch a subtree that avoids that bundle's address, so the
+/// one-sided frame hypothesis holds outright.
+pub proof fn lemma_avoids_addr_bundles_agree<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    a: usize,
+    p: TreePath<NR_ENTRIES>,
+    depth: nat,
+)
+    requires
+        t.inv(),
+        t.value().is_node(),
+        cells1 == cells0.insert(a, cells1[a]),
+        t.subtree_satisfies(p, avoids_addr::<C>(a)),
+    ensures
+        bundles_agree_below(t, cells0, cells1, depth),
+    decreases depth,
+{
+    assert(bundle_agrees_at(t.value().node().slot_vaddr(), cells0, cells1));
+    if depth > 0 {
+        assert forall|i: int|
+            #![trigger t.has_child(i)]
+            0 <= i < NR_ENTRIES && t.has_child(i) && t.child(
+                i,
+            ).value().is_node() implies bundles_agree_below(
+            t.child(i),
+            cells0,
+            cells1,
+            (depth - 1) as nat,
+        ) by {
+            // A node at the bottom storage level has no children, so the
+            // subtree hypothesis still unrolls here.
+            assert(t.level() < INC_LEVELS - 1) by {
+                if t.level() == INC_LEVELS - 1 {
+                    assert(t.children()[i] is None);
+                }
+            };
+            t.lemma_subtree_satisfies_unroll_once(p, avoids_addr::<C>(a), i);
+            lemma_avoids_addr_bundles_agree(
+                t.child(i),
+                cells0,
+                cells1,
+                a,
+                p.push_tail(i),
+                (depth - 1) as nat,
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Preservation: rewriting one entry of the cursor's own node.
+//
+// Used in every operation that rewrites a frame entry in place. One bundle in
+// `bundles` replaced with one whose edges and authority are the same, one frame's
+// node owner replaced with one at the same address, one non-node child replaced.
+// ---------------------------------------------------------------------------
+pub open spec fn frame_entry_rewritten<'rcu, C: PageTableConfig>(
+    c0: CursorContinuation<'rcu, C>,
+    c1: CursorContinuation<'rcu, C>,
+) -> bool {
+    &&& c1.tree_level == c0.tree_level
+    &&& c1.idx == c0.idx
+    &&& c1.entry_own.is_node()
+    &&& c1.entry_own.node().slot_vaddr() == c0.entry_own.node().slot_vaddr()
+    &&& c1.entry_own.node().level() == c0.entry_own.node().level()
+    &&& forall|i: int|
+        #![trigger c1.children[i]]
+        0 <= i < NR_ENTRIES && i != c0.idx ==> c1.children[i] == c0.children[i]
+    &&& (c1.children[c0.idx as int] is Some) == (c0.children[c0.idx as int] is Some)
+    &&& c0.children[c0.idx as int] is Some ==> {
+        &&& !c0.children[c0.idx as int]->0.value().is_node()
+        &&& !c1.children[c0.idx as int]->0.value().is_node()
+    }
+}
+
+pub open spec fn cell_rewritten_in_place(
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    a: usize,
+) -> bool {
+    &&& cells0.contains_key(a)
+    &&& cells1 == cells0.insert(a, cells1[a])
+    &&& forall|i: int| #[trigger] cells1[a].has_edge(i) == cells0[a].has_edge(i)
+    &&& cells1[a].auth() == cells0[a].auth()
+}
+
+/// A subtree hanging off one of the cursor's frames is untouched by a rewrite
+/// of a node the cursor holds a guard for.
+pub proof fn lemma_off_spine_child_agrees<'rcu, C: PageTableConfig>(
+    cont: CursorContinuation<'rcu, C>,
+    guards: Guards,
+    barrier: Range<Vaddr>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    a: usize,
+    i: int,
+    depth: nat,
+)
+    requires
+        cont.inv(),
+        cont.map_children(CursorOwner::<'rcu, C>::node_unlocked(guards, barrier)),
+        guards.lock_held(a),
+        cell_rewritten_in_place(cells0, cells1, a),
+        0 <= i < NR_ENTRIES,
+        cont.children[i] is Some,
+        cont.children[i]->0.value().is_node(),
+    ensures
+        held_nodes_agree(cont.children[i]->0, cells0, cont.children[i]->0, cells1, depth),
+{
+    let t = cont.children[i]->0;
+    let p = cont.path().push_tail(i);
+    cont.lemma_map_children_unroll(CursorOwner::<'rcu, C>::node_unlocked(guards, barrier), i);
+    lemma_unguarded_subtree_avoids(t, guards, barrier, a, p);
+    lemma_avoids_addr_bundles_agree(t, cells0, cells1, a, p, depth);
+    lemma_bundles_agree_below_agrees(t, cells0, cells1, depth);
+}
+
+/// Frame lemma 3's base hypothesis, for a rewrite of one entry of the cursor's own node.
+pub proof fn lemma_frame_rewrite_agrees<'rcu, C: PageTableConfig>(
+    o0: CursorOwner<'rcu, C>,
+    o1: CursorOwner<'rcu, C>,
+    guards: Guards,
+    depth: nat,
+)
+    requires
+        o0.inv(),
+        o0.level == o1.level,
+        o0.children_not_locked(guards),
+        guards.lock_held(o0.cur_node_addr()),
+        node_bundle_ok(o0.continuations[o0.level - 1].entry_own.node(), o0.held_bundles),
+        cell_rewritten_in_place(o0.held_bundles, o1.held_bundles, o0.cur_node_addr()),
+        frame_entry_rewritten(o0.continuations[o0.level - 1], o1.continuations[o0.level - 1]),
+    ensures
+        held_nodes_agree(
+            o0.continuations[o0.level - 1].as_subtree(),
+            o0.held_bundles,
+            o1.continuations[o0.level - 1].as_subtree(),
+            o1.held_bundles,
+            depth,
+        ),
+{
+    let a = o0.cur_node_addr();
+    let c0 = o0.continuations[o0.level - 1];
+    let c1 = o1.continuations[o0.level - 1];
+    let t0 = c0.as_subtree();
+    let t1 = c1.as_subtree();
+    C::lemma_paging_consts_properties();
+    assert(c0.inv());
+    o0.lemma_children_not_locked_unroll(guards);
+    if depth > 0 {
+        assert forall|i: int| #![trigger t0.has_child(i)] 0 <= i < NR_ENTRIES implies {
+            &&& t1.has_child(i) == t0.has_child(i)
+            &&& t0.has_child(i) ==> {
+                &&& t1.child(i).value().is_node() == t0.child(i).value().is_node()
+                &&& t0.child(i).value().is_node() ==> {
+                    &&& node_bundle_ok(t1.child(i).value().node(), o1.held_bundles)
+                        ==> node_bundle_ok(t0.child(i).value().node(), o0.held_bundles)
+                    &&& child_node_held(t0, o0.held_bundles, i) ==> held_nodes_agree(
+                        t0.child(i),
+                        o0.held_bundles,
+                        t1.child(i),
+                        o1.held_bundles,
+                        (depth - 1) as nat,
+                    )
+                }
+            }
+        } by {
+            if i != c0.idx && t0.has_child(i) && t0.child(i).value().is_node() {
+                lemma_off_spine_child_agrees(
+                    c0,
+                    guards,
+                    o0.barrier_va,
+                    o0.held_bundles,
+                    o1.held_bundles,
+                    a,
+                    i,
+                    (depth - 1) as nat,
+                );
+            }
+        }
+    }
+}
+
+/// Frame lemma 3's per-frame hypothesis, for the same rewrite: each frame the
+/// reassembly passes through is a node at an address the rewrite did not touch,
+/// and its siblings are not on the path from the root to the rewritten node.
+pub proof fn lemma_frames_agree_above_rewrite<'rcu, C: PageTableConfig>(
+    o0: CursorOwner<'rcu, C>,
+    o1: CursorOwner<'rcu, C>,
+    guards: Guards,
+    level: PagingLevel,
+    depth: nat,
+)
+    requires
+        o0.inv(),
+        o0.level == o1.level,
+        o0.children_not_locked(guards),
+        guards.lock_held(o0.cur_node_addr()),
+        cell_rewritten_in_place(o0.held_bundles, o1.held_bundles, o0.cur_node_addr()),
+        level <= C::NR_LEVELS,
+        forall|i: int|
+            #![trigger o0.continuations[i]]
+            o0.level <= i < C::NR_LEVELS ==> o0.continuations[i].entry_own.node().slot_vaddr()
+                != o0.cur_node_addr(),
+    ensures
+        frames_agree_above(o0, o0.held_bundles, o1.held_bundles, level, depth),
+    decreases level,
+{
+    if level > o0.level {
+        let a = o0.cur_node_addr();
+        let cont = o0.continuations[level - 1];
+        let d = (depth + level - 1 - o0.level) as nat;
+        C::lemma_paging_consts_properties();
+        assert(cont.inv());
+        o0.lemma_children_not_locked_unroll(guards);
+        assert(bundle_equiv_at(cont.entry_own.node(), o0.held_bundles, o1.held_bundles));
+        assert forall|i: int|
+            #![trigger cont.children[i]]
+            0 <= i < NR_ENTRIES && i != cont.idx && cont.children[i] is Some
+                && cont.children[i]->0.value().is_node() implies held_nodes_agree(
+            cont.children[i]->0,
+            o0.held_bundles,
+            cont.children[i]->0,
+            o1.held_bundles,
+            d,
+        ) by {
+            lemma_off_spine_child_agrees(
+                cont,
+                guards,
+                o0.barrier_va,
+                o0.held_bundles,
+                o1.held_bundles,
+                a,
+                i,
+                d,
+            );
+        }
+        lemma_frames_agree_above_rewrite(o0, o1, guards, (level - 1) as PagingLevel, depth);
+    }
+}
+
+/// **Preservation.** Rewriting one entry of the cursor's own node, in place,
+/// preserves [`CursorOwner::held_tree_wf`].
+pub proof fn lemma_entry_rewrite_preserves_held_tree_wf<'rcu, C: PageTableConfig>(
+    o0: CursorOwner<'rcu, C>,
+    o1: CursorOwner<'rcu, C>,
+    guards: Guards,
+)
+    requires
+        o0.inv(),
+        o0.level == o1.level,
+        o0.guard_level == o1.guard_level,
+        o0.level <= o0.guard_level,
+        o0.children_not_locked(guards),
+        guards.lock_held(o0.cur_node_addr()),
+        node_bundle_ok(o0.continuations[o0.level - 1].entry_own.node(), o0.held_bundles),
+        cell_rewritten_in_place(o0.held_bundles, o1.held_bundles, o0.cur_node_addr()),
+        frame_entry_rewritten(o0.continuations[o0.level - 1], o1.continuations[o0.level - 1]),
+        forall|i: int|
+            #![trigger o1.continuations[i]]
+            o0.level <= i < C::NR_LEVELS ==> o1.continuations[i] == o0.continuations[i],
+        o0.guard_level == o0.level ==> node_bundle_ok(
+            o1.continuations[o0.level - 1].entry_own.node(),
+            o1.held_bundles,
+        ),
+        o0.held_tree_wf(),
+    ensures
+        o1.held_tree_wf(),
+{
+    let a = o0.cur_node_addr();
+    let gl = o0.guard_level;
+    let t0 = o0.restore_to_level(gl).as_subtree();
+    let t1 = o1.restore_to_level(gl).as_subtree();
+    C::lemma_paging_consts_properties();
+    o0.lemma_spine_avoids_cur_node();
+    lemma_restore_to_level_root(o0, gl);
+    lemma_restore_to_level_root(o1, gl);
+    lemma_frame_rewrite_agrees(o0, o1, guards, o0.level as nat);
+    lemma_frames_agree_above_rewrite(o0, o1, guards, gl, o0.level as nat);
+    lemma_restore_to_level_agrees(o0, o1, gl, o0.level as nat);
+    // The root's forward `node_bundle_ok`: either the cursor stands on the guard
+    // node, and the caller supplies it, or the root is an untouched ancestor.
+    assert(node_bundle_ok(t1.value().node(), o1.held_bundles));
+    assert(t1.value().node().level() == t0.value().node().level());
+    lemma_held_nodes_wf_rec_congruent(t0, o0.held_bundles, t1, o1.held_bundles, gl as nat);
+}
+
+/// The bottom frame changed exactly as a graft changes it: its node's own
+/// owner, at the same address and level, and one slot that now holds a page
+/// table node, with every other slot carried over.
+pub open spec fn frame_entry_grafted<'rcu, C: PageTableConfig>(
+    c0: CursorContinuation<'rcu, C>,
+    c1: CursorContinuation<'rcu, C>,
+    i: int,
+) -> bool {
+    &&& c1.tree_level == c0.tree_level
+    &&& c1.idx == c0.idx
+    &&& c1.entry_own.is_node()
+    &&& c1.entry_own.node().slot_vaddr() == c0.entry_own.node().slot_vaddr()
+    &&& c1.entry_own.node().level() == c0.entry_own.node().level()
+    &&& forall|j: int|
+        #![trigger c1.children[j]]
+        0 <= j < NR_ENTRIES && j != i ==> c1.children[j] == c0.children[j]
+    &&& c1.children[i] is Some
+    &&& c1.children[i]->0.value().is_node()
+}
+
+/// **Preservation across a graft, end to end.** Hanging a freshly held node on
+/// a new edge of the cursor's own node preserves [`CursorOwner::held_tree_wf`].
+pub proof fn lemma_graft_preserves_held_tree_wf<'rcu, C: PageTableConfig>(
+    o0: CursorOwner<'rcu, C>,
+    o1: CursorOwner<'rcu, C>,
+    guards: Guards,
+    regions: MetaRegionOwners,
+    fresh: NodeOwner<C>,
+)
+    requires
+        o0.inv(),
+        o0.level == o1.level,
+        o0.guard_level == o1.guard_level,
+        o0.level <= o0.guard_level,
+        o0.children_not_locked(guards),
+        o0.metaregion_sound(regions),
+        guards.lock_held(o0.cur_node_addr()),
+        regions.ref_count(frame_to_index(fresh.paddr())) == REF_COUNT_UNUSED,
+        // The spine, held before the graft.
+        forall|i: int|
+            o0.level - 1 <= i < o0.guard_level ==> {
+                &&& (#[trigger] o0.continuations[i]).entry_own.is_node()
+                &&& o0.continuations[i].idx < NR_ENTRIES
+                &&& o0.continuations[i].children.len() == NR_ENTRIES
+                &&& node_bundle_ok(o0.continuations[i].entry_own.node(), o0.held_bundles)
+            },
+        forall|i: int|
+            o0.level <= i < C::NR_LEVELS ==> #[trigger] o1.continuations[i] == o0.continuations[i],
+        // The bundles: the cursor's own rewritten in place, the fresh one added.
+        o1.held_bundles == o0.held_bundles.insert(
+            o0.cur_node_addr(),
+            o1.held_bundles[o0.cur_node_addr()],
+        ).insert(fresh.slot_vaddr(), o1.held_bundles[fresh.slot_vaddr()]),
+        o0.cur_node_addr() != fresh.slot_vaddr(),
+        // The bottom frame, grafted at the slot the cursor is on.
+        frame_entry_grafted(
+            o0.continuations[o0.level - 1],
+            o1.continuations[o0.level - 1],
+            o0.continuations[o0.level - 1].idx as int,
+        ),
+        o1.continuations[o0.level - 1].children[o0.continuations[o0.level
+            - 1].idx as int]->0.value().node() == fresh,
+        node_bundle_ok(o1.continuations[o0.level - 1].entry_own.node(), o1.held_bundles),
+        node_bundle_ok(fresh, o1.held_bundles),
+        o1.held_bundles[o0.cur_node_addr()].has_edge(o0.continuations[o0.level - 1].idx as int),
+        forall|j: int|
+            #![trigger o1.held_bundles[o0.cur_node_addr()].has_edge(j)]
+            j != o0.continuations[o0.level - 1].idx
+                ==> o1.held_bundles[o0.cur_node_addr()].has_edge(j)
+                == o0.held_bundles[o0.cur_node_addr()].has_edge(j),
+        o1.held_bundles[o0.cur_node_addr()].auth() == o0.held_bundles[o0.cur_node_addr()].auth(),
+        o1.held_bundles[fresh.slot_vaddr()].auth() == o1.held_bundles[o0.cur_node_addr()].auth(),
+        held_nodes_wf_rec(
+            o1.continuations[o0.level - 1].children[o0.continuations[o0.level - 1].idx as int]->0,
+            o1.held_bundles,
+            (o0.level - 1) as nat,
+        ),
+        o0.held_tree_wf(),
+    ensures
+        o1.held_tree_wf(),
+{
+    C::lemma_paging_consts_properties();
+    let a = o0.cur_node_addr();
+    let c0 = o0.continuations[o0.level - 1];
+    let c1 = o1.continuations[o0.level - 1];
+    let i = c0.idx as int;
+    let mid = o0.held_bundles.insert(a, o1.held_bundles[a]);
+    o0.lemma_spine_avoids_cur_node();
+    // Down to the frame the graft happens at.
+    lemma_restore_to_level_root(o0, o0.guard_level);
+    lemma_restore_to_level_descends(o0, o0.guard_level, o0.level as nat);
+    // The two steps the bundles took, over everything off the spine.
+    lemma_off_spine_bundles_agree_rewrite(o0, guards, mid, a);
+    assert(o1.held_bundles =~= mid.insert(fresh.slot_vaddr(), o1.held_bundles[fresh.slot_vaddr()]));
+    assert forall|j: int, d: nat|
+        #![trigger bundles_agree_below(c0.children[j]->0, o0.held_bundles, o1.held_bundles, d)]
+        0 <= j < NR_ENTRIES && j != i && c0.children[j] is Some
+            && c0.children[j]->0.value().is_node() implies bundles_agree_below(
+        c0.children[j]->0,
+        o0.held_bundles,
+        o1.held_bundles,
+        d,
+    ) by {
+        o0.lemma_inv_continuation(o0.level - 1);
+        reveal(CursorOwner::path_metaregion_sound);
+        let pj = c0.path().push_tail(j);
+        c0.lemma_map_children_unroll(PageTableOwner::<C>::metaregion_sound_pred(regions), j);
+        lemma_unused_slot_subtree_avoids(c0.children[j]->0, regions, fresh, pj);
+        lemma_avoids_addr_bundles_agree(
+            c0.children[j]->0,
+            mid,
+            o1.held_bundles,
+            fresh.slot_vaddr(),
+            pj,
+            d,
+        );
+        lemma_bundles_agree_below_trans(
+            c0.children[j]->0,
+            o0.held_bundles,
+            mid,
+            o1.held_bundles,
+            d,
+        );
+    }
+    lemma_graft_preserves_held_nodes_wf_rec(
+        c0.as_subtree(),
+        o0.held_bundles,
+        c1.as_subtree(),
+        o1.held_bundles,
+        i,
+        o0.level as nat,
+    );
+    // And back up the reassembly.
+    assert forall|k: int, j: int, d: nat|
+        #![trigger bundles_agree_below(o0.continuations[k].children[j]->0, o0.held_bundles, o1.held_bundles, d)]
+        o0.level <= k < C::NR_LEVELS && 0 <= j < NR_ENTRIES
+            && o0.continuations[k].children[j] is Some
+            && o0.continuations[k].children[j]->0.value().is_node() implies bundles_agree_below(
+        o0.continuations[k].children[j]->0,
+        o0.held_bundles,
+        o1.held_bundles,
+        d,
+    ) by {
+        o0.lemma_inv_continuation(k);
+        reveal(CursorOwner::path_metaregion_sound);
+        let cont = o0.continuations[k];
+        let pj = cont.path().push_tail(j);
+        cont.lemma_map_children_unroll(PageTableOwner::<C>::metaregion_sound_pred(regions), j);
+        lemma_unused_slot_subtree_avoids(cont.children[j]->0, regions, fresh, pj);
+        lemma_avoids_addr_bundles_agree(
+            cont.children[j]->0,
+            mid,
+            o1.held_bundles,
+            fresh.slot_vaddr(),
+            pj,
+            d,
+        );
+        lemma_bundles_agree_below_trans(
+            cont.children[j]->0,
+            o0.held_bundles,
+            mid,
+            o1.held_bundles,
+            d,
+        );
+    }
+    assert forall|k: int| o0.level <= k < C::NR_LEVELS implies {
+        &&& (#[trigger] o0.continuations[k]).idx < NR_ENTRIES
+        &&& o0.continuations[k].children.len() == NR_ENTRIES
+        &&& bundle_agrees_at(
+            o0.continuations[k].entry_own.node().slot_vaddr(),
+            o0.held_bundles,
+            o1.held_bundles,
+        )
+    } by {
+        o0.lemma_inv_continuation(k);
+        o0.lemma_cont_entry_metaregion_at(regions, k);
+        assert(o0.continuations[k].entry_own.node().slot_vaddr() != fresh.slot_vaddr()) by {
+            assert(o0.continuations[k].entry_own.meta_slot_paddr()->0
+                == o0.continuations[k].entry_own.node().paddr());
+        };
+    };
+    lemma_frames_untouched_above_flat(
+        o0,
+        o0.held_bundles,
+        o1.held_bundles,
+        o0.guard_level,
+        o0.level as nat,
+    );
+    lemma_restore_to_level_preserves(o0, o1, o0.guard_level, o0.level as nat);
+}
+
+pub open spec fn grafts_nothing_new<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    depth: nat,
+) -> bool
+    decreases depth,
+{
+    depth > 0 ==> forall|i: int|
+        #![trigger t.has_child(i)]
+        0 <= i < NR_ENTRIES && t.has_child(i) && t.child(i).value().is_node() ==> {
+            &&& node_bundle_ok(t.child(i).value().node(), cells1) ==> node_bundle_ok(
+                t.child(i).value().node(),
+                cells0,
+            )
+            &&& child_node_held(t, cells0, i) ==> grafts_nothing_new(
+                t.child(i),
+                cells0,
+                cells1,
+                (depth - 1) as nat,
+            )
+        }
+}
+
+/// A subtree whose root is held agrees with itself across a bundle rewrite that
+/// does not touch it, as long as the rewrite keeps that bundle's edges and authority.
+pub proof fn lemma_untouched_subtree_agrees<C: PageTableConfig>(
+    t: OwnerSubtree<C>,
+    cells0: Map<usize, PtBundle>,
+    cells1: Map<usize, PtBundle>,
+    a: usize,
+    depth: nat,
+)
+    requires
+        node_bundle_ok(t.value().node(), cells0),
+        cells0.contains_key(a),
+        cells1 == cells0.insert(a, cells1[a]),
+        forall|i: int| #[trigger] cells1[a].has_edge(i) == cells0[a].has_edge(i),
+        cells1[a].auth() == cells0[a].auth(),
+        grafts_nothing_new(t, cells0, cells1, depth),
+    ensures
+        held_nodes_agree(t, cells0, t, cells1, depth),
+    decreases depth,
+{
+    assert(node_bundle_ok(t.value().node(), cells0));
+    if depth > 0 {
+        assert forall|i: int| #![trigger t.has_child(i)] 0 <= i < NR_ENTRIES implies {
+            &&& t.has_child(i) == t.has_child(i)
+            &&& t.has_child(i) ==> {
+                &&& t.child(i).value().is_node() == t.child(i).value().is_node()
+                &&& t.child(i).value().is_node() ==> {
+                    &&& node_bundle_ok(t.child(i).value().node(), cells1) ==> node_bundle_ok(
+                        t.child(i).value().node(),
+                        cells0,
+                    )
+                    &&& child_node_held(t, cells0, i) ==> held_nodes_agree(
+                        t.child(i),
+                        cells0,
+                        t.child(i),
+                        cells1,
+                        (depth - 1) as nat,
+                    )
+                }
+            }
+        } by {
+            if t.has_child(i) && t.child(i).value().is_node() && child_node_held(t, cells0, i) {
+                lemma_untouched_subtree_agrees(t.child(i), cells0, cells1, a, (depth - 1) as nat);
+            }
         }
     }
 }
