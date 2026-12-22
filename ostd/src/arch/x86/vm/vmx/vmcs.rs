@@ -1,42 +1,46 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::prelude::*;
+
 use alloc::collections::BTreeMap;
 use core::{
-    cell::{RefCell, RefMut},
-    sync::atomic::{AtomicBool, Ordering},
+    cell::{/*RefCell,*/ RefMut},
+    sync::atomic::{AtomicBool /*Ordering*/},
 };
-
-use x86::{
+/*use x86::{
     msr::{IA32_VMX_BASIC, rdmsr},
     vmx::vmcs::ro,
 };
 
-use super::{VmxGuard, context_switch, instructions};
+*/
+use super::{VmxGuard, /*context_switch,*/ instructions};
 use crate::{
-    Error,
-    cpu::{CpuId, CpuSet, PinCurrentCpu},
-    cpu_local,
-    irq::{self, DisabledLocalIrqGuard},
-    mm::{Frame, FrameAllocOptions, paddr_to_vaddr},
+    /*Error,*/
+    cpu::{CpuId /*CpuSet, PinCurrentCpu*/},
+    /*cpu_local,*/
+    irq::{/*self,*/ DisabledLocalIrqGuard},
+    mm::{Frame /*FrameAllocOptions, paddr_to_vaddr*/},
     prelude::*,
-    sync::{LocalIrqDisabled, PreemptDisabled, SpinLock, SpinLockGuard},
-    task::{self, atomic_mode::AsAtomicModeGuard},
+    sync::{/*LocalIrqDisabled, PreemptDisabled,*/ SpinLock /*, SpinLockGuard*/},
+    /*task::{self, atomic_mode::AsAtomicModeGuard},*/
 };
 
 /// A reference-counted VMCS.
 pub(in crate::arch::vm) type Vmcs = Frame<VmcsRegionMeta>;
 
+#[verus_verify]
 pub(in crate::arch::vm) struct VmcsRegionMeta {
     state: SpinLock<VmcsState>,
     is_launched: AtomicBool,
 }
-crate::impl_frame_meta_for!(VmcsRegionMeta);
+/*crate::impl_frame_meta_for!(VmcsRegionMeta);*/
 
+#[verus_verify]
 struct VmcsState {
     active_cpu: Option<CpuId>,
     are_fixed_fields_initialized: bool,
 }
 
-impl Vmcs {
+/*impl Vmcs {
     /// Allocates an inactive VMCS.
     pub(in crate::arch::vm) fn new(_vmx_guard: &VmxGuard) -> Result<Self> {
         // SAFETY: `_vmx_guard` guarantees VMX support on every CPU.
@@ -102,7 +106,21 @@ impl Vmcs {
     }
 }
 
+*/
+verus! {
+
+pub(in crate::arch::vm) ghost enum VmcsAccess {
+    Read(u32, Result<usize>),
+    Write(u32, usize, Result<()>),
+}
+
+pub(in crate::arch::vm) tracked struct VmcsTrace {
+    pub ghost accesses: Seq<VmcsAccess>,
+}
+
+} // verus!
 /// Exclusive access to the current CPU's VMCS with local IRQs disabled.
+#[verus_verify]
 pub(in crate::arch::vm) struct CurrentVmcs<'a> {
     vmcs: &'a Vmcs,
     irq_guard: &'a DisabledLocalIrqGuard,
@@ -110,16 +128,26 @@ pub(in crate::arch::vm) struct CurrentVmcs<'a> {
     _vmx_guard: &'a VmxGuard,
 }
 
+#[verus_verify]
 impl CurrentVmcs<'_> {
-    /// Returns the guard keeping local IRQs disabled.
+    /*/// Returns the guard keeping local IRQs disabled.
     pub(in crate::arch::vm) fn irq_guard(&self) -> &DisabledLocalIrqGuard {
         self.irq_guard
-    }
+    }*/
 
     /// Reads a field from this VMCS.
+    #[verus_spec(result =>
+        with Tracked(trace): Tracked<&mut VmcsTrace>,
+        ensures final(trace).accesses == old(trace).accesses.push(VmcsAccess::Read(field, result)),
+    )]
     pub(in crate::arch::vm) fn read(&self, field: u32) -> Result<usize> {
         // SAFETY: The guards keep VMX enabled and this VMCS current on this CPU.
-        unsafe { instructions::vmread(field, self.irq_guard) }
+        /* Bind the instruction result to record both success and failure before returning.
+         * Origin Rust: unsafe { instructions::vmread(field, self.irq_guard) }
+         */
+        let result = unsafe { instructions::vmread(field, self.irq_guard) };
+        proof! { trace.accesses = trace.accesses.push(VmcsAccess::Read(field, result)); }
+        result
     }
 
     /// Writes a field in this VMCS.
@@ -127,14 +155,23 @@ impl CurrentVmcs<'_> {
     /// # Safety
     ///
     /// The `field` and `value` must not violate the host kernel's state.
+    #[verus_spec(result =>
+        with Tracked(trace): Tracked<&mut VmcsTrace>,
+        ensures final(trace).accesses == old(trace).accesses.push(VmcsAccess::Write(field, value, result)),
+    )]
     pub(in crate::arch::vm) unsafe fn write(&self, field: u32, value: usize) -> Result<()> {
         // SAFETY:
         // 1. The guards keep VMX enabled and this VMCS current on this CPU.
         // 2. The caller ensures the `field` and `value` preserve the host kernel's state.
-        unsafe { instructions::vmwrite(field, value, self.irq_guard) }
+        /* Bind the instruction result to record both success and failure before returning.
+         * Origin Rust: unsafe { instructions::vmwrite(field, value, self.irq_guard) }
+         */
+        let result = unsafe { instructions::vmwrite(field, value, self.irq_guard) };
+        proof! { trace.accesses = trace.accesses.push(VmcsAccess::Write(field, value, result)); }
+        result
     }
 
-    /// Enters the guest using this VMCS's hardware launch state.
+    /*/// Enters the guest using this VMCS's hardware launch state.
     ///
     /// # Safety
     ///
@@ -160,14 +197,16 @@ impl CurrentVmcs<'_> {
         }
         Ok(())
     }
+    */
 }
 
+#[verus_verify]
 pub(super) struct LocalVmcsState {
     current: Option<Paddr>,
     active: BTreeMap<Paddr, Vmcs>,
 }
 
-cpu_local! {
+/*cpu_local! {
     static LOCAL_VMCS_STATE: RefCell<LocalVmcsState> =
         RefCell::new(LocalVmcsState::new());
     /// The VMCS regions queued for clearing on this CPU.
@@ -426,3 +465,4 @@ mod test {
         drop(preempt_guard);
     }
 }
+*/

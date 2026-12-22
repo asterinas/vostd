@@ -6,7 +6,7 @@
 use vstd::{prelude::*, std_specs::ops::BitOrSpec};
 
 use core::{arch::x86_64::CpuidResult, ops::BitOr};
-use x86::cpuid::CpuIdResult;
+use x86::{cpuid::CpuIdResult, vmx::vmcs::control::PrimaryControls};
 
 pub use x86::{
     apic::xapic::{
@@ -31,6 +31,36 @@ pub struct ExCpuIdResult(CpuIdResult);
 /// Exposes the four u32 result registers of the `core::arch` CPUID intrinsics.
 #[verifier::external_type_specification]
 pub struct ExCpuidResult(CpuidResult);
+
+pub assume_specification[ x86::msr::IA32_VMX_MISC ] -> u32
+    returns
+        0x0485u32,
+;
+
+pub assume_specification[ x86::vmx::vmcs::guest::VMX_PREEMPTION_TIMER_VALUE ] -> u32
+    returns
+        0x482eu32,
+;
+
+pub assume_specification[ x86::vmx::vmcs::guest::RFLAGS ] -> u32
+    returns
+        0x6820u32,
+;
+
+pub assume_specification[ x86::vmx::vmcs::guest::INTERRUPTIBILITY_STATE ] -> u32
+    returns
+        0x4824u32,
+;
+
+pub assume_specification[ x86::vmx::vmcs::control::PRIMARY_PROCBASED_EXEC_CONTROLS ] -> u32
+    returns
+        0x4002u32,
+;
+
+pub assume_specification[ x86::vmx::vmcs::control::VMENTRY_INTERRUPTION_INFO_FIELD ] -> u32
+    returns
+        0x4016u32,
+;
 
 pub assume_specification[ XAPIC_ID ] -> u32
     returns
@@ -172,6 +202,26 @@ pub assume_specification[ x86::msr::rdmsr ](msr: u32) -> u64
 pub assume_specification[ x86::msr::wrmsr ](msr: u32, value: u64)
     opens_invariants none
     no_unwind
+;
+
+/// `x86` 0.52.0 uses `bitflags` 1.3.2 with a private u32 field.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExPrimaryControls(PrimaryControls);
+
+pub uninterp spec fn primary_controls_bits(controls: &PrimaryControls) -> u32;
+
+#[verifier::when_used_as_spec(primary_controls_bits)]
+pub assume_specification[ PrimaryControls::bits ](controls: &PrimaryControls) -> u32
+    returns
+        primary_controls_bits(controls),
+    opens_invariants none
+    no_unwind
+;
+
+pub assume_specification[ PrimaryControls::INTERRUPT_WINDOW_EXITING ] -> (controls: PrimaryControls)
+    ensures
+        controls.bits() == 4,
 ;
 
 /// The `bitflags` backing field of `x86_64` 0.15.5's [`Cr0Flags`] is private.

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::prelude::*;
+
 use crate::{Error, irq::DisabledLocalIrqGuard, prelude::*};
 
-/// Enters VMX operation using the supplied VMXON region.
+/*/// Enters VMX operation using the supplied VMXON region.
 ///
 /// # Safety
 ///
@@ -132,11 +134,14 @@ pub(super) unsafe fn vmptrld(vmcs_region: Paddr, _irq_guard: &DisabledLocalIrqGu
     Ok(())
 }
 
+*/
 /// Reads a field from the current VMCS.
 ///
 /// # Safety
 ///
 /// The current CPU must be in VMX root operation with a valid current VMCS.
+#[verus_verify]
+#[verifier::external_body]
 pub(super) unsafe fn vmread(field: u32, _irq_guard: &DisabledLocalIrqGuard) -> Result<usize> {
     let value: usize;
     let failed: u8;
@@ -164,6 +169,8 @@ pub(super) unsafe fn vmread(field: u32, _irq_guard: &DisabledLocalIrqGuard) -> R
 /// 1. The current CPU must be in VMX root operation with a valid current VMCS.
 /// 2. The field and value must preserve the invariants of its owner, including
 ///    the lifetime and validity of any host resources referenced by the VMCS.
+#[verus_verify]
+#[verifier::external_body]
 pub(super) unsafe fn vmwrite(
     field: u32,
     value: usize,
@@ -187,7 +194,7 @@ pub(super) unsafe fn vmwrite(
     Ok(())
 }
 
-/// Invalidates translations derived from all EPT contexts on the current CPU.
+/*/// Invalidates translations derived from all EPT contexts on the current CPU.
 ///
 /// # Safety
 ///
@@ -221,3 +228,4 @@ pub(super) unsafe fn invept_all_contexts(_irq_guard: &DisabledLocalIrqGuard) -> 
     }
     Ok(())
 }
+*/

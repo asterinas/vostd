@@ -24,4 +24,17 @@ pub assume_specification<T, F: FnOnce(T) -> bool>[ Option::<T>::is_some_and ](
         option is Some ==> f.ensures((option->Some_0,), res),
 ;
 
+/// Rust 1.100.1 `core::option` calls `f` only for `Some` and otherwise returns the eager default.
+pub assume_specification<T, U, F: FnOnce(T) -> U>[ Option::<T>::map_or ](
+    option: Option<T>,
+    default: U,
+    f: F,
+) -> (res: U)
+    requires
+        option is Some ==> f.requires((option->Some_0,)),
+    ensures
+        option is None ==> res == default,
+        option is Some ==> f.ensures((option->Some_0,), res),
+;
+
 } // verus!

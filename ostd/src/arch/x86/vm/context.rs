@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
-use x86::msr::{IA32_FMASK, IA32_LSTAR, IA32_STAR, wrmsr};
+use vstd::prelude::*;
+
+/*use x86::msr::{IA32_FMASK, IA32_LSTAR, IA32_STAR, wrmsr};
 use x86_64::{VirtAddr, registers::control::Cr2};
 
+*/
 use super::{
     GuestInterrupt, GuestTimerInstant, VcpuMsrs, VcpuRegs, VcpuSregs,
-    guest_mode::SyscallMsrsRestorer,
-    vmx::{VmxGuard, vmcs::Vmcs},
-    x86::write_cr2_raw,
+    /*guest_mode::SyscallMsrsRestorer,*/
+    vmx::{/*VmxGuard,*/ vmcs::Vmcs},
+    /*x86::write_cr2_raw,*/
 };
-use crate::{Error, arch::cpu::context::GsBase, irq::DisabledLocalIrqGuard, prelude::*};
+/*use crate::{Error, arch::cpu::context::GsBase, irq::DisabledLocalIrqGuard, prelude::*};*/
 
 /// The guest-visible architectural state of an x86 vCPU.
 ///
@@ -16,13 +19,15 @@ use crate::{Error, arch::cpu::context::GsBase, irq::DisabledLocalIrqGuard, prelu
 /// is responsible for initializing them for the guest's execution mode.
 ///
 /// This context must be dropped outside [atomic mode](crate::task::atomic_mode).
+#[verus_verify]
 pub struct GuestContext {
     arch: VcpuArchState,
     vmcs: Vmcs,
 }
 
+#[verus_verify]
 impl GuestContext {
-    /// Creates a guest vCPU context from initialized register state.
+    /*/// Creates a guest vCPU context from initialized register state.
     ///
     /// # Panics
     ///
@@ -41,44 +46,79 @@ impl GuestContext {
         })
     }
 
+    */
     /// Returns the guest's general-purpose registers, instruction pointer, and flags.
+    #[verus_spec(returns self.arch_spec().regs)]
     pub fn regs(&self) -> &VcpuRegs {
         &self.arch.regs
     }
 
     /// Returns a mutable reference to the guest's general-purpose registers,
     /// instruction pointer, and flags.
+    #[verus_spec(value =>
+        ensures
+            *value == old(self).arch_spec().regs,
+            final(self).arch_spec() == (VcpuArchState {
+                regs: *final(value), ..old(self).arch_spec()
+            }),
+            final(self).same_vmcs(old(self)),
+    )]
     pub fn regs_mut(&mut self) -> &mut VcpuRegs {
         &mut self.arch.regs
     }
 
     /// Returns the guest's special registers.
+    #[verus_spec(returns self.arch_spec().sregs)]
     pub fn sregs(&self) -> &VcpuSregs {
         &self.arch.sregs
     }
 
     /// Returns a mutable reference to the guest's special registers.
+    #[verus_spec(value =>
+        ensures
+            *value == old(self).arch_spec().sregs,
+            final(self).arch_spec() == (VcpuArchState {
+                sregs: *final(value), ..old(self).arch_spec()
+            }),
+            final(self).same_vmcs(old(self)),
+    )]
     pub fn sregs_mut(&mut self) -> &mut VcpuSregs {
         &mut self.arch.sregs
     }
 
     /// Returns the guest's MSRs that are not part of [`VcpuSregs`].
+    #[verus_spec(returns self.arch_spec().msrs)]
     pub fn msrs(&self) -> &VcpuMsrs {
         &self.arch.msrs
     }
 
     /// Returns a mutable reference to the guest's MSRs that are not part of [`VcpuSregs`].
+    #[verus_spec(value =>
+        ensures
+            *value == old(self).arch_spec().msrs,
+            final(self).arch_spec() == (VcpuArchState {
+                msrs: *final(value), ..old(self).arch_spec()
+            }),
+            final(self).same_vmcs(old(self)),
+    )]
     pub fn msrs_mut(&mut self) -> &mut VcpuMsrs {
         &mut self.arch.msrs
     }
 
     /// Returns the mutable architectural state and the associated VMCS.
+    #[verus_spec(parts =>
+        ensures
+            *parts.0 == old(self).arch_spec(),
+            *parts.1 == old(self).vmcs_spec(),
+            final(self).arch_spec() == *final(parts.0),
+            final(self).vmcs_spec() == old(self).vmcs_spec(),
+    )]
     pub(super) fn arch_and_vmcs(&mut self) -> (&mut VcpuArchState, &Vmcs) {
         (&mut self.arch, &self.vmcs)
     }
 }
 
-impl Drop for GuestContext {
+/*impl Drop for GuestContext {
     fn drop(&mut self) {
         if let Err(err) =
             VmxGuard::acquire_vmx().and_then(|vmx_guard| self.vmcs.deactivate(&vmx_guard))
@@ -89,7 +129,9 @@ impl Drop for GuestContext {
     }
 }
 
+*/
 /// The register state and execution requests of an x86 vCPU.
+#[verus_verify]
 pub struct VcpuArchState {
     /// The general-purpose registers, instruction pointer, and flags.
     pub regs: VcpuRegs,
@@ -103,7 +145,7 @@ pub struct VcpuArchState {
     pub timer_deadline: Option<GuestTimerInstant>,
 }
 
-impl VcpuArchState {
+/*impl VcpuArchState {
     /// Loads guest state not handled by VMX.
     ///
     /// # Safety
@@ -150,3 +192,22 @@ impl VcpuArchState {
         };
     }
 }
+*/
+
+verus! {
+
+impl GuestContext {
+    pub closed spec fn arch_spec(&self) -> VcpuArchState {
+        self.arch
+    }
+
+    pub closed spec fn same_vmcs(&self, other: &Self) -> bool {
+        self.vmcs == other.vmcs
+    }
+
+    pub(super) closed spec fn vmcs_spec(&self) -> Vmcs {
+        self.vmcs
+    }
+}
+
+} // verus!
