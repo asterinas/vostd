@@ -1315,7 +1315,9 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                     let ghost parent_pre_split = continuation.entry_own.node();
                     let tracked mut child_owner = continuation.tracked_take_child();
                     // Mutated in place: the bundle never leaves `bundles`.
-                    let tracked mut parent_bundle = owner.held_bundles.tracked_borrow_mut(parent_addr);
+                    let tracked mut parent_bundle = owner.held_bundles.tracked_borrow_mut(
+                        parent_addr,
+                    );
                     proof {
                         continuation.entry_own.tracked_borrow_node().tracked_lemma_holds(
                             &parent_bundle,
@@ -2968,7 +2970,9 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                     let ghost parent_addr = parent_owner.slot_vaddr();
                     let ghost cells_pre = owner.held_bundles;
                     // Mutated in place: the bundle never leaves `bundles`.
-                    let tracked mut parent_bundle = owner.held_bundles.tracked_borrow_mut(parent_addr);
+                    let tracked mut parent_bundle = owner.held_bundles.tracked_borrow_mut(
+                        parent_addr,
+                    );
                     proof {
                         parent_owner.tracked_lemma_holds(&parent_bundle);
                     }
@@ -3202,7 +3206,9 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                     let tracked mut child_owner = continuation.tracked_take_child();
                     let tracked mut parent_owner = continuation.entry_own.tracked_take_node();
                     // Mutated in place: the bundle never leaves `bundles`.
-                    let tracked mut parent_bundle = owner.held_bundles.tracked_borrow_mut(parent_addr);
+                    let tracked mut parent_bundle = owner.held_bundles.tracked_borrow_mut(
+                        parent_addr,
+                    );
                     proof {
                         parent_owner.tracked_lemma_holds(&parent_bundle);
                     }

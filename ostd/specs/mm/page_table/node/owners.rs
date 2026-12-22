@@ -10,7 +10,10 @@ use crate::specs::{
     arch::*,
     mm::{
         frame::{mapping::*, meta_owners::*, meta_region_owners::MetaRegionOwners},
-        page_table::{owners::tree_level_for, permissions::{PtBundle, tickets_from}},
+        page_table::{
+            owners::tree_level_for,
+            permissions::{PtBundle, tickets_from},
+        },
     },
 };
 

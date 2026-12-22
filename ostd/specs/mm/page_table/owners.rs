@@ -836,8 +836,8 @@ impl<C: PageTableConfig> PageTableOwner<C> {
         assert forall|i: int|
             #![trigger PageTableOwner(owner).0.has_child(i)]
             0 <= i < NR_ENTRIES implies PageTableOwner(owner).0.has_child(i) && !PageTableOwner(
-                owner,
-            ).0.child(i).value().is_node() by {
+            owner,
+        ).0.child(i).value().is_node() by {
             assert(owner.has_child(i));
         }
     }
