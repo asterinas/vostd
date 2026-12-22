@@ -159,7 +159,6 @@ pub(crate) fn tlb_flush_all_excluding_global() {
 }
 
 } // verus!
-
 pub(crate) fn tlb_flush_all_including_global() {
     unsafe {
         asm!("invtlb 0, $zero, $zero");

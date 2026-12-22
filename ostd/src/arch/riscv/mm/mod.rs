@@ -148,7 +148,6 @@ pub(crate) fn tlb_flush_all_excluding_global() {
 }
 
 } // verus!
-
 pub(crate) fn tlb_flush_all_including_global() {
     riscv::asm::sfence_vma_all()
 }
