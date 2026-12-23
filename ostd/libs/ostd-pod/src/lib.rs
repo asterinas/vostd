@@ -6,6 +6,7 @@
 use vstd::prelude::*;
 use vstd_extra::external::zerocopy::{
     FromBytesSpec, FromZerosSpec, IntoBytesSpec, decode_pod, obeys_pod_roundtrip,
+    obeys_zeroed_decoding,
 };
 
 pub use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout};
@@ -17,7 +18,7 @@ verus! {
 /// Whether byte conversion contracts are available for this audited Pod type.
 pub open spec fn obeys_pod_model<T: Pod>() -> bool {
     T::obeys_from_bytes_spec() && T::obeys_from_zero_spec() && T::obeys_into_bytes_spec()
-        && obeys_pod_roundtrip::<T>()
+        && obeys_pod_roundtrip::<T>() && obeys_zeroed_decoding::<T>()
 }
 
 /// The value decoded from the first `size_of::<T>()` bytes.

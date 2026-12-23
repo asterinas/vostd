@@ -5,12 +5,14 @@
 use vstd::{bytes::spec_u32_from_le_bytes, prelude::*};
 use vstd_extra::{
     external::zerocopy::{
-        FromBytesSpec, FromBytesSpecImpl, IntoBytesSpec, decode_pod, obeys_pod_roundtrip,
+        FromBytesSpec, FromBytesSpecImpl, FromZerosSpec, IntoBytesSpec, decode_pod,
+        lemma_array_obeys_zeroed_decoding, obeys_pod_roundtrip, obeys_zeroed_decoding,
+        zeroed_bytes,
     },
     seq_extra::lemma_seq_to_array_view,
 };
 
-use zerocopy::{FromBytes, IntoBytes};
+use zerocopy::{FromBytes, FromZeros, IntoBytes};
 
 verus! {
 
@@ -94,6 +96,51 @@ proof fn array_obeys_pod_roundtrip()
     ensures
         obeys_pod_roundtrip::<[u32; 2]>(),
 {
+}
+
+fn failed_read_returns_source(bytes: &[u8])
+    requires
+        bytes.len() == 3,
+{
+    match u32::read_from_bytes(bytes) {
+        Ok(_) => assert(false),
+        Err(error) => {
+            let source = error.into_src();
+            assert(source == bytes);
+        },
+    }
+    match u32::read_from_prefix(bytes) {
+        Ok(_) => assert(false),
+        Err(error) => {
+            let source = error.into_src();
+            assert(source == bytes);
+        },
+    }
+}
+
+fn zeroed_matches_reading_zero_bytes(bytes: &[u8])
+    requires
+        bytes@ == zeroed_bytes::<u32>(),
+{
+    let zeroed = u32::new_zeroed();
+    let read = u32::read_from_bytes(bytes).unwrap();
+    assert(zeroed == read);
+}
+
+fn zeroed_array_has_zeroed_elements() {
+    broadcast use lemma_seq_to_array_view;
+
+    let value = <[u32; 2]>::new_zeroed();
+    assert(value@[1] == u32::new_zeroed_spec());
+}
+
+proof fn array_obeys_zeroed_decoding()
+    requires
+        size_of::<[u32; 2]>() == 8,
+    ensures
+        obeys_zeroed_decoding::<[u32; 2]>(),
+{
+    lemma_array_obeys_zeroed_decoding::<u32, 2>();
 }
 
 } // verus!

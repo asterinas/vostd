@@ -484,7 +484,7 @@ proof fn lemma_array_matching_prefix<T, const N: usize>(s: Seq<T>, n: nat) -> (a
         s.len() == N,
         n <= N,
     ensures
-        forall|i: int| 0 <= i < n ==> a@[i] == s[i],
+        forall|i: int| 0 <= i < n ==> a@[i] == #[trigger] s[i],
     decreases n,
 {
     broadcast use vstd::array::axiom_spec_array_update;
