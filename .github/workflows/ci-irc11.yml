@@ -12,6 +12,7 @@ on:
       - "tools/tests/irc11_smoke.rs"
       - "tools/tests/irc11_objective_reject.rs"
       - "tools/tests/irc11_cas_fail_reject.rs"
+      - "tools/tests/raw_callback_smoke.rs"
       - "dv/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -28,6 +29,7 @@ on:
       - "tools/tests/irc11_smoke.rs"
       - "tools/tests/irc11_objective_reject.rs"
       - "tools/tests/irc11_cas_fail_reject.rs"
+      - "tools/tests/raw_callback_smoke.rs"
       - "dv/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -159,6 +161,35 @@ jobs:
             "$RUNNER_TEMP/irc11_objective_reject.log"
           grep -q 'assertion failed' "$RUNNER_TEMP/irc11_cas_fail_reject.log"
           grep -Fq 'irc11_cas_fail_reject.rs:30:' "$RUNNER_TEMP/irc11_cas_fail_reject.log"
+
+      - name: Check raw callbacks
+        run: |
+          VERUS=tools/verus/source/target-verus/release/verus
+          TEST=tools/tests/raw_callback_smoke.rs
+          IRC11=(--cfg 'feature="irc11"')
+
+          "$VERUS" --compile "$TEST" -o "$RUNNER_TEMP/raw_callback"
+          "$RUNNER_TEMP/raw_callback"
+          "$VERUS" "${IRC11[@]}" --compile "$TEST" -o "$RUNNER_TEMP/raw_callback_irc11"
+          "$RUNNER_TEMP/raw_callback_irc11"
+
+          expect_rejected() {
+            local log="$RUNNER_TEMP/raw_callback_reject_$1.log"
+            if "$VERUS" "${IRC11[@]}" --cfg "raw_callback_reject_$1" "$TEST" > "$log" 2>&1; then
+              echo "Raw callback regression: $1 was accepted"
+              exit 1
+            fi
+            if ! grep -Fq "$2" "$log"; then
+              echo "Raw callback regression: $1 was rejected for another reason"
+              cat "$log"
+              exit 1
+            fi
+          }
+          expect_rejected wrong_proof 'self.call_requires(proof@)'
+          expect_rejected double_call 'use of moved value: `callback`'
+          expect_rejected recursive_proof 'in a non-positive position'
+          expect_rejected short_lived_proof 'lifetime may not live long enough'
+          expect_rejected subjective_context 'ViewSeen: vstd::thread_view::Objective` is not satisfied'
 
       - name: Verify IRC11 adapters and OSTD bridge
         run: |
