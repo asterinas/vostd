@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! TLB flush operations.
-use vstd::prelude::*;
-use vstd_extra::ownership::*;
+use vstd::{
+    laws_eq::obeys_concrete_eq,
+    prelude::*,
+    std_specs::cmp::{PartialEqSpec, PartialEqSpecImpl},
+};
+use vstd_extra::{external::range::axiom_range_obeys_concrete_eq, ownership::*};
 
 use crate::specs::mm::tlb::{FlushSet, TlbModel};
 
@@ -227,10 +231,17 @@ pub enum TlbFlushOp {
     Range(Range<Vaddr>),
 }
 
-// SAFETY: The derived `PartialEq` is structural equality. The impl is manual
-// because Verus has no `Structural` impl for `Range`.
-unsafe impl Structural for TlbFlushOp {
+impl PartialEqSpecImpl for TlbFlushOp {
+    open spec fn obeys_eq_spec() -> bool {
+        <Range<Vaddr> as PartialEqSpec>::obeys_eq_spec()
+    }
 
+    open spec fn eq_spec(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Range(a), Self::Range(b)) => a.eq_spec(&b),
+            _ => self == other,
+        }
+    }
 }
 
 impl View for TlbFlushOp {
@@ -445,6 +456,8 @@ impl OpsStack {
     )]
     fn push(&mut self, op: TlbFlushOp, drop_after_flush: Option<Frame<dyn AnyFrameMeta>>) {
         proof! {
+            axiom_range_obeys_concrete_eq::<Vaddr>();
+            reveal(obeys_concrete_eq);
             use_type_invariant(&*self);
         }
         if let Some(frame) = drop_after_flush {
@@ -537,11 +550,21 @@ impl OpsStack {
         }
     }
 
-    #[verifier::external_body]
+    #[verus_spec(
+        ensures
+            final(self)@ == FlushSet::empty(),
+            final(self).remaining_slots() == FLUSH_ALL_OPS_THRESHOLD,
+    )]
+    // This verifies traversal and queue reset. The arch flush primitives remain
+    // the trusted hardware boundary; no stale-entry removal is claimed here.
     fn flush_all(&mut self) {
+        proof! {
+            use_type_invariant(&*self);
+        }
         if self.need_flush_all {
-            unimplemented!() /*crate::arch::mm::tlb_flush_all_excluding_global();*/
+            crate::arch::mm::tlb_flush_all_excluding_global();
         } else {
+            #[verus_spec(invariant self.size <= FLUSH_ALL_OPS_THRESHOLD)]
             for i in 0..self.size {
                 if let Some(op) = &self.ops[i] {
                     op.perform_on_current();

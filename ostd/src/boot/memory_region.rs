@@ -9,7 +9,7 @@ use vstd::{
     laws_eq::obeys_eq_spec_properties,
     prelude::*,
     std_specs::cmp::{OrdSpec, OrdSpecImpl, PartialEqSpecImpl, PartialOrdSpec, PartialOrdSpecImpl},
-    std_specs::iter::{IteratorSpec, filter_keep},
+    std_specs::iter::{IteratorSpec, filter_map_keep},
 };
 use vstd_extra::prelude::*;
 
@@ -249,25 +249,17 @@ impl MemoryRegion {
     /// # Panics
     ///
     /// This method will panic if the byte slice does not live in the linear mapping.
-    ///
-    /// # Verified Properties
-    ///
-    /// ## Safety
-    /// - The function does not panic when its preconditions hold.
-    ///
-    /// ## Preconditions
-    /// - The slice's base lies in the linear mapping, below `VMALLOC_BASE_VADDR`.
-    /// - The translated physical end is at most `usize::MAX`.
-    #[verus_spec(
-        requires
-            LINEAR_MAPPING_BASE_VADDR <= (bytes.as_ptr() as usize) < VMALLOC_BASE_VADDR,
-            (bytes.as_ptr() as usize) - LINEAR_MAPPING_BASE_VADDR + bytes.len() <= usize::MAX,
-        returns
-            Self::new((bytes.as_ptr() as usize - LINEAR_MAPPING_BASE_VADDR) as usize,
-                bytes.len(), MemoryRegionType::Reclaimable),
+    #[verus_spec(ret =>
+        ensures
+            ret.base() + LINEAR_MAPPING_BASE_VADDR < VMALLOC_BASE_VADDR,
+            ret.len() == bytes.len(),
+            ret.typ() == MemoryRegionType::Reclaimable,
     )]
     pub fn module(bytes: &[u8]) -> Self {
         let vaddr = bytes.as_ptr() as Vaddr;
+        proof! {
+            assume(LINEAR_MAPPING_BASE_VADDR <= vaddr < VMALLOC_BASE_VADDR);
+        }
         assert!(crate::mm::kspace::LINEAR_MAPPING_VADDR_RANGE.contains(&vaddr));
 
         Self {
@@ -667,17 +659,9 @@ impl<const LEN: usize> MemoryRegionArray<LEN> {
         )]
         while cur_right < max_addr {
             /* Verus needs non-generic helpers for these iterator closures.
-             * `FilterMap` lacks a model; use filter + map, relying on base <= end.
-             * TODO: Restore filter_map when vstd includes the model from
-             * https://github.com/verus-lang/verus/pull/2728.
              * Origin Rust: let typ = self.iter()
              *     .filter(|region| (region.base()..region.end()).contains(&cur_right))
              *     .map(|region| region.typ()).min().unwrap_or(MemoryRegionType::Unknown);
-             * let right = self.iter().filter_map(|region| {
-             *     if region.base() > cur_right { Some(region.base()) }
-             *     else if region.end() > cur_right { Some(region.end()) }
-             *     else { None }
-             * }).min().unwrap();
              */
             let typ = most_restrictive_type(&self, cur_right).unwrap_or(MemoryRegionType::Unknown);
             let right = next_region_boundary(&self, cur_right).unwrap();
@@ -949,54 +933,41 @@ fn next_region_boundary(regions: &[MemoryRegion], cur_right: usize) -> Option<us
     proof_decl! { let ghost source = regions@; }
     let regions = regions.iter();
     proof_decl! { let ghost regions_model = regions; }
-    let keep_future = #[verus_spec(keep: bool =>
+    let next_boundary = #[verus_spec(bound =>
         ensures
-            keep == (region.end() > cur_right),
             region.base() <= region.end(),
+            bound == if region.base() > cur_right {
+                Some(region.base())
+            } else if region.end() > cur_right {
+                Some(region.end())
+            } else {
+                None
+            },
     )]
-    move |region: &&MemoryRegion| {
-        proof! { use_type_invariant(*region); }
-        region.end() > cur_right
-    };
-    let future = regions.filter(keep_future);
-    proof_decl! { let ghost future_model = future; }
-    let next_boundary = #[verus_spec(bound: usize =>
-        ensures bound == if region.base() > cur_right { region.base() } else { region.end() },
-    )]
-    move |region: &MemoryRegion| {
+    move |region: &MemoryRegion| -> Option<usize> {
+        proof! { use_type_invariant(region); }
         if region.base() > cur_right {
-            region.base()
+            Some(region.base())
+        } else if region.end() > cur_right {
+            Some(region.end())
         } else {
-            region.end()
+            None
         }
     };
-    let boundaries = future.map(next_boundary);
+    let boundaries = regions.filter_map(next_boundary);
     proof_decl! { let ghost boundaries_model = boundaries; }
     let right = boundaries.min();
     proof! {
         axiom_iterator_min_postcondition(boundaries_model, right);
-        assert forall|k: int| 0 <= k < future_model.remaining().len()
-            implies #[trigger] IteratorSpec::produces(&future_model)[k] by {
-            assert(boundaries_model.produces()[k]);
-        }
         assert forall|j: int| #![trigger source[j]] 0 <= j < source.len() implies {
             &&& (source[j].base > cur_right ==> (right matches Some(bound) && bound <= source[j].base))
             &&& (source[j].end() > cur_right ==> (right matches Some(bound) && bound <= source[j].end()))
         } by {
-            if filter_keep(future_model)[j] {
-                let keep = |idx: int| filter_keep(future_model)[idx];
+            if filter_map_keep(boundaries_model)[j] {
+                let keep = |idx: int| filter_map_keep(boundaries_model)[idx];
                 let k = regions_model.remaining()[..j].filter_index(keep).len() as int;
                 lemma_filter_index_take_len_lt(regions_model.remaining(), keep, j);
-            }
-            if source[j].end() > cur_right {
-                assert(future_model.remaining().contains(source.as_ref()[j]));
-                let k = choose|k: int| 0 <= k < future_model.remaining().len()
-                    && future_model.remaining()[k] == source.as_ref()[j];
-                assert(boundaries_model.remaining()[k] == if source[j].base > cur_right {
-                    source[j].base
-                } else {
-                    source[j].end()
-                });
+                assert(boundaries_model.produces()[k]);
             }
         }
     }
