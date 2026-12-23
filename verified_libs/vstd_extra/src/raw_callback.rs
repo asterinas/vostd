@@ -35,7 +35,9 @@ impl<C: Send + 'static> RawCallbackCapture for C {
 /// Bounds every erased context.
 ///
 /// A callback may run on another thread, so its context must not carry a
-/// thread's subjective view of memory.
+/// thread's subjective view of memory. Verus only recognizes an explicit
+/// `unsafe impl Objective` and does not check it, so each one is trusted and its
+/// SAFETY comment must cover every field.
 #[cfg(feature = "irc11")]
 pub trait RawCallbackCapture: Send + 'static + Objective {
 

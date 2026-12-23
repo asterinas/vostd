@@ -72,7 +72,7 @@ fn reject_double_call(counter: &'static AtomicUsize) {
 mod recursive_proof {
     use super::*;
 
-    enum Proof {
+    tracked enum Proof {
         Nil,
         Callback(RawCallbackWithProof<Proof>),
     }
@@ -121,7 +121,7 @@ mod subjective_context {
     use vstd::thread_view::ViewSeen;
 
     struct Subjective {
-        view: Tracked<ViewSeen>,
+        tracked_view: Tracked<ViewSeen>,
     }
 
     impl RawCallbackContextWithProof<nat> for Subjective {
