@@ -49,13 +49,15 @@ impl<L, R> Either<L, R> {
     }
 
     /// Returns true if the left value is present.
-    #[verus_verify(dual_spec)]
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns self.is_left())]
     pub fn is_left(&self) -> bool {
         matches!(self, Self::Left(_))
     }
 
     /// Returns true if the right value is present.
-    #[verus_verify(dual_spec)]
+    #[verus_verify(dual_spec, open)]
+    #[verus_spec(returns self.is_right())]
     pub fn is_right(&self) -> bool {
         matches!(self, Self::Right(_))
     }
