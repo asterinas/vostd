@@ -3,22 +3,21 @@
 //!
 //! A callback keeps the invocation predicate of the context it was built from.
 //! The proof is supplied by the invoker, so it need not exist when the callback
-//! is queued. Dropping a callback without calling it leaks its context.
+//! is queued. Dropping a callback without calling it drops its context.
 //!
 //! # Trusted boundary
 //!
-//! Verus does not support function pointers, so three functions are trusted:
-//! `erase` boxes a context and pairs it with the runner for its type,
-//! `run_erased` is that runner, and [`RawCallbackWithProof::call_once`] calls it.
-//! None of them has a postcondition. The pairing cannot be broken from outside:
-//! the fields are private, there is no raw-parts constructor or `Clone`, and
-//! calling consumes the callback.
+//! The executable callback is a boxed `dyn FnOnce`, which Verus does not support
+//! because of its `Output` type. It is kept in an opaque struct, and the two
+//! functions that touch it are trusted: `erase` boxes a closure that runs the
+//! context, and [`RawCallbackWithProof::call_once`] calls that closure. Neither
+//! has a postcondition. The closure and the predicate belong to the same context
+//! because the fields are private and only [`RawCallbackWithProof::new`] sets them.
 use vstd::prelude::*;
 #[cfg(feature = "irc11")]
 use vstd::thread_view::Objective;
 
 use alloc::boxed::Box;
-use core::marker::PhantomData;
 
 verus! {
 
@@ -59,25 +58,21 @@ pub trait RawCallbackContextWithProof<S>: RawCallbackCapture {
     ;
 }
 
+/// The executable part of a callback, opaque to Verus.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(S)]
+struct ErasedCallback<S> {
+    callback: Box<dyn FnOnce(Tracked<S>) + Send + 'static>,
+}
+
 /// A type-erased [`RawCallbackContextWithProof`] awaiting its proof.
 #[verifier::reject_recursive_types(S)]
 #[must_use]
 pub struct RawCallbackWithProof<S> {
-    context: *mut (),
-    runner: *const (),
-    // Stored rather than left uninterpreted over the pointers: two pointers
-    // cannot represent every predicate over `S`, so assuming that they do is
-    // inconsistent.
+    callback: ErasedCallback<S>,
+    // Stored rather than left uninterpreted over `callback`: assuming that an
+    // opaque value determines every predicate over `S` can be inconsistent.
     ghost_call_requires: Ghost<spec_fn(S) -> bool>,
-    // Invariant in `S`: covariance would let a proof with a shorter lifetime
-    // reach a runner that was verified for a longer one.
-    _proof: PhantomData<*mut S>,
-}
-
-// SAFETY: `new` only accepts `Send` contexts, and `S` is never stored.
-#[verifier::external]
-unsafe impl<S> Send for RawCallbackWithProof<S> {
-
 }
 
 // SAFETY: `new` only accepts `Objective` contexts, and `S` is never stored.
@@ -99,8 +94,7 @@ impl<S> RawCallbackWithProof<S> {
             forall|proof: S| #[trigger] res.call_requires(proof) == context.call_requires(proof),
     {
         let ghost call_requires = |proof: S| context.call_requires(proof);
-        let (context, runner) = erase::<C, S>(context);
-        Self { context, runner, ghost_call_requires: Ghost(call_requires), _proof: PhantomData }
+        Self { callback: erase(context), ghost_call_requires: Ghost(call_requires) }
     }
 
     /// Runs the erased context.
@@ -114,30 +108,17 @@ impl<S> RawCallbackWithProof<S> {
         requires
             self.call_requires(proof@),
     {
-        // SAFETY: `erase` returned a `run_erased::<C, S>` with this signature.
-        let runner = unsafe {
-            core::mem::transmute::<*const (), unsafe fn (*mut (), Tracked<S>)>(self.runner)
-        };
-        // SAFETY: `erase` paired `runner` with a boxed context of the same type,
-        // and consuming `self` gives up the only pointer to it.
-        unsafe { runner(self.context, proof) }
+        // `new` stored the predicate of the context that `callback` runs, so the
+        // precondition of `run` holds.
+        (self.callback.callback)(proof)
     }
 }
 
-/// Boxes `context` and returns it with the runner for its type.
+/// Boxes a closure that runs `context`. The closure must only be called with a
+/// proof that satisfies the context's `call_requires`.
 #[verifier::external_body]
-fn erase<C: RawCallbackContextWithProof<S>, S>(context: C) -> (*mut (), *const ()) {
-    (Box::into_raw(Box::new(context)).cast(), run_erased::<C, S> as *const ())
-}
-
-/// # Safety
-///
-/// `context` must come from `Box::<C>::into_raw` and must not be used again.
-#[verifier::external_body]
-unsafe fn run_erased<C: RawCallbackContextWithProof<S>, S>(context: *mut (), proof: Tracked<S>) {
-    // SAFETY: Guaranteed by the caller.
-    let context = unsafe { Box::from_raw(context.cast::<C>()) };
-    (*context).run(proof);
+fn erase<C: RawCallbackContextWithProof<S>, S>(context: C) -> ErasedCallback<S> {
+    ErasedCallback { callback: Box::new(move |proof| context.run(proof)) }
 }
 
 } // verus!
