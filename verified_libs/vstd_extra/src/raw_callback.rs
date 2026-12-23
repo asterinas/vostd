@@ -7,12 +7,12 @@
 //!
 //! # Trusted boundary
 //!
-//! Verus does not support function pointers, so [`RawCallbackWithProof::new`],
-//! [`RawCallbackWithProof::call_once`] and the private runner are trusted. They
-//! only box the context, pair it with the runner for the same context type, and
-//! call that runner. The pairing cannot be broken from outside: the fields are
-//! private, there is no raw-parts constructor or `Clone`, and calling consumes
-//! the callback.
+//! Verus does not support function pointers, so three functions are trusted:
+//! `erase` boxes a context and pairs it with the runner for its type,
+//! `run_erased` is that runner, and [`RawCallbackWithProof::call_once`] calls it.
+//! None of them has a postcondition. The pairing cannot be broken from outside:
+//! the fields are private, there is no raw-parts constructor or `Clone`, and
+//! calling consumes the callback.
 use vstd::prelude::*;
 #[cfg(feature = "irc11")]
 use vstd::thread_view::Objective;
@@ -60,13 +60,15 @@ pub trait RawCallbackContextWithProof<S>: RawCallbackCapture {
 }
 
 /// A type-erased [`RawCallbackContextWithProof`] awaiting its proof.
-// `call_requires` makes this type stand for a predicate over `S`. Recursion
-// through `S` would admit a predicate that negates itself.
 #[verifier::reject_recursive_types(S)]
 #[must_use]
 pub struct RawCallbackWithProof<S> {
     context: *mut (),
     runner: *const (),
+    // Stored rather than left uninterpreted over the pointers: two pointers
+    // cannot represent every predicate over `S`, so assuming that they do is
+    // inconsistent.
+    ghost_call_requires: Ghost<spec_fn(S) -> bool>,
     // Invariant in `S`: covariance would let a proof with a shorter lifetime
     // reach a runner that was verified for a longer one.
     _proof: PhantomData<*mut S>,
@@ -87,19 +89,18 @@ unsafe impl<S> Objective for RawCallbackWithProof<S> {
 
 impl<S> RawCallbackWithProof<S> {
     /// The invocation predicate of the erased context.
-    pub uninterp spec fn call_requires(&self, proof: S) -> bool;
+    pub closed spec fn call_requires(&self, proof: S) -> bool {
+        (self.ghost_call_requires@)(proof)
+    }
 
     /// Boxes `context` without running it.
-    #[verifier::external_body]
     pub fn new<C: RawCallbackContextWithProof<S>>(context: C) -> (res: Self)
         ensures
             forall|proof: S| #[trigger] res.call_requires(proof) == context.call_requires(proof),
     {
-        Self {
-            context: Box::into_raw(Box::new(context)).cast(),
-            runner: run_erased::<C, S> as *const (),
-            _proof: PhantomData,
-        }
+        let ghost call_requires = |proof: S| context.call_requires(proof);
+        let (context, runner) = erase::<C, S>(context);
+        Self { context, runner, ghost_call_requires: Ghost(call_requires), _proof: PhantomData }
     }
 
     /// Runs the erased context.
@@ -113,14 +114,20 @@ impl<S> RawCallbackWithProof<S> {
         requires
             self.call_requires(proof@),
     {
-        // SAFETY: `new` stored a `run_erased::<C, S>` with this signature.
+        // SAFETY: `erase` returned a `run_erased::<C, S>` with this signature.
         let runner = unsafe {
             core::mem::transmute::<*const (), unsafe fn (*mut (), Tracked<S>)>(self.runner)
         };
-        // SAFETY: `new` paired `runner` with a boxed context of the same type,
+        // SAFETY: `erase` paired `runner` with a boxed context of the same type,
         // and consuming `self` gives up the only pointer to it.
         unsafe { runner(self.context, proof) }
     }
+}
+
+/// Boxes `context` and returns it with the runner for its type.
+#[verifier::external_body]
+fn erase<C: RawCallbackContextWithProof<S>, S>(context: C) -> (*mut (), *const ()) {
+    (Box::into_raw(Box::new(context)).cast(), run_erased::<C, S> as *const ())
 }
 
 /// # Safety
