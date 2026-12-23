@@ -169,8 +169,9 @@ pub unsafe trait NonNullPtr: Inv + Sized + 'static {
 } // verus!
 /// A type that represents `&'a Box<T>`.
 #[verus_verify]
-#[derive(Debug)]
+#[derive(Debug, SpecAccessors)]
 pub struct BoxRef<'a, T> {
+    #[spec_accessor(name = ptr)]
     inner: *mut T,
     _marker: PhantomData<&'a T>,
     tracked_perm: Tracked<BoxPointsToRef<'a, T>>,
@@ -328,10 +329,6 @@ impl<'a, T> BoxRef<'a, T> {
         &&& self.inner@.addr as int % vstd::layout::align_of::<T>() as int == 0
         &&& self.tracked_perm@@.ptr() == self.inner
         &&& self.tracked_perm@.inv()
-    }
-
-    pub closed spec fn ptr(self) -> *mut T {
-        self.inner
     }
 
     pub closed spec fn value(self) -> T {

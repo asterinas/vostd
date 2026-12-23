@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CPU execution context control.
 use vstd::prelude::*;
+use vstd_extra::SpecAccessors;
+
+use crate::mm::fault::TrapFrameApi;
 
 /*use alloc::boxed::Box;
 use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};*/
@@ -59,10 +62,11 @@ pub const USER_MODIFIABLE_RFLAGS: usize = (RFlags::CARRY_FLAG.bits()
 
 /// Userspace CPU context, including general-purpose registers and exception information.
 #[repr(C)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, SpecAccessors)]
 #[verus_verify]
 pub struct UserContext {
     user_context: RawUserContext,
+    #[spec_accessor]
     exception: Option<CpuException>,
 }
 
@@ -70,9 +74,7 @@ impl Default for UserContext {
     fn default() -> Self {
         // RFLAGS bit 1 is reserved, and Linux always sets it to 1 on x86.
         // Set the interrupt flag to enable the reception of external interrupts in user mode.
-        // Set the ID flag to indicate that the CPU supports the CPUID instruction.
-        const USER_MODE_INITIAL_RFLAGS: usize =
-            (1 << 1) | (RFlags::INTERRUPT_FLAG.bits() | RFlags::ID.bits()) as usize;
+        const USER_MODE_INITIAL_RFLAGS: usize = (1 << 1) | RFlags::INTERRUPT_FLAG.bits() as usize;
 
         Self {
             user_context: RawUserContext {
@@ -349,8 +351,12 @@ impl UserContext {
         self.user_context.rflags
     }
 
-    pub closed spec fn exception_spec(&self) -> Option<CpuException> {
-        self.exception
+    pub closed spec fn trap_number_spec(&self) -> usize {
+        self.user_context.trap_num
+    }
+
+    pub closed spec fn trap_error_code_spec(&self) -> usize {
+        self.user_context.error_code
     }
 
     pub open spec fn same_state_except_general_regs(&self, other: &Self) -> bool {
@@ -433,8 +439,8 @@ impl UserContextApiInternal for UserContext {
             r13: general.r13,
             r14: general.r14,
             r15: general.r15,
-            trap_num: self.trap_number(),
-            error_code: self.trap_error_code(),
+            trap_num: self.trap_number_spec(),
+            error_code: self.trap_error_code_spec(),
             rip: general.rip,
             cs: 0,
             rflags: self.rflags_spec(),
@@ -496,6 +502,7 @@ impl UserContextApiInternal for UserContext {
             }
         }
     }*/
+    #[verus_spec(frame => ensures frame.instruction_pointer() == self.instruction_pointer())]
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
             rax: self.user_context.general.rax,
@@ -608,28 +615,12 @@ bitflags! {
 verus! {
 
 impl UserContextApi for UserContext {
-    closed spec fn trap_number_spec(&self) -> usize {
-        self.user_context.trap_num
-    }
-
-    closed spec fn trap_error_code_spec(&self) -> usize {
-        self.user_context.error_code
-    }
-
     open spec fn instruction_pointer_spec(&self) -> usize {
         self.general_regs_spec().rip
     }
 
     open spec fn stack_pointer_spec(&self) -> usize {
         self.general_regs_spec().rsp
-    }
-
-    fn trap_number(&self) -> usize {
-        self.user_context.trap_num
-    }
-
-    fn trap_error_code(&self) -> usize {
-        self.user_context.error_code
     }
 
     #[verus_spec(ensures
