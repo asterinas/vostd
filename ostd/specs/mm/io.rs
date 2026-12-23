@@ -2,50 +2,25 @@
 //! Specification and proof content for [`crate::mm::io`].
 //!
 //! Holds the tracked owner/view types (`VmIoOwner`, `VmIoMemView`), the
-//! trust-boundary axioms that bridge native Rust slices to the tracked
-//! memory model, and the `wf`/`inv` impls relating exec reader/writer
-//! handles to their ghost owners.
+//! axiom for constructing a tracked memory view, and the `wf`/`inv` impls
+//! relating exec reader/writer handles to their ghost owners.
 use vstd::prelude::*;
 use vstd_extra::ownership::Inv;
 
 use crate::specs::mm::{page_table::mappings_disjoint_vaddrs, virt_mem::MemView};
 
-use crate::mm::{
-    io::{Infallible, VmReader, VmWriter},
-    kspace::{KERNEL_BASE_VADDR, KERNEL_END_VADDR},
-};
+use crate::mm::io::{Infallible, VmReader, VmWriter};
 use core::ops::Range;
 
 verus! {
 
 // =============================================================================
-// Trust-boundary axioms
+// Kernel memory view
 // =============================================================================
-/// AXIOM: every `&[u8]` reaching ostd refers to kernel-space memory.
-///
-/// `ostd` is only ever called from kernel code, so any "native" Rust slice it
-/// receives points into kernel-managed memory. The natural trust boundary is
-/// here, at the conversion from a native slice to a tracked [`VirtPtr`] / owner;
-/// downstream proofs discharge [`VmWriter::from_kernel_space`]'s kernel-VA
-/// preconditions via this fact.
-///
-/// [`VirtPtr`]: crate::specs::mm::virt_mem::VirtPtr
-pub axiom fn axiom_slice_in_kernel(slice: &[u8])
-    ensures
-        ::vstd_extra::external::slice::as_ptr_spec(slice) as usize >= KERNEL_BASE_VADDR,
-        ::vstd_extra::external::slice::as_ptr_spec(slice) as usize + slice.len()
-            <= KERNEL_END_VADDR,
-;
-
 /// AXIOM: a fresh `MemView` covering a kernel-VA range exists.
 ///
-/// The kernel guarantees that every byte in `[KERNEL_BASE_VADDR, KERNEL_END_VADDR)`
-/// is backed by a valid mapping; this axiom packages that fact as a tracked
-/// `MemView` value, suitable for embedding inside a [`VmIoOwner`]. The `Init`
-/// part of the returned view (used by [`VmIoOwner::read_view_initialized`]) is
-/// claimed unconditionally — `&[u8]` / `&mut [u8]` borrows in safe Rust point
-/// to initialized memory, so this is the natural companion to
-/// [`axiom_slice_in_kernel`].
+/// The returned view assumes every byte in the supplied range is mapped
+/// and initialized, as required by [`VmIoOwner::read_view_initialized`].
 pub axiom fn axiom_kernel_mem_view(range: Range<usize>) -> (tracked mv: MemView)
     ensures
         mappings_disjoint_vaddrs(mv.mappings),

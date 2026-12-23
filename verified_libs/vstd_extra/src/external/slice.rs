@@ -1,5 +1,4 @@
-use core::ops::Range;
-use vstd::prelude::*;
+use vstd::{layout::size_of, prelude::*};
 
 verus! {
 
@@ -14,14 +13,17 @@ pub assume_specification<T>[ <[T] as AsMut<[T]>>::as_mut ](slice: &mut [T]) -> (
     no_unwind
 ;
 
-#[verifier::when_used_as_spec(as_ptr_spec)]
+/// Rust 1.100.1, core/src/slice/{mod,raw}.rs. The cast in `as_ptr` returns
+/// the data pointer. A valid slice's byte extent cannot wrap the address space.
+/// Verus compares shared slices by value, so the address cannot be a function
+/// of the slice.
 pub assume_specification<T>[ <[T]>::as_ptr ](s: &[T]) -> (r: *const T)
     ensures
-        r == as_ptr_spec(s),
+        r.addr() != 0,
+        r.addr() + s.len() * size_of::<T>() <= usize::MAX,
+    opens_invariants none
     no_unwind
 ;
-
-pub uninterp spec fn as_ptr_spec<T>(s: &[T]) -> *const T;
 
 pub uninterp spec fn as_mut_ptr_spec<T>(s: &mut [T]) -> *mut T;
 
@@ -29,18 +31,6 @@ pub assume_specification<T>[ <[T]>::as_mut_ptr ](s: &mut [T]) -> (r: *mut T)
     ensures
         r == as_mut_ptr_spec(s),
     no_unwind
-;
-
-/// AXIOM: A slice's one-past-the-end byte address fits in `usize`.
-///
-/// Rust guarantees that any valid slice's memory range lies within the
-/// addressable address space, so `as_ptr(s) as usize + s.len() * size_of::<T>()`
-/// never overflows. We package this as a `usize`-level fact for `T = u8` (the
-/// common case for byte-slice plumbing); other element types can use it after
-/// multiplying by `size_of::<T>()`.
-pub broadcast axiom fn axiom_slice_addr_no_overflow(s: &[u8])
-    ensures
-        #[trigger] (as_ptr_spec(s) as usize) + s.len() <= usize::MAX,
 ;
 
 /// Spec for `core::slice::from_raw_parts`. We promise only that the resulting

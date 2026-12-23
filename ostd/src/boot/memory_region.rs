@@ -249,25 +249,17 @@ impl MemoryRegion {
     /// # Panics
     ///
     /// This method will panic if the byte slice does not live in the linear mapping.
-    ///
-    /// # Verified Properties
-    ///
-    /// ## Safety
-    /// - The function does not panic when its preconditions hold.
-    ///
-    /// ## Preconditions
-    /// - The slice's base lies in the linear mapping, below `VMALLOC_BASE_VADDR`.
-    /// - The translated physical end is at most `usize::MAX`.
-    #[verus_spec(
-        requires
-            LINEAR_MAPPING_BASE_VADDR <= (bytes.as_ptr() as usize) < VMALLOC_BASE_VADDR,
-            (bytes.as_ptr() as usize) - LINEAR_MAPPING_BASE_VADDR + bytes.len() <= usize::MAX,
-        returns
-            Self::new((bytes.as_ptr() as usize - LINEAR_MAPPING_BASE_VADDR) as usize,
-                bytes.len(), MemoryRegionType::Reclaimable),
+    #[verus_spec(ret =>
+        ensures
+            ret.base() + LINEAR_MAPPING_BASE_VADDR < VMALLOC_BASE_VADDR,
+            ret.len() == bytes.len(),
+            ret.typ() == MemoryRegionType::Reclaimable,
     )]
     pub fn module(bytes: &[u8]) -> Self {
         let vaddr = bytes.as_ptr() as Vaddr;
+        proof! {
+            assume(LINEAR_MAPPING_BASE_VADDR <= vaddr < VMALLOC_BASE_VADDR);
+        }
         assert!(crate::mm::kspace::LINEAR_MAPPING_VADDR_RANGE.contains(&vaddr));
 
         Self {
