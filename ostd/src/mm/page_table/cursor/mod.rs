@@ -35,6 +35,7 @@ use crate::specs::mm::{
     },
     page_table::{
         cursor::page_size_lemmas::*, mapping_set_lemmas::lemma_extend_empty_mapping_range,
+        permissions::PtBundle,
     },
 };
 
@@ -65,6 +66,8 @@ use crate::{
     },
     task::atomic_mode::InAtomicMode,
 };
+
+use crate::specs::mm::frame::frame_specs::FrameRawPerms;
 
 verus! {
 
@@ -201,6 +204,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             item.clone_ensures(*old(regions), *final(regions), res),
             final(regions).inv(),
             final(regions).slots == old(regions).slots,
+            final(regions).parentage == old(regions).parentage,
             final(regions).slot_owners.dom() == old(regions).slot_owners.dom(),
             C::item_into_raw(*item).3@ is Some ==> {
                 old(regions).inc_frame_reference_region_spec(pa, *final(regions))
@@ -230,8 +234,12 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             Self::cursor_new_input_valid(*va)
                 ==> Self::cursor_new_success_conditions(*va),
             pt_own.0.value().node().relate_guard(root_guard),
+            // No node of the page table has a live guard.
+            pt_own.0.subtree_satisfies(pt_own.0.value().path, node_unguarded::<C>(*old(guards))),
+            old(guards).held.dom() == Set::<usize>::empty(),
         ensures
             final(regions).slots == old(regions).slots,
+            final(regions).parentage == old(regions).parentage,
             forall|idx: int| #![trigger final(regions).slot_owners[idx]]
                 old(regions).contains(idx) && old(regions).ref_count(idx) != REF_COUNT_UNUSED ==>
                     final(regions).slot_owners[idx] == old(regions).slot_owners[idx],
@@ -362,6 +370,9 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                 final(self).query_none_ensures(*final(owner), state),
             old(owner)@.mappings == final(owner)@.mappings,
             final(self).va == old(self).va,
+            // A query only descends, and descending does not move the
+            // reassembled tree; see `CursorOwner::restore_to_level`.
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     #[verifier::spinoff_prover]
     #[verifier::rlimit(200)]
@@ -405,6 +416,8 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                         regions,
                     ).ref_count(i),
                 regions.slot_owners.dom() == old(regions).slot_owners.dom(),
+                // A query installs no edges and retires none.
+                regions.parentage == old(regions).parentage,
                 forall|idx: int|
                     #![trigger regions.slot_owners[idx]]
                     old(regions).contains(idx) ==> {
@@ -431,6 +444,14 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                 forall|k: int|
                     old(regions).slots.contains_key(k) ==> old(regions).slots[k]
                         == #[trigger] regions.slots[k],
+                // The descent carries the held tree unchanged: the bundles it
+                // borrows it puts back, and `restore_to_level` undoes the
+                // frame split that `push_level` performs.
+                owner.guard_level == old(owner).guard_level,
+                owner.held_bundles == old(owner).held_bundles,
+                owner.restore_to_level(owner.guard_level) == old(owner).restore_to_level(
+                    old(owner).guard_level,
+                ),
             decreases self.level,
         )]
         loop {
@@ -440,6 +461,9 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             }
             let cur_va = self.va;
             let level = self.level;
+            proof {
+                owner.lemma_cur_node_locked(*guards);
+            }
 
             #[verus_spec(with Tracked(owner), Tracked(regions))]
             let entry = self.cur_entry();
@@ -480,7 +504,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                     proof {
                         let cont = owner.continuations[owner.level - 1];
                         cont.lemma_map_children_unroll(
-                            CursorOwner::node_unlocked(*guards),
+                            CursorOwner::node_unlocked(*guards, owner.barrier_va),
                             cont.idx as int,
                         );
                     }
@@ -512,8 +536,12 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                         owner.continuations.tracked_insert(owner.level - 1, continuation);
 
                         owner.lemma_map_children_implies(
-                            CursorOwner::node_unlocked(guards0),
-                            CursorOwner::node_unlocked_except(*guards, child_node.slot_vaddr()),
+                            CursorOwner::node_unlocked(guards0, owner.barrier_va),
+                            CursorOwner::node_unlocked_except(
+                                *guards,
+                                child_node.slot_vaddr(),
+                                owner.barrier_va,
+                            ),
                         );
                     }
                     #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
@@ -525,6 +553,11 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                             reveal(PageTableOwner::query_leaf);
                             owner_before_push.lemma_cur_subtree_inv();
                         };
+                        // Reassembling undoes the frame split.
+                        owner_before_push.push_level_owner_restores(
+                            guard,
+                            owner_before_push.guard_level,
+                        );
                     }
                     continue;
                 },
@@ -549,10 +582,41 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                         owner.level - 1,
                     );
                     let tracked mut child_owner = continuation.tracked_take_child();
+                    // The frame's item permission is in the node's lock bundle,
+                    // which the cursor holds: borrow it out of the bundle for the
+                    // clone, and put it back unchanged.
+                    let ghost query_parent_addr = continuation.entry_own.node().slot_vaddr();
+                    let ghost query_idx = continuation.idx as int;
+                    let tracked query_bundle = owner.held_bundles.tracked_borrow_mut(
+                        query_parent_addr,
+                    );
+                    let ghost query_bundle0 = *query_bundle;
+                    proof {
+                        owner_before_permission_take.lemma_cur_node_locked(*guards);
+                        continuation.entry_own.tracked_borrow_node().tracked_lemma_holds(
+                            &query_bundle,
+                        );
+                        let ghost lvl = owner_before_permission_take.level - 1;
+                        owner_before_permission_take.lemma_inv_continuation(lvl);
+                        owner_before_permission_take.continuations[lvl].lemma_inv_children_rel_unroll(
+                        query_idx);
+                    }
                     let tracked raw_permission = {
-                        let tracked child_value = child_owner.tracked_borrow_mut_value();
-                        child_value.tracked_take_frame_permission()
+                        let tracked frame_perms = query_bundle.tracked_borrow_mut_frame_perms();
+                        if frame_perms.contains_key(query_idx) {
+                            Some(frame_perms.tracked_remove(query_idx))
+                        } else {
+                            None
+                        }
                     };
+                    proof {
+                        // The bundle's permission is the one the tree's entry records.
+                        let ghost node = continuation.entry_own.node();
+                        assert(node.holds(query_bundle0));
+                        assert(query_bundle0.value().slot_auth@ == node.slot_view@);
+                        assert(child_owner.value().slot_snapshot() == node.slot_view@[query_idx]);
+                        assert(raw_permission == child_owner.value().frame_permission());
+                    }
 
                     // debug_assert_eq!(ch_level, level);
                     // SAFETY:
@@ -597,8 +661,23 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
 
                     let (_pa, _level, _prop, Tracked(restored_permission)) = C::item_into_raw(item);
                     proof {
-                        let tracked child_value = child_owner.tracked_borrow_mut_value();
-                        child_value.tracked_put_frame_permission(restored_permission);
+                        let ghost query_bundle1 = query_bundle;
+                        {
+                            let tracked frame_perms = query_bundle.tracked_borrow_mut_frame_perms();
+                            if restored_permission is Some {
+                                frame_perms.tracked_insert(
+                                    query_idx,
+                                    restored_permission.tracked_unwrap(),
+                                );
+                            }
+                            assert(*frame_perms =~= query_bundle0.value().frame_perms);
+                        }
+                        query_bundle0.lemma_with_value(query_bundle1.value(), query_bundle.value());
+                        assert(query_bundle.value() == query_bundle0.value());
+                        assert(*query_bundle == query_bundle0);
+                        // Borrow ends here; the write put back what it took,
+                        // so the map is the one we started with.
+                        assert(owner.held_bundles =~= owner_before_permission_take.held_bundles);
                         continuation.tracked_put_child(child_owner);
                         owner.continuations.tracked_insert(owner.level - 1, continuation);
                         let idx = frame_to_index(pa);
@@ -709,6 +788,8 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             res is None ==> {
                 &&& final(self).va >= old(self).va + len
             },
+            // `find_next` never splits, so the scan is pure navigation.
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     pub fn find_next(&mut self, len: usize) -> Option<Vaddr> {
         #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
@@ -807,6 +888,10 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                 &&& final(owner)@.mappings == old(owner)@.mappings
             },
             res is Some && final(self).va > old(self).va ==> !old(owner)@.present(),
+            // Navigating does not move the reassembled tree; splitting grafts
+            // a fresh node into it, on a new edge of the cursor's own node.
+            // Either way the held tree survives.
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     #[verifier::spinoff_prover]
     fn find_next_impl(&mut self, len: usize, find_unmap_subtree: bool, split_huge: bool) -> Option<
@@ -874,6 +959,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                 self.va > self.barrier_va.end ==> owner.set_va_in_node(self.barrier_va.end).inv(),
                 owner.children_not_locked(*guards),
                 owner.nodes_locked(*guards),
+                guards.held_bundles_wf(owner.held_bundles),
                 owner.metaregion_sound(*regions),
                 !owner.popped_too_high,
                 old(owner)@.cur_va == old(self).va,
@@ -895,6 +981,12 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                     ==> owner.cur_entry_owner().is_frame() && owner.cur_entry_owner().frame().prop
                     == old(owner).cur_entry_owner().frame().prop,
                 self.va > old(self).va ==> !old(owner)@.present(),
+                owner.guard_level == old(owner).guard_level,
+                // Descending, advancing and ascending leave the reassembled
+                // tree where it is; splitting grafts a node into it. Both keep
+                // it well formed.
+                owner.level <= owner.guard_level,
+                owner.held_tree_wf(),
             decreases owner.max_steps(),
         {
             let ghost owner0 = *owner;
@@ -934,9 +1026,12 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                     cont.idx as int,
                 );
                 cont.lemma_map_children_unroll(
-                    CursorOwner::node_unlocked(*guards),
+                    CursorOwner::node_unlocked(*guards, owner.barrier_va),
                     cont.idx as int,
                 );
+            }
+            proof {
+                owner.lemma_cur_node_locked(*guards);
             }
             #[verus_spec(with Tracked(owner), Tracked(regions))]
             let mut cur_entry = self.cur_entry();
@@ -986,6 +1081,16 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                     }
                     proof {
                         owner.lemma_children_not_locked_unroll(*guards);
+                        // The child node overlaps the barrier range, so the
+                        // cursor holds its lock bundle.
+                        assert(owner.in_barrier_va());
+                        owner.lemma_cur_entry_overlaps_barrier();
+                        let cont = owner.continuations[owner.level - 1];
+                        cont.lemma_map_children_unroll(
+                            CursorOwner::node_unlocked(*guards, owner.barrier_va),
+                            owner.index() as int,
+                        );
+                        assert(owner.cur_entry_owner().node().held_in(*guards));
                     }
 
                     let tracked mut continuation = owner.continuations.tracked_remove(
@@ -999,6 +1104,13 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                         let tracked child_value = child_owner.tracked_borrow_mut_value();
                         child_value.tracked_take_node()
                     };
+                    proof {
+                        // The cursor holds the child's lock bundle.
+                        child_node_owner.lemma_held_bundle(*guards, owner.held_bundles);
+                        child_node_owner.tracked_lemma_holds(
+                            owner.held_bundles.tracked_borrow(child_node_owner.slot_vaddr()),
+                        );
+                    }
 
                     let ghost guards0 = *guards;
 
@@ -1015,7 +1127,9 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                             reveal(<MetaRegionOwners as Inv>::inv);
                         };
                     }
-                    #[verus_spec(with Tracked(&child_node_owner.meta_own.nr_children), Tracked(regions.tracked_borrow_slot_owner(pt_guard.inner.start_paddr_spec()).metadata_perm.tracked_borrow()))]
+                    #[verus_spec(with Tracked(&child_node_owner),
+                        Tracked(owner.held_bundles.tracked_borrow(child_node_owner.slot_vaddr())),
+                        Tracked(regions.tracked_borrow_slot_owner(pt_guard.inner.start_paddr_spec()).metadata_perm.tracked_borrow()))]
                     let nr_children = pt_guard.nr_children();
 
                     proof {
@@ -1031,10 +1145,11 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                         owner.continuations.tracked_insert(self.level - 1, continuation);
 
                         owner.lemma_map_children_implies(
-                            CursorOwner::node_unlocked(guards0),
+                            CursorOwner::node_unlocked(guards0, owner.barrier_va),
                             CursorOwner::node_unlocked_except(
                                 *guards,
                                 child_node_owner.slot_vaddr(),
+                                owner.barrier_va,
                             ),
                         );
                     }
@@ -1044,8 +1159,16 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                             owner.lemma_cur_entry_node_implies_level_gt_1();
                         }
 
+                        let ghost owner_before_push = *owner;
                         #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
                         self.push_level(pt_guard);
+                        proof {
+                            owner_before_push.push_level_owner_restores(
+                                pt_guard,
+                                owner_before_push.guard_level,
+                            );
+                            assert(owner.held_tree_wf() == owner_before_push.held_tree_wf());
+                        }
                     } else {
                         let ghost guards_before_drop = *guards;
                         let ghost locked_addr = child_node_owner.slot_vaddr();
@@ -1058,8 +1181,12 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
 
                         proof {
                             owner.lemma_map_children_implies(
-                                CursorOwner::node_unlocked_except(guards_before_drop, locked_addr),
-                                CursorOwner::node_unlocked(*guards),
+                                CursorOwner::node_unlocked_except(
+                                    guards_before_drop,
+                                    locked_addr,
+                                    owner.barrier_va,
+                                ),
+                                CursorOwner::node_unlocked(*guards, owner.barrier_va),
                             );
                             owner.lemma_move_forward_increases_va();
                             owner.lemma_move_forward_not_popped_too_high();
@@ -1081,6 +1208,9 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                         self.move_forward();
 
                         proof {
+                            owner_before_move.lemma_frame_indices_bounded();
+                            owner_before_move.move_forward_owner_restores();
+                            assert(owner.held_tree_wf() == owner_before_move.held_tree_wf());
                             owner_before_move.lemma_move_forward_owner_preserves_mappings();
                             if !split_happened {
                                 assert(owner@.mappings == old(owner)@.mappings);
@@ -1128,6 +1258,9 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                     self.move_forward();
 
                     proof {
+                        owner_before_move.lemma_frame_indices_bounded();
+                        owner_before_move.move_forward_owner_restores();
+                        assert(owner.held_tree_wf() == owner_before_move.held_tree_wf());
                         owner_before_move.lemma_move_forward_owner_preserves_mappings();
                         if !split_happened {
                             assert(owner@.mappings == old(owner)@.mappings);
@@ -1166,6 +1299,13 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                         }
                         return Some(cur_va);
                     }
+                    proof {
+                        owner.lemma_cur_node_locked(*guards);
+                        // The spine's held-ness, taken while the owner is whole.
+                        owner.tracked_lemma_spine_held(*guards, *regions);
+                    }
+                    let ghost cells_pre_split = owner.held_bundles;
+                    let ghost parent_addr = owner.cur_node_addr();
                     let tracked mut continuation = owner.continuations.tracked_remove(
                         owner.level - 1,
                     );
@@ -1174,6 +1314,18 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                     let ghost cont_pre_split = continuation;
                     let ghost parent_pre_split = continuation.entry_own.node();
                     let tracked mut child_owner = continuation.tracked_take_child();
+                    // Mutated in place: the bundle never leaves `bundles`.
+                    let tracked mut parent_bundle = owner.held_bundles.tracked_borrow_mut(
+                        parent_addr,
+                    );
+                    proof {
+                        continuation.entry_own.tracked_borrow_node().tracked_lemma_holds(
+                            &parent_bundle,
+                        );
+                    }
+                    proof_decl! {
+                        let tracked split_bundle: Option<PtBundle>;
+                    }
 
                     proof {
                         assert(continuation.entry_own.node().level() > 1) by {
@@ -1184,12 +1336,33 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                             );
                         };
                     }
-                    let split_child = (
-                    #[verus_spec(with Tracked(&mut child_owner), Tracked(continuation.entry_own.tracked_borrow_mut_node()), Tracked(regions),
-                        Tracked(guards))]
-                    cur_entry.split_if_mapped_huge(rcu_guard)).expect(
-                        "The entry must be a huge page",
-                    );
+                    let split_child = {
+                        #[verus_spec(with Tracked(&mut child_owner), Tracked(continuation.entry_own.tracked_borrow_mut_node()),
+                            Tracked(&mut parent_bundle), Tracked(regions), Tracked(guards) => Tracked(split_bundle))]
+                        cur_entry.split_if_mapped_huge(rcu_guard)
+                    };
+                    let split_child = split_child.expect("The entry must be a huge page");
+                    proof {
+                        continuation.entry_own.node().lemma_holds_inv_bundle(*parent_bundle);
+                    }
+                    proof {
+                        // Borrow ended; the parent's bundle is already in place,
+                        // so only the new node's has to be added.
+                        let ghost new_addr = child_owner.value().node().slot_vaddr();
+                        let tracked new_bundle = split_bundle.tracked_unwrap();
+                        guards_pre_split.lemma_held_bundles_wf_replace(
+                            cells_pre_split,
+                            parent_addr,
+                            owner.held_bundles[parent_addr],
+                        );
+                        guards_pre_split.lemma_held_bundles_wf_insert(
+                            *guards,
+                            owner.held_bundles,
+                            new_addr,
+                            new_bundle,
+                        );
+                        owner.held_bundles.tracked_insert(new_addr, new_bundle);
+                    }
                     proof {
                         let ghost reconstructed_entry_own = EntryOwner {
                             kind: EntryOwnerKind::Node(continuation.entry_own.node()),
@@ -1215,10 +1388,11 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                         owner0.lemma_replace_preserves_cursor_inv_metaregion(*owner, *regions);
                         owner.lemma_replaced_child_preserves_map_full_tree(
                             owner0,
-                            CursorOwner::node_unlocked(guards_pre_split),
+                            CursorOwner::node_unlocked(guards_pre_split, owner.barrier_va),
                             CursorOwner::node_unlocked_except(
                                 *guards,
                                 owner.cur_entry_owner().node().slot_vaddr(),
+                                owner.barrier_va,
                             ),
                         );
                         assert(owner.continuations[owner.level - 1].level() == owner.level) by {
@@ -1235,10 +1409,67 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                         owner.lemma_cur_entry_node_implies_level_gt_1();
                     }
 
+                    proof {
+                        // **The held tree, across the split.** The parent's
+                        // bundle gained one edge and moved nothing else; the node
+                        // hung on it is one the thread now holds, under the
+                        // same parentage authority, and all of its own children
+                        // are frames, so there is nothing below it to hold.
+                        if owner0.held_tree_wf() {
+                            let cont_new = owner.continuations[owner.level - 1];
+                            let fresh =
+                                cont_new.children[cont_pre_split.idx as int]->0.value().node();
+                            reveal(CursorOwner::nodes_locked);
+                            assert(owner0.continuations[owner0.level - 1].node_locked(
+                                guards_pre_split,
+                            ));
+                            assert(guards_pre_split.lock_held(parent_addr));
+                            // The cursor's own node is live, the fresh one's
+                            // slot was not, so they are different addresses.
+                            owner0.lemma_cont_entry_metaregion_at(
+                                regions_pre_split,
+                                owner0.level - 1,
+                            );
+                            assert(parent_addr != fresh.slot_vaddr());
+                            assert(owner.held_bundles =~= cells_pre_split.insert(
+                                parent_addr,
+                                owner.held_bundles[parent_addr],
+                            ).insert(fresh.slot_vaddr(), owner.held_bundles[fresh.slot_vaddr()]));
+                            cont_new.entry_own.node().lemma_held_node_auth(
+                                owner.held_bundles[parent_addr],
+                                *regions,
+                            );
+                            fresh.lemma_held_node_auth(
+                                owner.held_bundles[fresh.slot_vaddr()],
+                                *regions,
+                            );
+                            assert(held_nodes_wf_rec(
+                                cont_new.children[cont_pre_split.idx as int]->0,
+                                owner.held_bundles,
+                                (owner0.level - 1) as nat,
+                            ));
+                            lemma_graft_preserves_held_tree_wf(
+                                owner0,
+                                *owner,
+                                guards_pre_split,
+                                regions_pre_split,
+                                fresh,
+                            );
+                        }
+                    }
+
+                    let ghost owner_before_push = *owner;
                     #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
                     self.push_level(split_child);
 
                     proof {
+                        // Descending into the node just grafted does not move
+                        // the tree it was grafted into.
+                        owner_before_push.push_level_owner_restores(
+                            split_child,
+                            owner_before_push.guard_level,
+                        );
+                        assert(owner.held_tree_wf() == owner_before_push.held_tree_wf());
                         lemma_page_size_next::<C>(self.level);
                         C::lemma_paging_consts_properties();
                         C::lemma_page_table_config_constant_properties();
@@ -1300,6 +1531,8 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                 ).map_values(|c: CursorContinuation<'rcu, C>| c.view_mappings());
                 assert(views =~= old_views);
                 assert(owner@.mappings == before_clamp@.mappings);
+                before_clamp.set_va_in_node_restores(self.va, before_clamp.guard_level);
+                assert(owner.held_tree_wf() == before_clamp.held_tree_wf());
             }
         }
         None
@@ -1341,6 +1574,13 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                 &&& final(self).va == va
             },
             !(final(self).barrier_va.start <= va < final(self).barrier_va.end) ==> res is Err,
+            // A jump only ascends, and the reassembled tree does not move
+            // while it does. Conditional on starting at or below the guard:
+            // above it `held_tree_wf` is already false (the tree it names is
+            // rooted at a node the cursor does not hold), so there is nothing
+            // there to preserve.
+            old(self).level <= old(self).guard_level && old(owner).held_tree_wf()
+                ==> final(owner).held_tree_wf(),
     )]
     #[verifier::spinoff_prover]
     pub fn jump(&mut self, va: Vaddr) -> Result<(), PageTableError> {
@@ -1364,6 +1604,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                 regions.inv(),
                 owner.children_not_locked(*guards),
                 owner.nodes_locked(*guards),
+                guards.held_bundles_wf(owner.held_bundles),
                 owner.metaregion_sound(*regions),
                 self.barrier_va.start <= va < self.barrier_va.end,
                 va % PAGE_SIZE == 0,
@@ -1379,6 +1620,32 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                     old(self).level <= k < self.level && k <= self.guard_level ==> !old(
                         self,
                     ).jump_node_holds(k, va),
+                // The reassembled tree does not move while the cursor stays
+                // at or below the guard: `pop_level` restores the child into
+                // the parent that `restore_to_level` would have restored it
+                // into anyway.
+                //
+                // One pop past the guard is reachable -- the loop takes it
+                // and then panics in the next `pop_level` -- so the bound is
+                // `guard_level + 1` and the tree clause is conditional. The
+                // `Ok` exit is below the guard, which is what the
+                // postcondition needs.
+                // One pop past the guard is reachable -- the loop takes it
+                // and then panics in the next `pop_level` -- so the bound is
+                // `guard_level + 1` and the tree clause is conditional. The
+                // `Ok` exit is at or below the guard, which is what
+                // `Cursor::invariants` needs.
+                self.level <= self.guard_level + 1,
+                // Carried explicitly: under loop isolation the body does not
+                // see the function's precondition.
+                old(owner).held_tree_wf(),
+                owner.guard_level == old(owner).guard_level,
+                owner.held_bundles == old(owner).held_bundles,
+                self.level <= self.guard_level ==> owner.restore_to_level(
+                    owner.guard_level,
+                ).as_subtree() == old(owner).restore_to_level(
+                    old(owner).guard_level,
+                ).as_subtree(),
             decreases C::NR_LEVELS - self.level,
         )]
         loop {
@@ -1427,12 +1694,27 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                         self.level,
                     );
 
+                    let ghost owner_before_set = *owner;
                     owner.tracked_set_vaddr_in_node(va);
                     assert(owner.children_not_locked(*guards) && owner.metaregion_sound(*regions))
                         by {
                         reveal(CursorContinuation::map_children);
                         reveal(CursorOwner::path_metaregion_sound);
                     };
+                    // Repositioning within the node moves `idx`, which the
+                    // subtree does not depend on.
+                    owner_before_set.set_va_in_node_restores(va, owner_before_set.guard_level);
+                    // The reassembled tree never moved, so the held tree the
+                    // cursor came in with is the one it leaves with.
+                    assert(owner_before_set.restore_to_level(
+                        owner_before_set.guard_level,
+                    ).as_subtree() == old(owner).restore_to_level(
+                        old(owner).guard_level,
+                    ).as_subtree());
+                    assert(owner_before_set.held_bundles == old(owner).held_bundles);
+                    assert(old(owner).held_tree_wf());
+                    assert(owner_before_set.held_tree_wf());
+                    assert(owner.held_tree_wf());
                 }
 
                 return Ok(());
@@ -1442,8 +1724,17 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                     owner.lemma_in_node_holds_at_top(self.va, va, node_size);
                 }
             }
+            let ghost owner_before_pop = *owner;
             #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
             self.pop_level();
+            proof {
+                // Only the pops strictly below the guard have a tree to carry;
+                // the one at the guard level loses it, and the loop then
+                // panics rather than returning `Ok`.
+                if owner_before_pop.level < owner_before_pop.guard_level {
+                    owner_before_pop.pop_level_owner_restores(owner_before_pop.guard_level);
+                }
+            }
         }
     }
 
@@ -1477,6 +1768,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             old(regions).inv(),
             old(owner).children_not_locked(*old(guards)),
             old(owner).nodes_locked(*old(guards)),
+            old(guards).held_bundles_wf(old(owner).held_bundles),
             old(owner).metaregion_sound(*old(regions)),
             old(owner).in_barrier_va(),
             !old(owner).popped_too_high,
@@ -1493,6 +1785,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             final(owner).in_barrier_va() || final(owner).at_or_past_barrier_end(),
             final(owner).children_not_locked(*final(guards)),
             final(owner).nodes_locked(*final(guards)),
+            final(guards).held_bundles_wf(final(owner).held_bundles),
             final(owner).metaregion_sound(*final(regions)),
             final(owner).va == old(owner)@.align_up_spec(page_size::<C>(old(self).level)),
             final(self).va <= old(self).va + page_size::<C>(old(self).level),
@@ -1500,6 +1793,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                 final(owner).set_va_in_node(final(self).barrier_va.end).inv(),
             // Slots and slot_owners fully unchanged (pop_level is purely cursor manipulation).
             final(regions).slots == old(regions).slots,
+            final(regions).parentage == old(regions).parentage,
             forall|idx: int|
                 #![trigger final(regions).slot_owners[idx]]
                 final(regions).slot_owners[idx] == old(regions).slot_owners[idx],
@@ -1566,6 +1860,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
                 !owner.popped_too_high,
                 owner.children_not_locked(*guards),
                 owner.nodes_locked(*guards),
+                guards.held_bundles_wf(owner.held_bundles),
                 owner.metaregion_sound(*regions),
                 *regions == regions0,
             decreases self.guard_level - self.level,
@@ -1687,6 +1982,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             old(self).wf(*old(owner)),
             old(owner).children_not_locked(*old(guards)),
             old(owner).nodes_locked(*old(guards)),
+            old(guards).held_bundles_wf(old(owner).held_bundles),
             old(owner).metaregion_sound(*old(regions)),
             old(self).level <= old(self).guard_level,
             old(self).level < C::NR_LEVELS,
@@ -1696,6 +1992,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             final(owner).inv(),
             final(owner).children_not_locked(*final(guards)),
             final(owner).nodes_locked(*final(guards)),
+            final(guards).held_bundles_wf(final(owner).held_bundles),
             final(owner).metaregion_sound(*final(regions)),
             final(self).level == old(self).level + 1,
             final(self).guard_level == old(self).guard_level,
@@ -1709,6 +2006,9 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             final(owner).guard_level == old(owner).guard_level,
             old(owner).in_barrier_va() ==> final(owner).in_barrier_va(),
             *final(regions) == *old(regions),
+            // Popping forgets the child's guard; nothing else changes.
+            final(guards).held == old(guards).held,
+            forall|a: usize| #[trigger] final(guards).lock_held(a) ==> old(guards).lock_held(a),
     )]
     #[verifier::spinoff_prover]
     fn pop_level(&mut self) {
@@ -1789,6 +2089,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             old(owner).level > 1,
             old(owner).only_current_locked(*guards),
             old(owner).nodes_locked(*guards),
+            guards.held_bundles_wf(old(owner).held_bundles),
             old(owner).metaregion_sound(*regions),
             !old(owner).popped_too_high,
             old(owner).in_barrier_va(),
@@ -1797,6 +2098,7 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             final(owner).inv(),
             final(owner).children_not_locked(*guards),
             final(owner).nodes_locked(*guards),
+            guards.held_bundles_wf(final(owner).held_bundles),
             final(owner).metaregion_sound(*regions),
             final(self).inv(),
             final(self).wf(*final(owner)),
@@ -1845,6 +2147,8 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             old(self).path[old(self).level - 1] is Some,
             old(owner).metaregion_sound(*regions),
             regions.inv(),
+            // The cursor holds the current node's lock bundle.
+            old(owner).cur_node_bundle_ok(),
         ensures
             final(owner).inv(),
             final(self).inv(),
@@ -1889,10 +2193,15 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
         proof {
             owner0.lemma_cont_entry_metaregion_at(*regions, owner0.level - 1);
         }
+        let tracked parent_bundle = owner.held_bundles.tracked_borrow(parent_own.slot_vaddr());
+        proof {
+            parent_own.tracked_lemma_holds(parent_bundle);
+        }
         let res = {
             let tracked child_value = child.tracked_borrow_value();
             #[verus_spec(with Tracked(&parent_own),
-                Tracked(child_value), Tracked(&*regions))]
+                Tracked(child_value), Tracked(&*regions),
+                Tracked(&parent_bundle.tracked_borrow_value().ptes))]
             node.entry(pte_index::<C>(self.va, self.level))
         };
 
@@ -1977,7 +2286,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             old(owner).cur_entry_owner().is_frame(),
             forall |p: PageProperty| op.requires((p,)),
             forall |pa: Paddr, level: PagingLevel, p_in: PageProperty, p_out: PageProperty,
-                perm: Tracked<Option<C::Perm>>| #![auto]
+                perm: Tracked<Option<FrameRawPerms>>| #![auto]
                 op.ensures((p_in,), p_out)
                     && C::raw_item_well_formed((pa, level, p_in, perm)) ==> (
                     C::item_into_raw(C::item_from_raw(pa, level, p_out, perm)).3@
@@ -1996,6 +2305,10 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             !final(owner).popped_too_high,
             *final(regions) == *old(regions),
             *final(guards) == *old(guards),
+            // The held tree survives the rewrite. Stated as preservation
+            // rather than asserted outright because `held_tree_wf` is not yet
+            // a conjunct of `Cursor::invariants`; see there.
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     #[verifier::spinoff_prover]
     fn protect_cur_entry(&mut self, op: impl FnOnce(PageProperty) -> PageProperty) {
@@ -2021,15 +2334,40 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
         let tracked mut child_owner = continuation.tracked_take_child();
         let ghost child_owner0 = child_owner;
         let tracked mut parent_owner = continuation.entry_own.tracked_take_node();
+        let ghost parent_addr = parent_owner.slot_vaddr();
+        proof {
+            owner0.lemma_cur_node_locked(*guards);
+        }
+        // Mutated in place: the bundle never leaves `bundles`, so the map's domain
+        // is stable across the write.
+        let tracked parent_bundle = owner.held_bundles.tracked_borrow_mut(parent_addr);
+        proof {
+            parent_owner.tracked_lemma_holds(&*parent_bundle);
+        }
 
         {
             let node = path_slot_as_mut(&mut self.0.path, self.0.level as usize - 1);
 
             let _pte = {
                 let tracked child_value = child_owner.tracked_borrow_mut_value();
-                #[verus_spec(with Tracked(child_value), Tracked(&mut parent_owner), Tracked(&*regions))]
+                #[verus_spec(with Tracked(child_value), Tracked(&mut parent_owner),
+                    Tracked(parent_bundle), Tracked(&*regions))]
                 node.protect_child(entry_idx, op)
             };
+        }
+
+        proof {
+            parent_owner.lemma_holds_inv_bundle(*parent_bundle);
+        }
+        proof {
+            // The borrow has ended, so `owner.held_bundles` is readable again: it is
+            // the old map with this one bundle replaced, and the write kept the
+            // bundle's lock constant.
+            guards.lemma_held_bundles_wf_replace(
+                owner0.held_bundles,
+                parent_addr,
+                owner.held_bundles[parent_addr],
+            );
         }
 
         proof {
@@ -2062,6 +2400,22 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 reveal(CursorContinuation::map_children);
             };
         }
+
+        proof {
+            // Preservation of the held tree. The rewrite is in place -- one
+            // bundle, one node owner, one frame child -- so the only question is
+            // whether the rewritten address could be some *other* node of the
+            // tree, and the cursor's own invariant answers it: the frames
+            // above are pairwise distinct from this one, and everything
+            // hanging off them is unguarded while this one is guarded.
+            if owner0.held_tree_wf() {
+                assert(owner.held_bundles =~= owner0.held_bundles.insert(
+                    parent_addr,
+                    owner.held_bundles[parent_addr],
+                ));
+                lemma_entry_rewrite_preserves_held_tree_wf(owner0, *owner, *guards);
+            }
+        }
     }
 
     /// Creates a cursor claiming exclusive access over the given range.
@@ -2079,8 +2433,12 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             Cursor::<C>::cursor_new_input_valid(*va)
                 ==> Cursor::<C>::cursor_new_success_conditions(*va),
             pt_own.0.value().node().relate_guard(root_guard),
+            // No node of the page table has a live guard.
+            pt_own.0.subtree_satisfies(pt_own.0.value().path, node_unguarded::<C>(*old(guards))),
+            old(guards).held.dom() == Set::<usize>::empty(),
         ensures
             final(regions).slots == old(regions).slots,
+            final(regions).parentage == old(regions).parentage,
             forall|idx: int| #![trigger final(regions).slot_owners[idx]]
                 old(regions).contains(idx) && old(regions).ref_count(idx) != REF_COUNT_UNUSED ==>
                     final(regions).slot_owners[idx] == old(regions).slot_owners[idx],
@@ -2169,6 +2527,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 &&& final(owner).level <= final(owner).guard_level
                 &&& final(owner).in_barrier_va()
             },
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     pub fn find_next(&mut self, len: usize) -> Option<Vaddr> {
         #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
@@ -2208,6 +2567,8 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 &&& final(self).0.va == va
             },
             !(final(self).0.barrier_va.start <= va < final(self).0.barrier_va.end) ==> res is Err,
+            old(self).0.level <= old(self).0.guard_level && old(owner).held_tree_wf()
+                ==> final(owner).held_tree_wf(),
     )]
     #[verifier::spinoff_prover]
     pub fn jump(&mut self, va: Vaddr) -> Result<(), PageTableError> {
@@ -2268,6 +2629,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 !final(self).0.query_some_condition(*final(owner)) ==>
                 final(self).0.query_none_ensures(*final(owner), state),
             old(owner)@.mappings == final(owner)@.mappings,
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     pub fn query(&mut self) -> (res: Result<PagesState<C>, PageTableError>) {
         proof {
@@ -2295,6 +2657,9 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             final(self).0.barrier_va == old(self).0.barrier_va,
             final(owner)@ == old(owner)@,
             *final(regions) == *old(regions),
+            // Branching into a child the cursor already holds is navigation:
+            // the guard is new, the bundle is not, and the tree does not move.
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     #[verifier::spinoff_prover]
     fn map_branch_pt(&mut self, pt: PageTableNodeRef<'rcu, C>, rcu_guard: &'rcu dyn InAtomicMode) {
@@ -2304,7 +2669,10 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
         }
         proof {
             let cont = owner.continuations[owner.level - 1];
-            cont.lemma_map_children_unroll(CursorOwner::node_unlocked(*guards), cont.idx as int);
+            cont.lemma_map_children_unroll(
+                CursorOwner::node_unlocked(*guards, owner.barrier_va),
+                cont.idx as int,
+            );
         }
         let ghost guards0 = *guards;
 
@@ -2335,13 +2703,21 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             assert(owner.continuations == old(owner).continuations);
 
             owner.lemma_map_children_implies(
-                CursorOwner::node_unlocked(guards0),
-                CursorOwner::node_unlocked_except(*guards, child_node.slot_vaddr()),
+                CursorOwner::node_unlocked(guards0, owner.barrier_va),
+                CursorOwner::node_unlocked_except(
+                    *guards,
+                    child_node.slot_vaddr(),
+                    owner.barrier_va,
+                ),
             );
 
         }
+        let ghost owner_before_push = *owner;
         #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
         self.0.push_level(pt_guard);
+        proof {
+            owner_before_push.push_level_owner_restores(pt_guard, owner_before_push.guard_level);
+        }
     }
 
     #[verifier::rlimit(300)]
@@ -2356,6 +2732,8 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             level >= 1,
         ensures
             final(regions).slots == old(regions).slots,
+            // A descent may graft new nodes in, but detaches nothing.
+            final(regions).parentage_grown_from(*old(regions)),
             final(self).0.invariants(*final(owner), *final(regions), *final(guards)),
             final(owner).va == old(owner).va,
             final(self).0.guard_level == old(self).0.guard_level,
@@ -2379,8 +2757,15 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 },
             forall|idx: int| #![trigger final(regions).slots.contains_key(idx)]
                 old(regions).slots.contains_key(idx) ==> final(regions).slots.contains_key(idx),
+            // The descent branches into nodes it already holds and grafts the
+            // ones it allocates; both keep the held tree.
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     #[verifier::spinoff_prover]
+    // Raised from 50: the loop now carries `held_tree_wf`, which it must,
+    // because `map_branch_pt` is called from inside it and takes
+    // `Cursor::invariants`. Still within the project's cap of 200.
+    #[verifier::rlimit(200)]
     pub fn map_loop(&mut self, level: PagingLevel, rcu_guard: &'rcu dyn InAtomicMode) {
         // Keep quantified continuation and region predicates local to this loop proof.
         hide(page_size_spec);
@@ -2407,6 +2792,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
         #[verus_spec(
             invariant
                 regions.slots == old(regions).slots,
+                regions.parentage_grown_from(*old(regions)),
                 owner.inv(),
                 owner0.inv(),
                 owner.va == owner0.va,
@@ -2420,6 +2806,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 owner.in_barrier_va(),
                 owner.children_not_locked(*guards),
                 owner.nodes_locked(*guards),
+                guards.held_bundles_wf(owner.held_bundles),
                 owner.metaregion_sound(*regions),
                 !owner.popped_too_high,
                 owner@ == owner0@.split_while_huge(page_size::<C>(self.0.level)),
@@ -2448,6 +2835,10 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 forall|idx: int|
                     #![trigger regions.slots.contains_key(idx)]
                     old(regions).slots.contains_key(idx) ==> regions.slots.contains_key(idx),
+                owner.guard_level == owner0.guard_level,
+                owner.level <= owner.guard_level,
+                owner0.held_tree_wf(),
+                owner.held_tree_wf(),
             decreases abs(level - self.0.level),
         )]
         while self.0.level != level {
@@ -2464,6 +2855,10 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 proof {
                     owner_pre_pop.lemma_pop_level_owner_preserves_mappings();
                     owner.lemma_split_while_huge_at_level_noop();
+                    // The ascent stays below the guard, so the tree is where
+                    // it was.
+                    owner_pre_pop.pop_level_owner_restores(owner_pre_pop.guard_level);
+                    assert(owner.held_tree_wf() == owner_pre_pop.held_tree_wf());
                 }
                 continue;
             }
@@ -2487,6 +2882,9 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                         PageTableOwner::<C>::metaregion_sound_pred(*regions),
                         cont.idx as int,
                     );
+                }
+                proof {
+                    owner.lemma_cur_node_locked(*guards);
                 }
                 #[verus_spec(with Tracked(owner), Tracked(regions))]
                 let cur_entry = self.0.cur_entry();
@@ -2553,9 +2951,15 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                     let ghost guards_pre_none = *guards;
                     proof {
                         self.0.lemma_pte_index_matches_owner(owner_pre_none);
+                        // The spine's held-ness, taken while the owner is
+                        // still whole -- the continuation comes out below.
+                        owner.tracked_lemma_spine_held(*guards, *regions);
                     }
                     let entry_idx = pte_index::<C>(self.0.va, self.0.level);
 
+                    proof {
+                        owner.lemma_cur_node_locked(*guards);
+                    }
                     let tracked mut continuation = owner.continuations.tracked_remove(
                         owner.level - 1,
                     );
@@ -2563,16 +2967,47 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                     let tracked mut child_owner = continuation.tracked_take_child();
                     let ghost old_child_value = child_owner.value();
                     let tracked mut parent_owner = continuation.entry_own.tracked_take_node();
+                    let ghost parent_addr = parent_owner.slot_vaddr();
+                    let ghost cells_pre = owner.held_bundles;
+                    // Mutated in place: the bundle never leaves `bundles`.
+                    let tracked mut parent_bundle = owner.held_bundles.tracked_borrow_mut(
+                        parent_addr,
+                    );
+                    proof {
+                        parent_owner.tracked_lemma_holds(&parent_bundle);
+                    }
+                    proof_decl! {
+                        let tracked new_bundle: PtBundle;
+                    }
 
                     let child_guard = {
                         let node = path_slot_as_mut(&mut self.0.path, self.0.level as usize - 1);
 
-                        #[verus_spec(with Tracked(&mut child_owner), Tracked(&mut parent_owner), Tracked(regions), Tracked(guards))]
+                        #[verus_spec(with Tracked(&mut child_owner), Tracked(&mut parent_owner),
+                            Tracked(&mut parent_bundle), Tracked(regions), Tracked(guards) => Tracked(new_bundle))]
                         node.alloc_absent_child(entry_idx, rcu_guard)
                     };
 
                     let ghost new_node_addr = child_owner.value().node().slot_vaddr();
                     let ghost new_child_value = child_owner.value();
+                    proof {
+                        parent_owner.lemma_holds_inv_bundle(*parent_bundle);
+                    }
+                    proof {
+                        // Borrow ended; only the new node's bundle to add.
+                        guards_pre_none.lemma_held_bundles_wf_replace(
+                            cells_pre,
+                            parent_addr,
+                            owner.held_bundles[parent_addr],
+                        );
+                        guards_pre_none.lemma_held_bundles_wf_insert(
+                            *guards,
+                            owner.held_bundles,
+                            new_node_addr,
+                            new_bundle,
+                        );
+                        owner.held_bundles.tracked_insert(new_node_addr, new_bundle);
+                    }
 
                     let ghost new_pt_idx = frame_to_index(
                         new_child_value.meta_slot_paddr().unwrap(),
@@ -2583,10 +3018,14 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                         continuation.tracked_put_child(child_owner);
                         owner.continuations.tracked_insert(owner.level - 1, continuation);
 
-                        let f_unlocked = CursorOwner::<'rcu, C>::node_unlocked(guards_pre_none);
+                        let f_unlocked = CursorOwner::<'rcu, C>::node_unlocked(
+                            guards_pre_none,
+                            owner.barrier_va,
+                        );
                         let g_unlocked = CursorOwner::<'rcu, C>::node_unlocked_except(
                             *guards,
                             new_node_addr,
+                            owner.barrier_va,
                         );
                         let f_sound = PageTableOwner::<C>::metaregion_sound_pred(regions_after_ref);
                         let g_sound = PageTableOwner::<C>::metaregion_sound_pred(*regions);
@@ -2664,10 +3103,60 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                             reveal(CursorOwner::nodes_locked);
                         };
                     }
+                    proof {
+                        // **The held tree, across the allocation.** Same shape
+                        // as the split: one edge minted on the cursor's own
+                        // node, one freshly held node hung on it, and its own
+                        // children all absent.
+                        if owner0.held_tree_wf() {
+                            let cont_new = owner.continuations[owner.level - 1];
+                            let fresh =
+                                cont_new.children[cont_pre_alloc.idx as int]->0.value().node();
+                            reveal(CursorOwner::nodes_locked);
+                            assert(owner_pre_none.continuations[owner_pre_none.level
+                                - 1].node_locked(guards_pre_none));
+                            assert(guards_pre_none.lock_held(parent_addr));
+                            owner_pre_none.lemma_cont_entry_metaregion_at(
+                                regions0,
+                                owner_pre_none.level - 1,
+                            );
+                            assert(parent_addr != fresh.slot_vaddr());
+                            assert(owner.held_bundles =~= cells_pre.insert(
+                                parent_addr,
+                                owner.held_bundles[parent_addr],
+                            ).insert(fresh.slot_vaddr(), owner.held_bundles[fresh.slot_vaddr()]));
+                            cont_new.entry_own.node().lemma_held_node_auth(
+                                owner.held_bundles[parent_addr],
+                                *regions,
+                            );
+                            fresh.lemma_held_node_auth(
+                                owner.held_bundles[fresh.slot_vaddr()],
+                                *regions,
+                            );
+                            assert(held_nodes_wf_rec(
+                                cont_new.children[cont_pre_alloc.idx as int]->0,
+                                owner.held_bundles,
+                                (owner_pre_none.level - 1) as nat,
+                            ));
+                            lemma_graft_preserves_held_tree_wf(
+                                owner_pre_none,
+                                *owner,
+                                guards_pre_none,
+                                regions0,
+                                fresh,
+                            );
+                        }
+                    }
+
                     #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
                     self.0.push_level(child_guard);
 
                     proof {
+                        owner_pre_push.push_level_owner_restores(
+                            child_guard,
+                            owner_pre_push.guard_level,
+                        );
+                        assert(owner.held_tree_wf() == owner_pre_push.held_tree_wf());
                         owner_pre_push.map_branch_none_no_new_mappings(owner_pre_none);
                         assert(owner.cur_entry_owner().is_absent()) by {
                             reveal(<CursorOwner as Inv>::inv);
@@ -2695,10 +3184,20 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                     let ghost regions_before_split = *regions;
                     let ghost guards_before_split = *guards;
                     let ghost level_before_frame = cur_level;
+                    proof {
+                        owner.lemma_cur_node_locked(*guards);
+                    }
 
                     #[verus_spec(with Tracked(owner), Tracked(regions))]
                     let mut cur_entry = self.0.cur_entry();
 
+                    proof {
+                        owner.lemma_cur_node_locked(*guards);
+                        // The spine's held-ness, taken while the owner is whole.
+                        owner.tracked_lemma_spine_held(*guards, *regions);
+                    }
+                    let ghost cells_pre_split = owner.held_bundles;
+                    let ghost parent_addr = owner.cur_node_addr();
                     let tracked mut continuation = owner.continuations.tracked_remove(
                         owner.level - 1,
                     );
@@ -2706,11 +3205,44 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                     let ghost parent_pre_split = continuation.entry_own.node();
                     let tracked mut child_owner = continuation.tracked_take_child();
                     let tracked mut parent_owner = continuation.entry_own.tracked_take_node();
+                    // Mutated in place: the bundle never leaves `bundles`.
+                    let tracked mut parent_bundle = owner.held_bundles.tracked_borrow_mut(
+                        parent_addr,
+                    );
+                    proof {
+                        parent_owner.tracked_lemma_holds(&parent_bundle);
+                    }
+                    proof_decl! {
+                        let tracked split_bundle: Option<PtBundle>;
+                    }
 
-                    let split_child = (
-                    #[verus_spec(with Tracked(&mut child_owner), Tracked(&mut parent_owner), Tracked(regions),
-                            Tracked(guards))]
-                    cur_entry.split_if_mapped_huge(rcu_guard)).unwrap();
+                    let split_child = {
+                        #[verus_spec(with Tracked(&mut child_owner), Tracked(&mut parent_owner),
+                            Tracked(&mut parent_bundle), Tracked(regions), Tracked(guards) => Tracked(split_bundle))]
+                        cur_entry.split_if_mapped_huge(rcu_guard)
+                    };
+                    let split_child = split_child.unwrap();
+
+                    proof {
+                        parent_owner.lemma_holds_inv_bundle(*parent_bundle);
+                    }
+                    proof {
+                        // Borrow ended; only the new node's bundle to add.
+                        let ghost new_addr = child_owner.value().node().slot_vaddr();
+                        let tracked new_bundle = split_bundle.tracked_unwrap();
+                        guards_before_split.lemma_held_bundles_wf_replace(
+                            cells_pre_split,
+                            parent_addr,
+                            owner.held_bundles[parent_addr],
+                        );
+                        guards_before_split.lemma_held_bundles_wf_insert(
+                            *guards,
+                            owner.held_bundles,
+                            new_addr,
+                            new_bundle,
+                        );
+                        owner.held_bundles.tracked_insert(new_addr, new_bundle);
+                    }
 
                     proof {
                         continuation.entry_own.tracked_put_node(parent_owner);
@@ -2740,10 +3272,11 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                         );
                         owner.lemma_replaced_child_preserves_map_full_tree(
                             owner_before_frame,
-                            CursorOwner::node_unlocked(guards_before_split),
+                            CursorOwner::node_unlocked(guards_before_split, owner.barrier_va),
                             CursorOwner::node_unlocked_except(
                                 *guards,
                                 owner.cur_entry_owner().node().slot_vaddr(),
+                                owner.barrier_va,
                             ),
                         );
                         assert(owner.nodes_locked(*guards)) by {
@@ -2751,8 +3284,61 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                         };
                         owner.lemma_split_current_mappings(owner_before_frame);
                     }
+                    proof {
+                        // **The held tree, across the split.** As in
+                        // `find_next_impl`: one edge minted, one freshly held
+                        // node hung on it, its own children all frames.
+                        if owner0.held_tree_wf() {
+                            let cont_new = owner.continuations[owner.level - 1];
+                            let fresh =
+                                cont_new.children[cont_pre_split.idx as int]->0.value().node();
+                            reveal(CursorOwner::nodes_locked);
+                            assert(owner_before_frame.continuations[owner_before_frame.level
+                                - 1].node_locked(guards_before_split));
+                            assert(guards_before_split.lock_held(parent_addr));
+                            owner_before_frame.lemma_cont_entry_metaregion_at(
+                                regions_before_split,
+                                owner_before_frame.level - 1,
+                            );
+                            assert(parent_addr != fresh.slot_vaddr());
+                            assert(owner.held_bundles =~= cells_pre_split.insert(
+                                parent_addr,
+                                owner.held_bundles[parent_addr],
+                            ).insert(fresh.slot_vaddr(), owner.held_bundles[fresh.slot_vaddr()]));
+                            cont_new.entry_own.node().lemma_held_node_auth(
+                                owner.held_bundles[parent_addr],
+                                *regions,
+                            );
+                            fresh.lemma_held_node_auth(
+                                owner.held_bundles[fresh.slot_vaddr()],
+                                *regions,
+                            );
+                            assert(held_nodes_wf_rec(
+                                cont_new.children[cont_pre_split.idx as int]->0,
+                                owner.held_bundles,
+                                (owner_before_frame.level - 1) as nat,
+                            ));
+                            lemma_graft_preserves_held_tree_wf(
+                                owner_before_frame,
+                                *owner,
+                                guards_before_split,
+                                regions_before_split,
+                                fresh,
+                            );
+                        }
+                    }
+
+                    let ghost owner_pre_split_push = *owner;
                     #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
                     self.0.push_level(split_child);
+
+                    proof {
+                        owner_pre_split_push.push_level_owner_restores(
+                            split_child,
+                            owner_pre_split_push.guard_level,
+                        );
+                        assert(owner.held_tree_wf() == owner_pre_split_push.held_tree_wf());
+                    }
                     proof {
                         lemma_page_size_next::<C>(self.0.level);
                         C::lemma_paging_consts_properties();
@@ -2838,6 +3424,12 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             !old(self).map_panic_conditions(item),
         ensures
             final(regions).slots == old(regions).slots,
+            // `map` both grafts nodes in on the way down and retires the
+            // displaced child's edge, and the displaced entry is only
+            // identified after the descent, so there is no name here for
+            // the keys that moved. Only the authority is claimed; callers
+            // that need a node's parentage state read it from `regions`.
+            final(regions).parentage_auth() == old(regions).parentage_auth(),
             forall|idx: int| #![trigger final(regions).slot_owners[idx]]
                 old(regions).contains(idx) && old(regions).ref_count(idx) != REF_COUNT_UNUSED ==> {
                     &&& final(regions).slot_owners[idx].metadata_perm.id()
@@ -2895,6 +3487,9 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 old(regions).contains(idx) ==> final(regions).contains(idx),
             final(self).0.guard_level == old(self).0.guard_level,
             final(self).0.barrier_va == old(self).0.barrier_va,
+            // Composed from its three steps: the descent (which allocates and
+            // may split), the replacement, and the advance.
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     #[verifier::spinoff_prover]
     #[verifier::rlimit(300)]
@@ -3021,7 +3616,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             );
         }
 
-        #[verus_spec(with Tracked(owner), Tracked(new_owner), Tracked(regions), Tracked(guards))]
+        #[verus_spec(with Tracked(owner), Tracked(new_owner), Tracked(regions), Tracked(guards), Tracked(raw_permission))]
         let frag = self.replace_cur_entry(Child::Frame(pa, level, prop));
 
         let ghost owner2 = *owner;
@@ -3033,6 +3628,12 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
 
         #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
         self.0.move_forward();
+
+        proof {
+            owner2.lemma_frame_indices_bounded();
+            owner2.move_forward_owner_restores();
+            assert(owner.held_tree_wf() == owner2.held_tree_wf());
+        }
 
         reveal(<MetaRegionOwners as Inv>::inv);
 
@@ -3210,7 +3811,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             }
         }
 
-        #[verus_spec(with Tracked(owner), Tracked(subtree), Tracked(regions), Tracked(guards))]
+        #[verus_spec(with Tracked(owner), Tracked(subtree), Tracked(regions), Tracked(guards), Tracked(None))]
         let frag = self.replace_cur_entry(Child::None);
 
         proof {
@@ -3223,6 +3824,12 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
 
         proof {
             old(owner).view_preserves_inv();
+
+            // The scan may split and the replacement detaches; the advance
+            // moves neither.
+            owner_before_move.lemma_frame_indices_bounded();
+            owner_before_move.move_forward_owner_restores();
+            assert(owner.held_tree_wf() == owner_before_move.held_tree_wf());
 
             owner_before_move.lemma_move_forward_owner_preserves_mappings();
 
@@ -3391,7 +3998,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             old(self).0.invariants(*old(owner), *old(regions), *old(guards)),
             forall |p: PageProperty| op.requires((p,)),
             forall |pa: Paddr, level: PagingLevel, p_in: PageProperty, p_out: PageProperty,
-                perm: Tracked<Option<C::Perm>>| #![auto]
+                perm: Tracked<Option<FrameRawPerms>>| #![auto]
                 op.ensures((p_in,), p_out)
                     && C::raw_item_well_formed((pa, level, p_in, perm)) ==> (
                     C::item_into_raw(C::item_from_raw(pa, level, p_out, perm)).3@
@@ -3404,6 +4011,9 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
         ensures
             final(self).0.invariants(*final(owner), *final(regions), *final(guards)),
             final(self).0.barrier_va == old(self).0.barrier_va,
+            // Composed from its three steps: the scan (which may split), the
+            // protect, and the advance. Each preserves the held tree.
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     pub unsafe fn protect_next(
         &mut self,
@@ -3419,8 +4029,15 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
         #[verus_spec(with Tracked(owner))]
         let protected_va = self.0.cur_va_range();
 
+        let ghost owner_before_move = *owner;
         #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
         self.0.move_forward();
+
+        proof {
+            owner_before_move.lemma_frame_indices_bounded();
+            owner_before_move.move_forward_owner_restores();
+            assert(owner.held_tree_wf() == owner_before_move.held_tree_wf());
+        }
 
         Some(protected_va)
     }
@@ -3440,6 +4057,11 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
     /// - **New entry validity**: `new_owner` must be a valid ownership subtree at the
     ///   correct tree level and path, with `new_child.wf(new_owner.value)`.
     /// - **Region tracking**: `new_owner.value` must already satisfy `metaregion_sound`.
+    /// - **Whole sub-tree held**: if the entry being replaced is a page table node, its
+    ///   whole VA range must lie inside `barrier_va`. This is strictly stronger than the
+    ///   neighbouring `in_barrier_va()`, which constrains only `va`: the cursor locks every
+    ///   node that *overlaps* the barrier, so a node straddling it does not have its whole
+    ///   sub-tree held, and `dfs_mark_stray_and_unlock` could not tear it down.
     /// ## Postconditions
     /// - **Safety Invariants**: the global safety invariants hold after the call.
     /// - **Correctness**: the abstract mappings are updated by removing the old
@@ -3457,13 +4079,21 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
              Tracked(new_owner): Tracked<OwnerSubtree<C>>,
              Tracked(regions): Tracked<&mut MetaRegionOwners>,
              Tracked(guards): Tracked<&mut Guards>,
+             Tracked(new_frame_perm): Tracked<Option<crate::specs::mm::frame::frame_specs::FrameRawPerms>>,
         requires
+            new_frame_perm == new_owner.value().slot_snapshot().frame,
             old(owner).cur_entry_owner().is_node() ==> {
                 &&& old(regions).ref_count(frame_to_index(old(owner).cur_entry_owner().meta_slot_paddr()->0)) < REF_COUNT_MAX
                 &&& C::TOP_LEVEL_CAN_UNMAP || old(self).0.level < C::NR_LEVELS
             },
             old(self).0.invariants(*old(owner), *old(regions), *old(guards)),
             old(owner).in_barrier_va(),
+            // A page-table node is only removed if it lies entirely in the
+            // cursor's range, so the cursor holds its whole sub-tree.
+            old(owner).cur_entry_owner().is_node() ==> {
+                &&& old(owner).barrier_va.start <= old(owner).cur_va_range().start
+                &&& old(owner).cur_va_range().end <= old(owner).barrier_va.end
+            },
             !old(owner).popped_too_high,
             new_owner.inv(),
             !new_owner.value().is_node(),
@@ -3478,10 +4108,18 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             new_owner.value().metaregion_sound(*old(regions)),
             new_owner.subtree_satisfies(
                 new_owner.value().path,
-                CursorOwner::<'rcu, C>::node_unlocked(*old(guards)),
+                CursorOwner::<'rcu, C>::node_unlocked(*old(guards), owner.barrier_va),
             ),
         ensures
             final(regions).slots == old(regions).slots,
+            // The displaced child's edge is retired. No edge is minted here:
+            // the incoming child is never a page table node.
+            Entry::<C>::parentage_replaced(
+                old(owner).cur_entry_owner(),
+                new_owner.value(),
+                *old(regions),
+                *final(regions),
+            ),
             forall|idx: int| #![trigger final(regions).slot_owners[idx]]
                 old(regions).contains(idx) ==> {
                     &&& final(regions).slot_owners[idx].metadata_perm.id()
@@ -3539,6 +4177,11 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             res matches Some(PageTableFrag::Mapped { .. }) && new_owner.value().is_absent() ==> forall|idx: int|
                 #![trigger final(regions).slot_owners[idx]]
                 final(regions).slot_owners[idx] == old(regions).slot_owners[idx],
+            // Replacing an entry detaches: the displaced child's edge is
+            // retired and nothing is grafted, the incoming child never being a
+            // page table node. The detached sub-tree's bundles go back to their
+            // locks, which is a change only to addresses under it.
+            old(owner).held_tree_wf() ==> final(owner).held_tree_wf(),
     )]
     #[verifier::spinoff_prover]
     #[verifier::rlimit(200)]
@@ -3586,10 +4229,31 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
         }
         let entry_idx = pte_index::<C>(self.0.va, self.0.level);
 
+        proof {
+            owner.lemma_cur_node_locked(*guards);
+            // The spine's held-ness, taken while the owner is still whole: it
+            // is what lets `held_tree_wf` be descended to this frame.
+            owner.tracked_lemma_spine_held(*guards, *regions);
+            owner.lemma_spine_avoids_cur_node();
+            if owner0.held_tree_wf() {
+                // `held_nodes_wf` fixes the depth at the root node's level, which is
+                // the guard level: `inv` says so frame by frame.
+                lemma_restore_to_level_root(owner0, owner0.guard_level);
+                assert(owner0.continuations[owner0.guard_level - 1].level() == owner0.guard_level)
+                    by {
+                    reveal(<CursorOwner as Inv>::inv);
+                };
+                lemma_restore_to_level_descends(owner0, owner0.guard_level, owner0.level as nat);
+            }
+        }
+        let ghost parent_addr = owner.cur_node_addr();
+        let ghost spine_held = owner.continuations;
         let tracked mut continuation = owner.continuations.tracked_remove(owner.level - 1);
         let ghost cont0 = continuation;
 
         let tracked mut old_child_owner = continuation.tracked_take_child();
+        // Mutated in place: the bundle never leaves `bundles`.
+        let tracked mut parent_bundle = owner.held_bundles.tracked_borrow_mut(parent_addr);
 
         let ghost cont1 = continuation;
         proof {
@@ -3613,6 +4277,13 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             );
         }
 
+        proof {
+            continuation.entry_own.tracked_borrow_node().tracked_lemma_holds(&parent_bundle);
+        }
+
+        proof_decl! {
+            let tracked old_frame_perm: Option<crate::specs::mm::frame::frame_specs::FrameRawPerms>;
+        }
         let old = {
             let node = path_slot_as_mut(&mut self.0.path, level as usize - 1);
 
@@ -3622,9 +4293,24 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 Tracked(old_child_value),
                 Tracked(new_value),
                 Tracked(continuation.entry_own.tracked_borrow_mut_node()),
+                Tracked(&mut parent_bundle),
+                Tracked(new_frame_perm) => Tracked(old_frame_perm)
             )]
             node.replace_child(entry_idx, new_child)
         };
+
+        proof {
+            continuation.entry_own.node().lemma_holds_inv_bundle(*parent_bundle);
+        }
+        proof {
+            // Borrow ended; `owner.held_bundles` is the old map with this bundle
+            // replaced, and the write kept its lock constant.
+            guards.lemma_held_bundles_wf_replace(
+                owner0.held_bundles,
+                parent_addr,
+                owner.held_bundles[parent_addr],
+            );
+        }
 
         proof {
             continuation.tracked_put_child(new_owner);
@@ -3665,7 +4351,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                 entry.meta_slot_paddr_neq(old_child_pre_replace);
             let f_sound = PageTableOwner::<C>::metaregion_sound_pred(regions0);
             let g_sound = PageTableOwner::<C>::metaregion_sound_pred(*regions);
-            let f_unlocked = CursorOwner::node_unlocked(guards_initial);
+            let f_unlocked = CursorOwner::node_unlocked(guards_initial, owner.barrier_va);
 
             assert forall|i: int| #![auto] owner0.level <= i < C::NR_LEVELS implies {
                 owner.continuations[i].map_children(g_sound)
@@ -3760,13 +4446,45 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
 
         }
 
+        proof {
+            // **The held tree, across the replacement.** The parent's bundle was
+            // rewritten in place, retiring the displaced child's edge; nothing
+            // was grafted, the incoming child not being a node. Everything off
+            // the cursor's own slot is untouched, which the guards settle: the
+            // subtrees hanging off the frames are unguarded while the frame
+            // this write touched is guarded.
+            if owner0.held_tree_wf() {
+                let cont_new = owner.continuations[owner.level - 1];
+                reveal(CursorOwner::nodes_locked);
+                assert(owner0.continuations[owner0.level - 1].node_locked(guards_initial));
+                assert(guards_initial.lock_held(parent_addr));
+                assert(owner.held_bundles =~= owner0.held_bundles.insert(
+                    parent_addr,
+                    owner.held_bundles[parent_addr],
+                ));
+                assert(node_bundle_ok(cont_new.entry_own.node(), owner.held_bundles));
+                lemma_off_spine_bundles_agree_rewrite(
+                    owner0,
+                    guards_initial,
+                    owner.held_bundles,
+                    parent_addr,
+                );
+                assert(cont0 == owner0.continuations[owner0.level - 1]);
+                lemma_detach_preserves_held_nodes_wf_rec(
+                    cont0.as_subtree(),
+                    owner0.held_bundles,
+                    cont_new.as_subtree(),
+                    owner.held_bundles,
+                    cont0.idx as int,
+                    owner0.level as nat,
+                );
+            }
+        }
+
         let result = match old {
             Child::None => None,
             Child::Frame(pa, ch_level, prop) => {
-                let tracked raw_permission = {
-                    let tracked old_child_value = old_child_owner.tracked_borrow_mut_value();
-                    old_child_value.tracked_take_frame_permission()
-                };
+                let tracked raw_permission = old_frame_perm;
                 // SAFETY:
                 // This is part of (if `split_huge` happens) a page table item mapped
                 // with a previous call to `C::item_into_raw`, where:
@@ -3792,11 +4510,10 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                     panic!("Unmapping shared kernel page table nodes");
                 }
                 // SAFETY: We must have locked this node.
+                // The node's owner stays in the sub-tree, which
+                // `dfs_mark_stray_and_unlock` walks.
 
-                let tracked mut old_node_owner = {
-                    let tracked old_child_value = old_child_owner.tracked_borrow_mut_value();
-                    old_child_value.tracked_take_node()
-                };
+                let ghost old_node = old_child_owner.value().node();
 
                 let borrow_pt = pt.borrow();
 
@@ -3804,7 +4521,7 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
 
                 proof {
                     cont0.lemma_map_children_unroll(
-                        CursorOwner::node_unlocked(guards0),
+                        CursorOwner::node_unlocked(guards0, owner.barrier_va),
                         cont0.idx as int,
                     );
                 }
@@ -3815,23 +4532,183 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
 
                 proof {
                     owner.lemma_map_children_implies(
-                        CursorOwner::node_unlocked(guards0),
-                        CursorOwner::node_unlocked_except(*guards, old_node_owner.slot_vaddr()),
+                        CursorOwner::node_unlocked(guards0, owner.barrier_va),
+                        CursorOwner::node_unlocked_except(
+                            *guards,
+                            old_node.slot_vaddr(),
+                            owner.barrier_va,
+                        ),
                     );
                 }
 
                 let ghost guards1 = *guards;
-                let ghost locked_addr = old_node_owner.slot_vaddr();
+                let ghost locked_addr = old_node.slot_vaddr();
                 let ghost owner_before_dfs = *owner;
 
                 // SAFETY:
                 //  - We checked that we are not unmapping shared kernel page table nodes.
                 //  - We must have locked the entire sub-tree since the range is locked.
                 let ghost subtree_count = PageTableOwner::<C>(owner0.cur_subtree())@.mappings.len();
+                proof {
+                    // `replace_child` moves the node's counted token out of the old child's
+                    // value (`from_pte_owner_spec`) and changes nothing else, so the removed
+                    // subtree is the one the continuation held, with that root value.
+                    let child0 = cont0.children[cont0.idx as int]->0;
+                    cont0.lemma_pt_inv_children_unroll(cont0.idx as int);
+                    assert(old_child_pre_replace == child0.value());
+                    assert(old_child_owner.value() == child0.value().from_pte_owner_spec());
+                    assert(old_child_owner.children() == child0.children());
+                    assert(old_child_owner.level() == child0.level());
+                    assert(old_child_owner.value().node() == child0.value().node());
+                    assert(child0.value().inv());
+                    // The edge invariant does not read the root's `node_permission`, so it
+                    // carries over slot by slot.
+                    assert(old_child_owner.inv());
+                    assert(old_child_owner.value().path == child0.value().path);
+                    PageTableOwner::<C>::lemma_pt_inv_root_value(child0, old_child_owner);
+                    assert(PageTableOwner(old_child_owner).inv());
+                    assert(owner.inv());
+
+                    // The removed subtree was sound before `replace_child`.
+                    let f_sound = PageTableOwner::<C>::metaregion_sound_pred(regions0);
+                    let g_sound = PageTableOwner::<C>::metaregion_sound_pred(*regions);
+                    let f_neq_old = |entry: EntryOwner<C>, path: TreePath<NR_ENTRIES>|
+                        entry.meta_slot_paddr_neq(old_child_pre_replace);
+                    let old_path = old_child_owner.value().path;
+                    assert(child0.subtree_satisfies(old_path, f_sound));
+                    assert(old_child_pre_replace.metaregion_sound(regions0));
+
+                    // The root's node part reads only fields `replace_child` preserves,
+                    // and its slot still records only its path.
+                    let idx = old_node.slot_index;
+                    assert(regions.slot_owners[idx].same_permissions(regions0.slot_owners[idx]));
+                    assert(regions.ref_count(idx) == regions0.ref_count(idx));
+                    assert(old_node.metaregion_sound_node(*regions));
+                    assert(regions.slot_owners[frame_to_index(
+                        old_child_owner.value().meta_slot_paddr()->0,
+                    )].paths_in_pt == set![old_path]);
+
+                    // Each child subtree lies in slots other than the root's, so
+                    // `replace_child` preserves its soundness.
+                    assert forall|j: int|
+                        0 <= j < NR_ENTRIES && #[trigger] old_child_owner.has_child(
+                            j,
+                        ) implies old_child_owner.child(j).subtree_satisfies(
+                        old_path.push_tail(j),
+                        g_sound,
+                    ) by {
+                        let sub = old_child_owner.child(j);
+                        let path_j = old_path.push_tail(j);
+                        assert(sub == child0.child(j));
+                        child0.lemma_subtree_satisfies_unroll_once(old_path, f_sound, j);
+                        PageTableOwner(child0).pt_inv_unroll(j);
+                        PageTableOwner::<C>::lemma_pt_inv_implies_path_correct(sub, path_j);
+                        PageTableOwner::<C>::lemma_neq_old_from_path_disjoint(
+                            sub,
+                            path_j,
+                            old_child_pre_replace,
+                            regions0,
+                        );
+                        OwnerSubtree::lemma_subtree_satisfies_implies_and(
+                            sub,
+                            path_j,
+                            f_neq_old,
+                            f_sound,
+                            g_sound,
+                        );
+                    };
+                    assert(locking::detached_sound(old_child_owner, *regions));
+
+                    // The removed node lies inside the cursor's range, so every node of
+                    // its sub-tree overlaps the range, and the cursor holds its bundle.
+                    let barrier = owner.barrier_va;
+                    let f_unl = CursorOwner::<'rcu, C>::node_unlocked(guards0, barrier);
+                    let f_ov = locking::entry_overlaps::<C>(barrier);
+                    let f_held = locking::node_held::<C>(owner.held_bundles);
+                    owner0.cur_va_in_subtree_range();
+                    owner0.lemma_cur_entry_overlaps_barrier();
+                    owner0.lemma_va_plus_page_size_no_overflow(owner0.level);
+                    assert(child0 == owner0.cur_subtree());
+                    assert(child0.value().parent_level == owner0.level);
+                    assert(vaddr_of::<C>(old_path) == owner0.cur_va_range().start);
+                    assert(owner0.cur_va_range().end == owner0.cur_va_range().start as int
+                        + page_size::<C>(owner0.level));
+                    assert(child0.subtree_satisfies(old_path, f_unl));
+                    assert(locking::pt_at(PageTableOwner(child0), old_path));
+                    locking::lemma_subtree_within_barrier(child0, old_path, barrier);
+                    assert forall|e: EntryOwner<C>, q: TreePath<NR_ENTRIES>|
+                        e.inv() && #[trigger] f_unl(e, q) && f_ov(e, q) implies f_held(e, q) by {
+                        if e.is_node() {
+                            e.node().lemma_held_bundle(*guards, owner.held_bundles);
+                        }
+                    }
+                    child0.lemma_subtree_satisfies_implies_and(old_path, f_unl, f_ov, f_held);
+                    // The removed sub-tree differs from `child0` only in the root's
+                    // `node_permission`, which `node_held` does not read.
+                    assert forall|j: int|
+                        0 <= j < old_child_owner.children().len()
+                            && #[trigger] old_child_owner.has_child(
+                            j,
+                        ) implies old_child_owner.child(j).subtree_satisfies(
+                        old_path.push_tail(j),
+                        f_held,
+                    ) by {
+                        assert(child0.has_child(j));
+                        child0.lemma_subtree_satisfies_unroll_once(old_path, f_held, j);
+                    }
+                    assert(old_child_owner.subtree_satisfies(old_path, f_held));
+                }
+                // `dfs_mark_stray_and_unlock` drops the guard, which unlocks the node.
+                proof_decl! {
+                    let tracked root_obl = locked_pt.tracked_redeem(guards);
+                }
+                proof {
+                    // Only the root's guard came and went, so no node below it has one.
+                    assert forall|x: usize| #[trigger]
+                        guards.guards.contains(x) == guards0.guards.contains(x) by {
+                        if x != old_node.slot_vaddr() {
+                            if guards0.lock_held(x) {
+                                assert(guards1.lock_held(x));
+                            } else {
+                                assert(guards0.unlocked(x));
+                            }
+                        }
+                    }
+                    let f_unl = CursorOwner::<'rcu, C>::node_unlocked(guards0, owner.barrier_va);
+                    let f_ng = locking::node_no_guard::<C>(*guards);
+                    assert forall|e: EntryOwner<C>, q: TreePath<NR_ENTRIES>|
+                        e.inv() && #[trigger] f_unl(e, q) implies f_ng(e, q) by {}
+                    let child0 = cont0.children[cont0.idx as int]->0;
+                    let old_path = old_child_owner.value().path;
+                    assert forall|j: int|
+                        0 <= j < NR_ENTRIES && #[trigger] old_child_owner.has_child(
+                            j,
+                        ) implies old_child_owner.child(j).subtree_satisfies(
+                        old_path.push_tail(j),
+                        f_ng,
+                    ) by {
+                        assert(old_child_owner.child(j) == child0.child(j));
+                        child0.lemma_subtree_satisfies_unroll_once(old_path, f_unl, j);
+                        child0.child(j).lemma_subtree_satisfies_implies(
+                            old_path.push_tail(j),
+                            f_unl,
+                            f_ng,
+                        );
+                    }
+                    assert(locking::children_no_guard(old_child_owner, *guards));
+                }
                 let num_frames = unsafe {
-                    #[verus_spec(with Tracked(owner), Tracked(guards), Ghost(locked_addr), Ghost(subtree_count))]
-                    locking::dfs_mark_stray_and_unlock(rcu_guard, &locked_pt)
+                    #[verus_spec(with Tracked(&mut old_child_owner), Tracked(&mut owner.held_bundles), Tracked(guards),
+                        Tracked(regions), Tracked(root_obl))]
+                    locking::dfs_mark_stray_and_unlock(rcu_guard, locked_pt)
                 };
+                proof {
+                    // Only the cursor's bundles changed, and its invariant does not
+                    // mention them.
+                    assert(owner.inv()) by {
+                        reveal(<CursorOwner as Inv>::inv);
+                    };
+                }
 
                 proof {
                     owner.lemma_inv_continuation(owner.level - 1);
@@ -3849,14 +4726,10 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                         #![trigger owner.continuations[i]]
                         owner.level - 1 <= i
                             < C::NR_LEVELS implies owner.continuations[i].map_children(
-                        CursorOwner::node_unlocked_except(guards1, locked_addr),
+                        CursorOwner::node_unlocked_except(guards1, locked_addr, owner.barrier_va),
                     ) by {
                         reveal(CursorContinuation::map_children);
                     };
-                    owner.lemma_map_children_implies(
-                        CursorOwner::node_unlocked_except(guards1, locked_addr),
-                        CursorOwner::node_unlocked(*guards),
-                    );
 
                     let f = PageTableOwner::<C>::metaregion_sound_pred(*regions);
 
@@ -3870,6 +4743,88 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                     assert(owner.path_metaregion_sound(*regions)) by {
                         reveal(CursorOwner::path_metaregion_sound);
                     };
+
+                    // The stray sub-tree's bundles went back to their locks. No node
+                    // left in the cursor's tree is in that sub-tree, so the cursor
+                    // still holds the bundles it needs.
+                    locking::lemma_cursor_nodes_not_under(owner_before_dfs, *regions);
+                    let prefix = owner_before_dfs.continuations[owner_before_dfs.level
+                        - 1].path().push_tail(owner_before_dfs.index() as int);
+                    let f1 = CursorOwner::node_unlocked_except(
+                        guards1,
+                        locked_addr,
+                        owner.barrier_va,
+                    );
+                    let f2 = locking::not_under_pred::<C>(*regions, prefix);
+                    let g = CursorOwner::node_unlocked(*guards, owner.barrier_va);
+                    assert(OwnerSubtree::implies(
+                        |v: EntryOwner<C>, p: TreePath<NR_ENTRIES>| f1(v, p) && f2(v, p),
+                        g,
+                    )) by {
+                        assert forall|v: EntryOwner<C>, p: TreePath<NR_ENTRIES>|
+                            v.inv() && f1(v, p) && f2(v, p) implies #[trigger] g(v, p) by {
+                            if v.is_node() {
+                                let a = v.node().slot_vaddr();
+                                if CursorOwner::<'rcu, C>::overlaps_barrier(
+                                    v,
+                                    p,
+                                    owner.barrier_va,
+                                ) {
+                                    assert(owner_before_dfs.held_bundles.contains_key(a));
+                                    assert(owner.held_bundles.contains_key(a));
+                                }
+                            }
+                        }
+                    }
+                    assert forall|i: int|
+                        #![trigger owner.continuations[i]]
+                        owner.level - 1 <= i
+                            < C::NR_LEVELS implies owner.continuations[i].map_children(g) by {
+                        owner.lemma_inv_continuation(i);
+                        let cont = owner.continuations[i];
+                        let cont_b = owner_before_dfs.continuations[i];
+                        assert(cont.children == cont_b.children);
+                        assert(cont.entry_own == cont_b.entry_own);
+                        reveal(CursorContinuation::map_children);
+                        assert forall|j: int|
+                            #![trigger cont.children[j]]
+                            0 <= j < cont.children.len()
+                                && cont.children[j] is Some implies cont.children[j]->0.subtree_satisfies(
+                        cont.path().push_tail(j), g) by {
+                            assert(cont_b.children[j] == cont.children[j]);
+                            assert(cont_b.children[j]->0.subtree_satisfies(
+                                cont.path().push_tail(j),
+                                f2,
+                            ));
+                            cont.lemma_inv_children_unroll(j);
+                            cont.children[j]->0.lemma_subtree_satisfies_implies_and(
+                                cont.path().push_tail(j),
+                                f1,
+                                f2,
+                                g,
+                            );
+                        }
+                    }
+                    // The path nodes keep their bundles too.
+                    assert forall|i: int|
+                        #![trigger owner.continuations[i]]
+                        owner.level - 1 <= i
+                            < owner.guard_level implies owner.continuations[i].entry_own.node().held_in(
+                    *guards) by {
+                        let n0 = owner0.continuations[i].entry_own.node();
+                        let n = owner.continuations[i].entry_own.node();
+                        reveal(CursorOwner::nodes_locked);
+                        assert(owner0.nodes_locked(guards_initial));
+                        assert(owner.level == owner0.level && owner.guard_level
+                            == owner0.guard_level);
+                        assert(owner0.continuations[i].node_locked(guards_initial));
+                        assert(n.slot_vaddr() == n0.slot_vaddr());
+                        assert(n.meta_value() == n0.meta_value());
+                        let a = n.slot_vaddr();
+                        assert(guards1.held == guards_initial.held);
+                        assert(owner_before_dfs.held_bundles.contains_key(a));
+                        assert(owner.held_bundles.contains_key(a));
+                    }
 
                     assert(forall|m: Mapping|
                         owner.view_mappings().contains(m)
@@ -3896,6 +4851,118 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
                             owner.lemma_inv_continuation(i);
                         };
                     };
+                }
+
+                proof {
+                    // **The held tree, across the bundles going back.** The
+                    // detached sub-tree's bundles left `bundles`, and every address
+                    // that left is under its path. Nothing still in the
+                    // cursor's tree is under that path -- which is what
+                    // `lemma_cursor_nodes_not_under` says, of the frames' own
+                    // nodes and of everything hanging off them -- so the bundles
+                    // over all of it are the ones it had.
+                    if owner0.held_tree_wf() {
+                        let prefix = owner_before_dfs.continuations[owner_before_dfs.level
+                            - 1].path().push_tail(owner_before_dfs.index() as int);
+                        let gone = |a: usize| locking::addr_under::<C>(*regions, a, prefix);
+                        let f2 = locking::not_under_pred::<C>(*regions, prefix);
+                        locking::lemma_cursor_nodes_not_under(owner_before_dfs, *regions);
+                        assert forall|i: int| owner.level - 1 <= i < C::NR_LEVELS implies (
+                        #[trigger] owner.continuations[i]).map_children(
+                            avoids_addrs::<C>(gone),
+                        ) by {
+                            owner.lemma_inv_continuation(i);
+                            reveal(CursorContinuation::map_children);
+                            assert forall|j: int|
+                                #![trigger owner.continuations[i].children[j]]
+                                0 <= j < NR_ENTRIES
+                                    && owner.continuations[i].children[j] is Some implies owner.continuations[i].children[j]->0.subtree_satisfies(
+
+                                owner.continuations[i].path().push_tail(j),
+                                avoids_addrs::<C>(gone),
+                            ) by {
+                                owner.continuations[i].lemma_map_children_unroll(f2, j);
+                                owner.continuations[i].lemma_inv_children_unroll(j);
+                                assert(OwnerSubtree::implies(f2, avoids_addrs::<C>(gone)));
+                                owner.continuations[i].children[j]->0.lemma_subtree_satisfies_implies(
+
+                                    owner.continuations[i].path().push_tail(j),
+                                    f2,
+                                    avoids_addrs::<C>(gone),
+                                );
+                            }
+                        }
+                        lemma_off_spine_bundles_agree_release(
+                            owner_before_dfs,
+                            owner.held_bundles,
+                            gone,
+                        );
+                        assert forall|i: int|
+                            owner.level - 1 <= i < C::NR_LEVELS implies bundle_agrees_at(
+                            (#[trigger] owner.continuations[i]).entry_own.node().slot_vaddr(),
+                            owner_before_dfs.held_bundles,
+                            owner.held_bundles,
+                        ) by {
+                            assert(owner.continuations[i].entry_own
+                                == owner_before_dfs.continuations[i].entry_own);
+                        }
+                        // The bottom frame, carried across the release.
+                        let cont_now = owner.continuations[owner.level - 1];
+                        assert(bundles_agree_below(
+                            cont_now.as_subtree(),
+                            owner_before_dfs.held_bundles,
+                            owner.held_bundles,
+                            owner0.level as nat,
+                        )) by {
+                            let t = cont_now.as_subtree();
+                            assert forall|j: int|
+                                #![trigger t.has_child(j)]
+                                0 <= j < NR_ENTRIES && t.has_child(j) && t.child(
+                                    j,
+                                ).value().is_node() implies bundles_agree_below(
+                                t.child(j),
+                                owner_before_dfs.held_bundles,
+                                owner.held_bundles,
+                                (owner0.level - 1) as nat,
+                            ) by {
+                                assert(cont_now.children[j] is Some);
+                                assert(t.child(j) == cont_now.children[j]->0);
+                            }
+                        };
+                        lemma_held_nodes_wf_rec_frame(
+                            cont_now.as_subtree(),
+                            owner_before_dfs.held_bundles,
+                            owner.held_bundles,
+                            owner0.level as nat,
+                        );
+                        // Compose the rewrite with the release, frame by frame.
+                        assert forall|i: int, j: int, d: nat|
+                            #![trigger bundles_agree_below(
+                                owner0.continuations[i].children[j]->0,
+                                owner0.held_bundles,
+                                owner.held_bundles,
+                                d,
+                            )]
+                            owner.level - 1 <= i < C::NR_LEVELS && 0 <= j < NR_ENTRIES
+                                && owner.continuations[i].children[j] is Some
+                                && owner.continuations[i].children[j]->0.value().is_node() implies bundles_agree_below(
+
+                            owner0.continuations[i].children[j]->0,
+                            owner0.held_bundles,
+                            owner.held_bundles,
+                            d,
+                        ) by {
+                            assert(owner0.continuations[i].children[j]
+                                == owner.continuations[i].children[j]);
+                            lemma_bundles_agree_below_trans(
+                                owner.continuations[i].children[j]->0,
+                                owner0.held_bundles,
+                                owner_before_dfs.held_bundles,
+                                owner.held_bundles,
+                                d,
+                            );
+                        }
+                    }
                 }
 
                 proof {
@@ -3938,6 +5005,39 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
         assert(owner.nodes_locked(*guards)) by {
             reveal(CursorOwner::nodes_locked);
         };
+
+        proof {
+            // Up the reassembly. Both exits reach here with the bottom frame's
+            // held tree and the frames above untouched, so the same step
+            // finishes either.
+            if owner0.held_tree_wf() {
+                owner0.lemma_spine_avoids_cur_node();
+                assert forall|i: int| owner0.level <= i < C::NR_LEVELS implies {
+                    &&& (#[trigger] owner0.continuations[i]).idx < NR_ENTRIES
+                    &&& owner0.continuations[i].children.len() == NR_ENTRIES
+                    &&& bundle_agrees_at(
+                        owner0.continuations[i].entry_own.node().slot_vaddr(),
+                        owner0.held_bundles,
+                        owner.held_bundles,
+                    )
+                } by {
+                    owner0.lemma_inv_continuation(i);
+                };
+                lemma_frames_untouched_above_flat(
+                    owner0,
+                    owner0.held_bundles,
+                    owner.held_bundles,
+                    owner0.guard_level,
+                    owner0.level as nat,
+                );
+                lemma_restore_to_level_preserves(
+                    owner0,
+                    *owner,
+                    owner0.guard_level,
+                    owner0.level as nat,
+                );
+            }
+        }
 
         result
     }

@@ -664,6 +664,9 @@ impl<M: ?Sized> Frame<M> {
             old(regions).slot_owners[self.index()].ref_count() == 1 ==> old(
                 regions,
             ).slot_owners[self.index()].paths_in_pt.is_empty(),
+            old(regions).slot_owners[self.index()].ref_count() == 1 ==> old(
+                regions,
+            ).no_parentage_at(self.index()),
         ensures
             final(regions).inv(),
             ({

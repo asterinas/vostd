@@ -31,14 +31,16 @@ pub proof fn subtree_unlock_upgrade<'rcu, C: PageTableConfig>(
     regions: MetaRegionOwners,
     excepted_addr: usize,
     excepted_path: TreePath<NR_ENTRIES>,
+    barrier: Range<Vaddr>,
 )
     requires
         subtree.inv(),
         PageTableOwner::<C>(subtree).pt_inv(),
+        PageTableOwner::<C>(subtree).pt_complete(),
         subtree.subtree_satisfies(path, PageTableOwner::<C>::metaregion_sound_pred(regions)),
         subtree.subtree_satisfies(
             path,
-            CursorOwner::<'rcu, C>::node_unlocked_except(guards, excepted_addr),
+            CursorOwner::<'rcu, C>::node_unlocked_except(guards, excepted_addr, barrier),
         ),
         regions.slot_owners[meta_to_index(excepted_addr)].paths_in_pt == set![excepted_path],
         // Structural path == value path
@@ -52,15 +54,15 @@ pub proof fn subtree_unlock_upgrade<'rcu, C: PageTableConfig>(
         excepted_path.len() <= path.len() || (exists|k: int|
             0 <= k < path.len() && #[trigger] excepted_path[k] != path[k]),
     ensures
-        subtree.subtree_satisfies(path, CursorOwner::<'rcu, C>::node_unlocked(guards)),
+        subtree.subtree_satisfies(path, CursorOwner::<'rcu, C>::node_unlocked(guards, barrier)),
     decreases INC_LEVELS - subtree.level(),
 {
     C::lemma_paging_consts_properties();
     C::lemma_page_table_config_constant_properties();
     reveal(PageTableOwner::pt_inv_at_depth);
     let f = PageTableOwner::<C>::metaregion_sound_pred(regions);
-    let g = CursorOwner::<'rcu, C>::node_unlocked_except(guards, excepted_addr);
-    let h = CursorOwner::<'rcu, C>::node_unlocked(guards);
+    let g = CursorOwner::<'rcu, C>::node_unlocked_except(guards, excepted_addr, barrier);
+    let h = CursorOwner::<'rcu, C>::node_unlocked(guards, barrier);
 
     if subtree.value().is_node() {
         if subtree.value().node().slot_vaddr() == excepted_addr {
@@ -82,6 +84,8 @@ pub proof fn subtree_unlock_upgrade<'rcu, C: PageTableConfig>(
 
             let child_path = path.push_tail(i);
 
+            PageTableOwner::<C>(subtree).pt_inv_unroll(i);
+
             subtree_unlock_upgrade(
                 child,
                 child_path,
@@ -89,6 +93,7 @@ pub proof fn subtree_unlock_upgrade<'rcu, C: PageTableConfig>(
                 regions,
                 excepted_addr,
                 excepted_path,
+                barrier,
             );
         };
     } else if subtree.level() < INC_LEVELS - 1 && !subtree.value().is_node() {
@@ -301,12 +306,14 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
                 0 <= j < NR_ENTRIES && #[trigger] child.children[j] is Some implies {
                 &&& child.children[j]->0.value().is_node()
                     ==> child.children[j]->0.value().node_permission is Some
+                &&& child.children[j]->0.value().slot_snapshot()
+                    == child.entry_own.node().slot_view@[j]
                 &&& child.children[j].unwrap().value().parent_level == child.level()
                 &&& child.children[j].unwrap().level() == child.tree_level + 1
                 &&& child.children[j].unwrap().value().path.len()
                     == child.entry_own.node().tree_level + 1
                 &&& child.children[j].unwrap().value().match_pte(
-                    child.entry_own.node().children_perm.value()[j],
+                    child.entry_own.node().ptes()[j],
                     child.entry_own.node().level(),
                 )
                 &&& <EntryOwner<C> as TreeNodeValue<{ crate::mm::MAX_NR_LEVELS }>>::rel_children(
@@ -326,7 +333,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
                 0 <= j < child.children.len()
                     && #[trigger] child.children[j] is Some implies PageTableOwner(
                 child.children[j].unwrap(),
-            ).pt_inv() by {
+            ).pt_inv() && PageTableOwner(child.children[j].unwrap()).pt_complete() by {
                 PageTableOwner(child_node).pt_inv_unroll(j);
 
             };
@@ -383,6 +390,8 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             guard,
         );
 
+        let cur_entry = self.cur_entry_owner();
+        let cur_entry_addr = cur_entry.node().slot_vaddr();
         let cur_entry_path = old_cont.path().push_tail(old_cont.idx as int);
 
         assert forall|i: int|
@@ -398,6 +407,23 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
 
                 assert(false);
             }
+        };
+
+        // The current child node overlaps the barrier range, so
+        // `only_current_locked` says the cursor holds its lock bundle.
+        assert(cur_entry.node().held_in(guards)) by {
+            self.lemma_cur_entry_overlaps_barrier();
+            let g = CursorOwner::<'rcu, C>::node_unlocked_except(
+                guards,
+                cur_entry_addr,
+                self.barrier_va,
+            );
+            assert(old_cont.map_children(g));
+            assert(old_cont.children[old_cont.idx as int] is Some);
+            assert(old_cont.children[old_cont.idx as int]->0.subtree_satisfies(
+                old_cont.path().push_tail(old_cont.idx as int),
+                g,
+            ));
         };
 
         assert(new_owner.inv()) by {
@@ -476,12 +502,169 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
         )
     }
 
+    pub proof fn push_level_owner_restores(self, guard: PageTableGuard<'rcu, C>, level: PagingLevel)
+        requires
+            self.level >= 2,
+            self.level <= level,
+            self.continuations[self.level - 1].inv(),
+            self.continuations[self.level - 1].all_some(),
+        ensures
+            self.push_level_owner(guard).restore_to_level(level) == self.restore_to_level(level),
+        decreases level,
+    {
+        let pushed = self.push_level_owner(guard);
+        let cont = self.continuations[self.level - 1];
+        if level == self.level {
+            let (child, rest) = cont.make_cont(
+                pte_index_spec::<C>(self.cur_va(), (self.level - 1) as PagingLevel),
+                guard,
+            );
+            assert(pushed.restore_to_level((level - 1) as PagingLevel) == child);
+            assert(rest.restore(child).0.children =~= cont.children) by {
+                cont.lemma_inv_children_rel_unroll(cont.idx as int);
+                assert(cont.children[cont.idx as int]->0 == OwnerSubtree::new(
+                    child.entry_own,
+                    child.tree_level,
+                    child.children,
+                ));
+            };
+            assert(rest.restore(child).0 == cont);
+        } else {
+            self.push_level_owner_restores(guard, (level - 1) as PagingLevel);
+        }
+    }
+
+    /// **Repositioning within a node does not move the tree.** A
+    /// continuation's `idx` says where the *cursor* is standing, not what the
+    /// subtree is, and [`CursorContinuation::as_subtree`] drops it.
+    ///
+    /// Stated over `as_subtree` rather than over the continuation because at
+    /// the bottom frame the continuation genuinely does change -- that is the
+    /// whole point of such an operation -- while the tree it stands for does
+    /// not. Above that frame nothing changes at all, because
+    /// [`CursorContinuation::restore`] reads the frame below it only through
+    /// the same three fields.
+    ///
+    /// Covers every way a cursor can move without descending or ascending:
+    /// `set_va_in_node`, `inc_index`, `zero_below_level`. `level` is
+    /// unconstrained below: at or under the cursor's own level the reassembly
+    /// returns the bottom frame itself, whose `as_subtree` drops `idx` too.
+    pub proof fn reindex_restores(self, other: Self, level: PagingLevel)
+        requires
+            other.level == self.level,
+            level <= C::NR_LEVELS,
+            forall|i: int|
+                self.level <= i < C::NR_LEVELS ==> #[trigger] other.continuations[i]
+                    == self.continuations[i],
+            other.continuations[self.level - 1].entry_own == self.continuations[self.level
+                - 1].entry_own,
+            other.continuations[self.level - 1].tree_level == self.continuations[self.level
+                - 1].tree_level,
+            other.continuations[self.level - 1].children == self.continuations[self.level
+                - 1].children,
+        ensures
+            other.restore_to_level(level).as_subtree() == self.restore_to_level(level).as_subtree(),
+        decreases level,
+    {
+        if level > self.level {
+            let lower = (level - 1) as PagingLevel;
+            self.reindex_restores(other, lower);
+            // `restore` reads the frame below through exactly the three fields
+            // `as_subtree` keeps, so equal subtrees graft equally.
+            assert(other.restore_to_level(lower).entry_own == self.restore_to_level(
+                lower,
+            ).entry_own);
+            assert(other.restore_to_level(lower).tree_level == self.restore_to_level(
+                lower,
+            ).tree_level);
+            assert(other.restore_to_level(lower).children == self.restore_to_level(lower).children);
+            assert(other.continuations[level - 1] == self.continuations[level - 1]);
+        }
+    }
+
+    /// [`Self::reindex_restores`] for [`CursorOwner::set_va_in_node`].
+    pub proof fn set_va_in_node_restores(self, new_va: Vaddr, level: PagingLevel)
+        requires
+            level <= C::NR_LEVELS,
+        ensures
+            self.set_va_in_node(new_va).restore_to_level(level).as_subtree()
+                == self.restore_to_level(level).as_subtree(),
+    {
+        self.reindex_restores(self.set_va_in_node(new_va), level);
+    }
+
+    /// **Moving forward does not move the tree.** [`Self::move_forward_owner_spec`]
+    /// either steps the bottom frame's index, which the tree does not see, or
+    /// ascends, which [`Self::pop_level_owner_restores`] already covers.
+    ///
+    /// The level bound comes for free here rather than being an extra
+    /// hypothesis: the ascending case is reached only when the current frame
+    /// is exhausted *and* it is not the guard frame, so the ascent stops below
+    /// the guard of its own accord.
+    pub proof fn move_forward_owner_restores(self)
+        requires
+            self.level <= self.guard_level <= C::NR_LEVELS,
+            // From `Self::inv`, and all the recursion needs of it: it is what
+            // says an exhausted frame really is exhausted.
+            forall|i: int|
+                self.level - 1 <= i < C::NR_LEVELS ==> (#[trigger] self.continuations[i]).idx
+                    < NR_ENTRIES,
+        ensures
+            self.move_forward_owner_spec().level <= self.guard_level,
+            self.move_forward_owner_spec().guard_level == self.guard_level,
+            self.move_forward_owner_spec().held_bundles == self.held_bundles,
+            self.move_forward_owner_spec().restore_to_level(self.guard_level).as_subtree()
+                == self.restore_to_level(self.guard_level).as_subtree(),
+        decreases C::NR_LEVELS - self.level,
+    {
+        if self.index() + 1 == NR_ENTRIES && self.level == self.guard_level {
+        } else if self.index() + 1 < NR_ENTRIES {
+            self.reindex_restores(self.inc_index().zero_below_level(), self.guard_level);
+        } else if self.level < C::NR_LEVELS {
+            // The frame is exhausted and is not the guard frame, so the ascent
+            // stops below the guard of its own accord.
+            let popped = self.pop_level_owner().0;
+            assert forall|i: int|
+                popped.level - 1 <= i < C::NR_LEVELS implies (#[trigger] popped.continuations[i]).idx
+                < NR_ENTRIES by {
+                // `restore` carries the parent frame's own index through.
+                assert(self.continuations[i].idx < NR_ENTRIES);
+            }
+            self.pop_level_owner_restores(self.guard_level);
+            popped.move_forward_owner_restores();
+        }
+    }
+
+    /// **Ascending does not move the tree either**, so long as the cursor
+    /// stays at or below the guard. [`Self::pop_level_owner`] restores the
+    /// child into its parent, which is exactly the step
+    /// [`CursorOwner::restore_to_level`] would have taken.
+    ///
+    /// The level bound is not slack: popping *above* the guard reassembles one
+    /// frame further up, rooting the tree at a node the cursor does not hold,
+    /// and `held_tree_wf` is then false rather than preserved.
+    pub proof fn pop_level_owner_restores(self, level: PagingLevel)
+        requires
+            self.level < level,
+        ensures
+            self.pop_level_owner().0.restore_to_level(level) == self.restore_to_level(level),
+        decreases level,
+    {
+        let popped = self.pop_level_owner().0;
+        if level == self.level + 1 {
+            assert(popped.restore_to_level(level) == popped.continuations[popped.level - 1]);
+        } else {
+            self.pop_level_owner_restores((level - 1) as PagingLevel);
+        }
+    }
+
     #[verifier::spinoff_prover]
     #[verifier::rlimit(200)]
     pub proof fn pop_level_owner_preserves_invs(self, guards: Guards, regions: MetaRegionOwners)
         requires
             self.inv(),
             self.level < C::NR_LEVELS,
+            self.level <= self.guard_level,
             self.children_not_locked(guards),
             self.nodes_locked(guards),
             self.metaregion_sound(regions),
@@ -508,9 +691,11 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
         };
 
 
+        // The child goes back below its parent; the cursor holds its lock bundle.
+        assert(child.node_locked(guards));
         self.lemma_map_children_implies(
-            CursorOwner::<'rcu, C>::node_unlocked(guards),
-            CursorOwner::<'rcu, C>::node_unlocked_except(guards, child_addr),
+            CursorOwner::<'rcu, C>::node_unlocked(guards, self.barrier_va),
+            CursorOwner::<'rcu, C>::node_unlocked_except(guards, child_addr, self.barrier_va),
         );
         assert({
             &&& self.pop_level_owner().0.only_current_locked(guards)
@@ -950,8 +1135,12 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
         let cur_entry_path = old_cont.path().push_tail(old_cont.idx as int);
 
         let f = PageTableOwner::<C>::metaregion_sound_pred(regions);
-        let g_except = CursorOwner::<'rcu, C>::node_unlocked_except(guards, cur_entry_addr);
-        let h = CursorOwner::<'rcu, C>::node_unlocked(guards);
+        let g_except = CursorOwner::<'rcu, C>::node_unlocked_except(
+            guards,
+            cur_entry_addr,
+            self.barrier_va,
+        );
+        let h = CursorOwner::<'rcu, C>::node_unlocked(guards, self.barrier_va);
 
         assert forall|i: int|
             #![trigger new_owner.continuations[i]]
@@ -977,6 +1166,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
                         regions,
                         cur_entry_addr,
                         cur_entry_path,
+                        self.barrier_va,
                     );
                 };
             } else if i == self.level - 1 {
@@ -995,6 +1185,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
                         regions,
                         cur_entry_addr,
                         cur_entry_path,
+                        self.barrier_va,
                     );
                 };
             } else {
@@ -1017,6 +1208,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
                         regions,
                         cur_entry_addr,
                         cur_entry_path,
+                        self.barrier_va,
                     );
                 };
             }

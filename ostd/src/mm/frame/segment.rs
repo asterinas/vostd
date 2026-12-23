@@ -141,6 +141,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> RCClone for Segment<M> {
                 self.inv(),
                 self.relate_regions(*old(perm)),
                 perm.slots == old(perm).slots,
+                perm.parentage == old(perm).parentage,
                 perm.slot_owners.dom() == old(perm).slot_owners.dom(),
                 raw_perms.len() == (paddr - self.range.start) / (PAGE_SIZE as int),
                 forall|i: int|
@@ -695,6 +696,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> Segment<M> {
             r.end_paddr() <= self.end_paddr(),
             final(regions).inv(),
             final(regions).slots == old(regions).slots,
+            final(regions).parentage == old(regions).parentage,
             final(regions).slot_owners.dom() == old(regions).slot_owners.dom(),
             r.relate_regions(*final(regions)),
     )]
@@ -727,6 +729,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf> Segment<M> {
                 !self.page_in_range_saturated(range, *old(regions)),
                 regions.inv(),
                 regions.slots == old(regions).slots,
+                regions.parentage == old(regions).parentage,
                 regions.slot_owners.dom() == old(regions).slot_owners.dom(),
                 raw_perms.len() == i,
                 forall|j: int|
@@ -1142,6 +1145,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage>> Segment<M> {
                 perm.inv(),
                 self.inv(),
                 perm.slots == old_perm.slots,
+                perm.parentage == old_perm.parentage,
                 perm.slot_owners.dom() == old_perm.slot_owners.dom(),
                 // Linear-drop pilot: cloning a Segment doesn't mint or
                 // redeem its obligation — the per-frame ref-count bump is

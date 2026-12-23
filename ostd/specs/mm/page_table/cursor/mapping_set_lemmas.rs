@@ -19,6 +19,7 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
             self.as_page_table_owner().view_rec(self.path()) == self.view_mappings(),
             self.as_subtree().inv(),
             PageTableOwner(self.as_subtree()).pt_inv(),
+            PageTableOwner(self.as_subtree()).pt_complete(),
     {
         C::lemma_paging_consts_properties();
         C::lemma_page_table_config_constant_properties();
@@ -123,12 +124,13 @@ impl<'rcu, C: PageTableConfig> CursorContinuation<'rcu, C> {
         C::lemma_page_table_config_constant_properties();
     }
 
-    pub(super) proof fn as_page_table_owner_pt_inv(self)
+    pub proof fn as_page_table_owner_pt_inv(self)
         requires
             self.inv(),
             self.all_some(),
         ensures
             PageTableOwner(self.as_subtree()).pt_inv(),
+            PageTableOwner(self.as_subtree()).pt_complete(),
     {
         C::lemma_paging_consts_properties();
         C::lemma_page_table_config_constant_properties();
@@ -528,6 +530,7 @@ impl<'rcu, C: PageTableConfig> CursorOwner<'rcu, C> {
             self.as_page_table_owner().0.inv(),
             self.as_page_table_owner().0.level() == self.continuations[C::NR_LEVELS - 1].tree_level,
             self.as_page_table_owner().pt_inv(),
+            self.as_page_table_owner().pt_complete(),
     {
         C::lemma_paging_consts_properties();
         self.lemma_restore_to_level(C::NR_LEVELS);

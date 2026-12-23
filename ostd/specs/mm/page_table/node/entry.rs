@@ -22,6 +22,11 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
             r0.inv(),
             r1.inv(),
             r0.slots == r1.slots,
+            // The only edge that moves is the one minted for the new child.
+            r1.parentage_auth() == r0.parentage_auth(),
+            forall|p: Paddr|
+                p != new_child.meta_slot_paddr()->0 ==> (r0.parentage@.contains_key(p)
+                    == #[trigger] r1.parentage@.contains_key(p)),
             forall|i: int|
                 #![trigger r1.slot_owners[i]]
                 i != frame_to_index(new_child.meta_slot_paddr()->0) ==> {
@@ -44,10 +49,13 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
             entry.inv() && entry.meta_slot_paddr_neq(new_child) && entry.metaregion_sound(
                 r0,
             ) implies #[trigger] entry.metaregion_sound(r1) by {
-            let intermediate = r0.insert_slot_owner(
-                new_child.meta_slot_paddr()->0,
-                r1.slot_owners[idx],
-            );
+            // Carry the minted edge into the intermediate region too, so the
+            // slot change and the parentage change are each isolated to one
+            // step.
+            let intermediate = MetaRegionOwners {
+                parentage: r1.parentage,
+                ..r0.insert_slot_owner(new_child.meta_slot_paddr()->0, r1.slot_owners[idx])
+            };
             assert(intermediate.inv());
             entry.lemma_metaregion_sound_one_slot_changed(r0, intermediate, idx);
             entry.lemma_metaregion_sound_frame_paths_changed(intermediate, r1);
@@ -72,7 +80,8 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
         &&& parent_owner.level() == owner.parent_level
         &&& parent_owner.inv()
         &&& parent_owner.relate_guard(guard)
-        &&& owner.match_pte(parent_owner.children_perm.value()[self.idx as int], owner.parent_level)
+        &&& owner.match_pte(parent_owner.ptes()[self.idx as int], owner.parent_level)
+        &&& owner.slot_snapshot() == parent_owner.slot_view@[self.idx as int]
     }
 
     pub open spec fn metaregion_sound_preserved(
@@ -96,6 +105,23 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
         } else {
             true
         }
+    }
+
+    /// How replacing a child moves the region's parentage: the old child's
+    /// edge is retired, the new child's is minted, and no other node's
+    /// changes hands.
+    pub open spec fn parentage_replaced(
+        old_entry_owner: EntryOwner<C>,
+        new_entry_owner: EntryOwner<C>,
+        regions0: MetaRegionOwners,
+        regions1: MetaRegionOwners,
+    ) -> bool {
+        &&& regions1.parentage_auth() == regions0.parentage_auth()
+        &&& forall|p: Paddr|
+            #![trigger regions1.parentage@.contains_key(p)]
+            !(old_entry_owner.is_node() && p == old_entry_owner.meta_slot_paddr()->0) && !(
+            new_entry_owner.is_node() && p == new_entry_owner.meta_slot_paddr()->0)
+                ==> regions1.parentage@.contains_key(p) == regions0.parentage@.contains_key(p)
     }
 
     pub open spec fn metaregion_sound_neq_preserved(
@@ -191,13 +217,14 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
         parent_owner1: NodeOwner<C>,
     ) -> bool {
         &&& forall|i: int|
-            0 <= i < NR_ENTRIES ==> i != self.idx ==> parent_owner0.children_perm.value()[i]
-                == parent_owner1.children_perm.value()[i]
+            0 <= i < NR_ENTRIES ==> i != self.idx ==> parent_owner0.ptes()[i]
+                == parent_owner1.ptes()[i] && parent_owner0.slot_view@[i]
+                == parent_owner1.slot_view@[i]
         &&& parent_owner1.slot_index == parent_owner0.slot_index
         &&& parent_owner1.level() == parent_owner0.level()
         &&& parent_owner1.tree_level == parent_owner0.tree_level
-        &&& parent_owner1.meta_own.nr_children.id() == parent_owner0.meta_own.nr_children.id()
-        &&& parent_owner1.meta_own.stray == parent_owner0.meta_own.stray
+        &&& (parent_owner1.metadata == parent_owner0.metadata && parent_owner1.metadata_id
+            == parent_owner0.metadata_id)
     }
 }
 

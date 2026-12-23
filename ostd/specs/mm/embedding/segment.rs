@@ -92,6 +92,7 @@ pub axiom fn segment_from_unused_embedded(
         final(regions).inv(),
         // `slots` domain preserved (Design B re-parking).
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         // On success: each frame in range transitions to a Frame-usage,
         // rc=1, raw_count=1 SHARED slot.
         res is Some ==> forall|paddr: Paddr|
@@ -177,6 +178,7 @@ pub proof fn lemma_segment_drop_embedded(
     ensures
         final(regions).inv(),
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         // For each covered slot: `raw_count -= 1`; rc -= 1 or
         // transition to UNUSED (when pre rc == 1).
         forall|paddr: Paddr|
@@ -260,6 +262,7 @@ pub proof fn segment_next_embedded(
     ensures
         final(regions).inv(),
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         // At paddr: raw_count -= 1, rc unchanged, other fields preserved.
         {
             let idx = frame_to_index(paddr);
@@ -311,6 +314,7 @@ pub(super) proof fn from_unused_step(
     ensures
         final(regions).inv(),
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         res matches Some(e) ==> e.range == range,
         res is Some ==> forall|paddr: Paddr|
             #![trigger frame_to_index(paddr)]
@@ -373,6 +377,7 @@ pub(super) proof fn drop_step(
     ensures
         final(regions).inv(),
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         forall|paddr: Paddr|
             #![trigger frame_to_index(paddr)]
             (entry.range.start <= paddr < entry.range.end

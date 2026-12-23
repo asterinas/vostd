@@ -1897,6 +1897,7 @@ proof fn lemma_drop_segment_with_store_inv<'rcu>(
     ensures
         final(regions).inv(),
         final(regions).slots == old(regions).slots,
+        final(regions).parentage == old(regions).parentage,
         forall|paddr: Paddr|
             #![trigger frame_to_index(paddr)]
             (entry.range.start <= paddr < entry.range.end && paddr % PAGE_SIZE == 0) ==> {

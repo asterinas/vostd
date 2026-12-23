@@ -605,6 +605,24 @@ impl<T, const TOTAL: usize> CountResource<T, TOTAL> {
         joined.validate();
     }
 
+    /// Two pools cannot share a location.
+    ///
+    /// Each pool holds the authority for its location, and two authorities
+    /// never compose. Allocation does not promise a fresh [`Loc`], so this is
+    /// how a client learns that two separately allocated pools are distinct
+    /// cells.
+    pub proof fn lemma_distinct_authority(tracked &mut self, tracked other: &Self)
+        ensures
+            *final(self) == *old(self),
+            final(self).id() != other.id(),
+    {
+        use_type_invariant(&*self);
+        use_type_invariant(other);
+        if self.id() == other.id() {
+            let _ = self.r.validate_with_shared(&other.r);
+        }
+    }
+
     /// Borrows the resource while the associated storage slot is occupied.
     pub proof fn tracked_borrow(tracked &self) -> (tracked res: &T)
         requires

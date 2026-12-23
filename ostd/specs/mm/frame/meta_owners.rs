@@ -1,5 +1,12 @@
-use vstd::{atomic::*, cell::pcell_maybe_uninit, prelude::*};
+use vstd::{
+    atomic::*,
+    atomic_ghost::{AtomicInvariantPredicate, AtomicU8},
+    cell::{CellId, pcell_maybe_uninit},
+    prelude::*,
+    resource::{Loc, ghost_var::GhostVarAuth},
+};
 use vstd_extra::{
+    array_ptr,
     cast_ptr::{self, Repr},
     ghost_tree::TreePath,
     ownership::*,
@@ -7,7 +14,13 @@ use vstd_extra::{
     resource::ghost_resource::count_auth::{Count, CountResource},
 };
 
-use crate::specs::{arch::NR_ENTRIES, mm::frame::linked_list::linked_list_owners::StoredLink};
+use crate::specs::{
+    arch::{NR_ENTRIES, NR_LEVELS},
+    mm::{
+        frame::linked_list::linked_list_owners::StoredLink,
+        page_table::{node::PageMetaOwner, permissions::PtBundle},
+    },
+};
 
 use super::*;
 use crate::mm::{
@@ -21,6 +34,8 @@ use crate::mm::{
     },
     kspace::FRAME_METADATA_RANGE,
 };
+
+use crate::specs::mm::frame::frame_specs::FrameRawPerms;
 
 verus! {
 
@@ -39,11 +54,221 @@ pub ghost enum PageUsage {
     Kernel,
 }
 
+/// The raw representation of a node's PTEs, as recorded by the PTE-model
+/// ghost variable: one raw `usize` per entry (`PageTableEntryTrait::as_usize`),
+/// so that it does not depend on the `PageTableConfig`.
+pub type PteRaws = Seq<usize>;
+
+/// What one slot of a node owns, as a ghost snapshot: the counted metadata
+/// token of the child node its PTE points to, or the permission of the frame
+/// it maps (neither, for an absent or untracked entry). The node's lock bundle
+/// holds the authoritative half of a ghost variable recording one snapshot
+/// per slot ([`PtLockPayload::slot_auth`]); the page table tree holds the
+/// other half (`NodeOwner::slot_view`), so whoever holds the bundle can prove
+/// that the tree's view of the slots is current.
+pub ghost struct SlotSnapshot {
+    pub node: Option<FracMetadataPerm>,
+    pub frame: Option<FrameRawPerms>,
+}
+
+/// One [`SlotSnapshot`] per entry of a node.
+pub type SlotSnapshots = Seq<SlotSnapshot>;
+
+/// `perms` holds exactly the frame item permissions that `snaps` records.
+pub open spec fn frame_perms_match(snaps: SlotSnapshots, perms: Map<int, FrameRawPerms>) -> bool {
+    &&& forall|i: int| #[trigger]
+        perms.contains_key(i) ==> 0 <= i < snaps.len() && snaps[i].frame == Some(perms[i])
+    &&& forall|i: int|
+        0 <= i < snaps.len() && (#[trigger] snaps[i]).frame is Some ==> perms.contains_key(i)
+}
+
+/// `tokens` holds the child-node tokens that `snaps` records: one per
+/// slot whose snapshot has a `node`, and equal to it.
+pub open spec fn node_tokens_match(
+    snaps: SlotSnapshots,
+    tokens: Map<int, FracMetadataPerm>,
+) -> bool {
+    &&& forall|i: int| #[trigger]
+        tokens.contains_key(i) ==> 0 <= i < snaps.len() && snaps[i].node == Some(tokens[i])
+    &&& forall|i: int|
+        0 <= i < snaps.len() && (#[trigger] snaps[i]).node is Some ==> tokens.contains_key(i)
+}
+
+/// Number of entries among the first `n` of `s` that satisfy `f`.
+pub open spec fn count_where_upto(f: spec_fn(usize) -> bool, s: PteRaws, n: int) -> int
+    decreases n,
+{
+    if n <= 0 {
+        0
+    } else {
+        count_where_upto(f, s, n - 1) + if f(s[n - 1]) {
+            1int
+        } else {
+            0int
+        }
+    }
+}
+
+/// Number of entries of `s` that satisfy `f`.
+pub open spec fn count_where(f: spec_fn(usize) -> bool, s: PteRaws) -> int {
+    count_where_upto(f, s, s.len() as int)
+}
+
+/// The part of a page table node lock's constant that the node's parent does
+/// not see. Fixed when the node is created.
+///
+/// The predicate cannot mention the `PageTableConfig` (the stored metadata is
+/// not generic), so the config-specific interpretation of PTEs is carried here
+/// as ghost functions. [`PageTablePageMeta::lock_wf`] pins them down.
+///
+/// [`PageTablePageMeta::lock_wf`]: crate::mm::page_table::PageTablePageMeta::lock_wf
+pub ghost struct PtLockConsts {
+    /// The id of the node's `nr_children` cell.
+    pub nr_children_id: CellId,
+    /// The id of the node's `stray` cell.
+    pub stray_id: CellId,
+    /// The id of the node's PTE-model ghost variable.
+    pub pte_model_id: Loc,
+    /// The id of the node's slot-snapshot ghost variable.
+    pub slot_model_id: Loc,
+    /// The parentage authority of the page table this node belongs to.
+    pub parentage_auth: Loc,
+    /// The paging level of the node.
+    pub pt_level: PagingLevel,
+    /// Whether a PTE, given by its bytes, is present.
+    pub is_present: spec_fn(usize) -> bool,
+    /// The child page table node a PTE at the given level points to, if any.
+    pub child_of: spec_fn(usize, PagingLevel) -> Option<Paddr>,
+}
+
+/// The constant of a page table node lock, keyed by the node's physical
+/// address.
+///
+/// The notion of a Constant comes from the ghost Atomics,  AtomicU8<K, G, Pred>,  the K is the part
+/// that does not change. Here, it refers to the identities of everything inside the bundle, as opposed to the contents.
+/// The identities are fixed for the node's whole lifetime. The contents change whenever the lock holder writes.
+pub ghost struct PtLockConst {
+    /// The location of the bundle's unique token: which lock this node's
+    /// contents belong to.
+    pub loc: Loc,
+    /// The node's physical address.
+    pub key: Paddr,
+    /// Everything else fixed for the node's lifetime.
+    pub consts: PtLockConsts,
+}
+
+/// What a page table node lock holds while it is free, inside a
+/// [`PtBundle`]. It is handed to whoever acquires the lock.
+pub tracked struct PtLockPayload {
+    /// The physical address of the node.
+    pub ghost paddr: Paddr,
+    /// See [`PtLockConsts::pt_level`].
+    pub ghost pt_level: PagingLevel,
+    /// See [`PtLockConsts::is_present`].
+    pub ghost is_present: spec_fn(usize) -> bool,
+    /// See [`PtLockConsts::child_of`].
+    pub ghost child_of: spec_fn(usize, PagingLevel) -> Option<Paddr>,
+    /// The permissions for the `nr_children` and `stray` cells.
+    pub meta: PageMetaOwner,
+    /// Whether this node has been detached from its page table.
+    pub ghost stray: bool,
+    /// The authoritative half of the PTE model. The other half
+    /// (`NodeOwner::pte_view`) stays with the page table tree.
+    pub pte_auth: GhostVarAuth<PteRaws>,
+    /// The authoritative half of the slot snapshots. The other half
+    /// (`NodeOwner::slot_view`) stays with the page table tree.
+    pub slot_auth: GhostVarAuth<SlotSnapshots>,
+    /// The counted metadata tokens of the child nodes this node's PTEs point
+    /// to, by slot. Replacing a PTE moves its token, so only the lock holder
+    /// can.
+    pub node_tokens: Map<int, FracMetadataPerm>,
+    /// Where this node's parentage tickets ([`PtBundle::tickets`]) come from:
+    /// the paddr-keyed authority of the page table this node belongs to.
+    pub ghost parentage_auth: vstd::resource::Loc,
+    /// The item permissions of the tracked frames this node's PTEs map, by
+    /// slot. Mapping and unmapping move them, so only the lock holder can.
+    pub frame_perms: Map<int, FrameRawPerms>,
+    /// The permission for the node's PTE array, as raw values. Whoever holds
+    /// the lock may read and write the PTEs.
+    pub ptes: array_ptr::PointsTo<usize, NR_ENTRIES>,
+}
+
+impl PtLockPayload {
+    /// The node's physical address: the key its lock is filed under.
+    pub open spec fn key(self) -> Paddr {
+        self.paddr
+    }
+
+    pub open spec fn consts(self) -> PtLockConsts {
+        PtLockConsts {
+            nr_children_id: self.meta.nr_children.id(),
+            stray_id: self.meta.stray.id(),
+            pte_model_id: self.pte_auth.id(),
+            slot_model_id: self.slot_auth.id(),
+            parentage_auth: self.parentage_auth,
+            pt_level: self.pt_level,
+            is_present: self.is_present,
+            child_of: self.child_of,
+        }
+    }
+
+    /// The child page table node that PTE `i` points to, according to the PTE
+    /// model. Level-1 nodes have none.
+    pub open spec fn child_key(self, i: int) -> Option<Paddr> {
+        if self.pt_level <= 1 || !(0 <= i < self.pte_auth@.len()) {
+            None
+        } else {
+            (self.child_of)(self.pte_auth@[i], self.pt_level)
+        }
+    }
+
+    /// `pt_level` is a real paging level and `nr_children` counts the present
+    /// PTEs in the PTE model.
+    pub open spec fn inv(self) -> bool {
+        &&& self.meta.inv()
+        &&& 1 <= self.pt_level <= NR_LEVELS
+        &&& self.meta.nr_children.value() == count_where(self.is_present, self.pte_auth@)
+        &&& self.meta.stray.value() == self.stray
+        &&& self.ptes.wf()
+        &&& self.ptes.is_init_all()
+        &&& self.ptes.value() == self.pte_auth@
+        &&& self.slot_auth@.len() == NR_ENTRIES
+        &&& node_tokens_match(self.slot_auth@, self.node_tokens)
+        &&& frame_perms_match(self.slot_auth@, self.frame_perms)
+        &&& self.ptes.addr() == crate::mm::paddr_to_vaddr(self.paddr)
+    }
+}
+
+/// The invariant of the page table node lock (see [`PageTableLock`]).
+pub struct PtLockPred;
+
+impl AtomicInvariantPredicate<PtLockConst, u8, Option<PtBundle>> for PtLockPred {
+    /// When the lock is free (`0`), it stores the [`PtBundle`] whose identity
+    /// is the constant, and which can be unlocked. When it is held (`1`), the
+    /// bundle is with the lock holder. It says nothing about tickets: that is
+    /// [`tickets_match`](crate::specs::mm::page_table::permissions::tickets_match),
+    /// which only assembled trees owe.
+    open spec fn atomic_inv(k: PtLockConst, v: u8, g: Option<PtBundle>) -> bool {
+        match g {
+            None => v == 1,
+            Some(c) => {
+                &&& v == 0
+                &&& c.lock_const() == k
+                &&& c.inv_bundle()
+            },
+        }
+    }
+}
+
+/// The lock of a page table node. It carries the [`PtBundle`] of the node
+/// while unlocked.
+pub type PageTableLock = AtomicU8<PtLockConst, Option<PtBundle>, PtLockPred>;
+
 pub struct StoredPageTablePageMeta {
     pub nr_children: pcell_maybe_uninit::PCell<u16>,
     pub stray: pcell_maybe_uninit::PCell<bool>,
     pub level: PagingLevel,
-    pub lock: PAtomicU8,
+    pub lock: PageTableLock,
 }
 
 pub enum MetaSlotStorage {
