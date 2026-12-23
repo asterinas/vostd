@@ -48,6 +48,7 @@ static INFO: Once<BootInfo> = Once::new();
 /// The boot crate can choose either providing the raw RSDP physical address or
 /// providing the RSDT/XSDT physical address after parsing RSDP.
 /// This is because bootloaders differ in such behaviors.
+#[verus_verify]
 #[derive(Copy, Clone, Debug)]
 pub enum BootloaderAcpiArg {
     /// The bootloader does not provide one.

@@ -9,7 +9,7 @@ use vstd::{
     laws_eq::obeys_eq_spec_properties,
     prelude::*,
     std_specs::cmp::{OrdSpec, OrdSpecImpl, PartialEqSpecImpl, PartialOrdSpec, PartialOrdSpecImpl},
-    std_specs::iter::{IteratorSpec, filter_keep},
+    std_specs::iter::{IteratorSpec, filter_map_keep},
 };
 use vstd_extra::prelude::*;
 
@@ -249,25 +249,17 @@ impl MemoryRegion {
     /// # Panics
     ///
     /// This method will panic if the byte slice does not live in the linear mapping.
-    ///
-    /// # Verified Properties
-    ///
-    /// ## Safety
-    /// - The function does not panic when its preconditions hold.
-    ///
-    /// ## Preconditions
-    /// - The slice's base lies in the linear mapping, below `VMALLOC_BASE_VADDR`.
-    /// - The translated physical end is at most `usize::MAX`.
-    #[verus_spec(
-        requires
-            LINEAR_MAPPING_BASE_VADDR <= (bytes.as_ptr() as usize) < VMALLOC_BASE_VADDR,
-            (bytes.as_ptr() as usize) - LINEAR_MAPPING_BASE_VADDR + bytes.len() <= usize::MAX,
-        returns
-            Self::new((bytes.as_ptr() as usize - LINEAR_MAPPING_BASE_VADDR) as usize,
-                bytes.len(), MemoryRegionType::Reclaimable),
+    #[verus_spec(ret =>
+        ensures
+            ret.base() + LINEAR_MAPPING_BASE_VADDR < VMALLOC_BASE_VADDR,
+            ret.len() == bytes.len(),
+            ret.typ() == MemoryRegionType::Reclaimable,
     )]
     pub fn module(bytes: &[u8]) -> Self {
         let vaddr = bytes.as_ptr() as Vaddr;
+        proof! {
+            assume(LINEAR_MAPPING_BASE_VADDR <= vaddr < VMALLOC_BASE_VADDR);
+        }
         assert!(crate::mm::kspace::LINEAR_MAPPING_VADDR_RANGE.contains(&vaddr));
 
         Self {
@@ -667,17 +659,9 @@ impl<const LEN: usize> MemoryRegionArray<LEN> {
         )]
         while cur_right < max_addr {
             /* Verus needs non-generic helpers for these iterator closures.
-             * `FilterMap` lacks a model; use filter + map, relying on base <= end.
-             * TODO: Restore filter_map when vstd includes the model from
-             * https://github.com/verus-lang/verus/pull/2728.
              * Origin Rust: let typ = self.iter()
              *     .filter(|region| (region.base()..region.end()).contains(&cur_right))
              *     .map(|region| region.typ()).min().unwrap_or(MemoryRegionType::Unknown);
-             * let right = self.iter().filter_map(|region| {
-             *     if region.base() > cur_right { Some(region.base()) }
-             *     else if region.end() > cur_right { Some(region.end()) }
-             *     else { None }
-             * }).min().unwrap();
              */
             let typ = most_restrictive_type(&self, cur_right).unwrap_or(MemoryRegionType::Unknown);
             let right = next_region_boundary(&self, cur_right).unwrap();
@@ -949,66 +933,56 @@ fn next_region_boundary(regions: &[MemoryRegion], cur_right: usize) -> Option<us
     proof_decl! { let ghost source = regions@; }
     let regions = regions.iter();
     proof_decl! { let ghost regions_model = regions; }
-    let keep_future = #[verus_spec(keep: bool =>
+    let next_boundary = #[verus_spec(bound =>
         ensures
-            keep == (region.end() > cur_right),
             region.base() <= region.end(),
+            bound == if region.base() > cur_right {
+                Some(region.base())
+            } else if region.end() > cur_right {
+                Some(region.end())
+            } else {
+                None
+            },
     )]
-    move |region: &&MemoryRegion| {
-        proof! { use_type_invariant(*region); }
-        region.end() > cur_right
-    };
-    let future = regions.filter(keep_future);
-    proof_decl! { let ghost future_model = future; }
-    let next_boundary = #[verus_spec(bound: usize =>
-        ensures bound == if region.base() > cur_right { region.base() } else { region.end() },
-    )]
-    move |region: &MemoryRegion| {
+    move |region: &MemoryRegion| -> Option<usize> {
+        proof! { use_type_invariant(region); }
         if region.base() > cur_right {
-            region.base()
+            Some(region.base())
+        } else if region.end() > cur_right {
+            Some(region.end())
         } else {
-            region.end()
+            None
         }
     };
-    let boundaries = future.map(next_boundary);
+    let boundaries = regions.filter_map(next_boundary);
     proof_decl! { let ghost boundaries_model = boundaries; }
     let right = boundaries.min();
     proof! {
         axiom_iterator_min_postcondition(boundaries_model, right);
-        assert forall|k: int| 0 <= k < future_model.remaining().len()
-            implies #[trigger] IteratorSpec::produces(&future_model)[k] by {
-            assert(boundaries_model.produces()[k]);
-        }
         assert forall|j: int| #![trigger source[j]] 0 <= j < source.len() implies {
             &&& (source[j].base > cur_right ==> (right matches Some(bound) && bound <= source[j].base))
             &&& (source[j].end() > cur_right ==> (right matches Some(bound) && bound <= source[j].end()))
         } by {
-            if filter_keep(future_model)[j] {
-                let keep = |idx: int| filter_keep(future_model)[idx];
+            if filter_map_keep(boundaries_model)[j] {
+                let keep = |idx: int| filter_map_keep(boundaries_model)[idx];
                 let k = regions_model.remaining()[..j].filter_index(keep).len() as int;
                 lemma_filter_index_take_len_lt(regions_model.remaining(), keep, j);
-            }
-            if source[j].end() > cur_right {
-                assert(future_model.remaining().contains(source.as_ref()[j]));
-                let k = choose|k: int| 0 <= k < future_model.remaining().len()
-                    && future_model.remaining()[k] == source.as_ref()[j];
-                assert(boundaries_model.remaining()[k] == if source[j].base > cur_right {
-                    source[j].base
-                } else {
-                    source[j].end()
-                });
+                assert(boundaries_model.produces()[k]);
             }
         }
     }
     right
 }
 
-#[cfg(ktest)]
+/* #[cfg(ktest)] */
 mod test {
-    use super::*;
-    use crate::prelude::ktest;
+    use vstd::set_lib::lemma_len_union;
 
-    #[ktest]
+    use super::*;
+    /* use crate::prelude::ktest; */
+
+    /* #[ktest] */
+    #[verus_verify]
     fn sort_full_non_overlapping() {
         let mut regions = MemoryRegionArray::<64>::new();
         // Regions that can be combined.
@@ -1050,7 +1024,70 @@ mod test {
             ))
             .unwrap();
 
+        proof_decl! { let ghost source = regions.aligned_regions(); }
+        proof! {
+            let aligned = seq![
+                MemoryRegion::new(0, PAGE_SIZE, MemoryRegionType::Usable),
+                MemoryRegion::new(PAGE_SIZE, PAGE_SIZE, MemoryRegionType::Usable),
+                MemoryRegion::new(
+                    (PAGE_SIZE * 2) as usize,
+                    (PAGE_SIZE * 5) as usize,
+                    MemoryRegionType::Usable,
+                ),
+                MemoryRegion::new((PAGE_SIZE * 3) as usize, PAGE_SIZE, MemoryRegionType::BadMemory),
+                MemoryRegion::new(
+                    (PAGE_SIZE * 9) as usize,
+                    (PAGE_SIZE * 2) as usize,
+                    MemoryRegionType::Usable,
+                ),
+            ];
+            assert(regions@.map_values(|region: MemoryRegion| region.aligned_region()) =~= aligned);
+            assert(aligned.filter(|region: MemoryRegion| region.len() > 0) == aligned) by {
+                reveal_with_fuel(Seq::filter, 6);
+            };
+            let starts = source.map_values(|region: MemoryRegion| region.base() as int);
+            let ends = source.map_values(|region: MemoryRegion| region.base() + region.len());
+            starts.lemma_cardinality_of_set();
+            ends.lemma_cardinality_of_set();
+            lemma_len_union(starts.to_set(), ends.to_set());
+        }
         let regions = regions.into_non_overlapping();
+        proof! {
+            let output = regions@;
+            let end = 11 * PAGE_SIZE;
+            let expected_type = |addr: int|
+                if 3 * PAGE_SIZE <= addr < 4 * PAGE_SIZE {
+                    MemoryRegionType::BadMemory
+                } else if 7 * PAGE_SIZE <= addr < 9 * PAGE_SIZE {
+                    MemoryRegionType::Unknown
+                } else {
+                    MemoryRegionType::Usable
+                };
+            assert forall|addr: int, typ: MemoryRegionType|
+                0 <= addr < end && #[trigger] selected_type(source, addr, typ) implies typ
+                == expected_type(addr) by {
+                reveal(selected_type);
+                if !(7 * PAGE_SIZE <= addr < 9 * PAGE_SIZE) {
+                    let covering = if addr < PAGE_SIZE {
+                        0int
+                    } else if addr < 2 * PAGE_SIZE {
+                        1int
+                    } else if addr < 7 * PAGE_SIZE {
+                        2int
+                    } else {
+                        4int
+                    };
+                    let covers = |region: MemoryRegion|
+                        region.base() <= addr < region.base() + region.len();
+                    assert(covers(source[covering]));
+                }
+            };
+            lemma_expected_run(output, source, expected_type, 0, 0, 3 * PAGE_SIZE);
+            lemma_expected_run(output, source, expected_type, 1, 3 * PAGE_SIZE, 4 * PAGE_SIZE);
+            lemma_expected_run(output, source, expected_type, 2, 4 * PAGE_SIZE, 7 * PAGE_SIZE);
+            lemma_expected_run(output, source, expected_type, 3, 7 * PAGE_SIZE, 9 * PAGE_SIZE);
+            lemma_expected_run(output, source, expected_type, 4, 9 * PAGE_SIZE, end);
+        }
 
         assert_eq!(regions.count, 5);
         assert_eq!(regions[0].base(), 0);
@@ -1074,7 +1111,8 @@ mod test {
         assert_eq!(regions[4].typ(), MemoryRegionType::Usable);
     }
 
-    #[ktest]
+    /* #[ktest] */
+    #[verus_verify]
     fn into_non_overlapping_drops_usable_subpage_regions() {
         let mut regions = MemoryRegionArray::<64>::new();
         let bases = [
@@ -1082,7 +1120,25 @@ mod test {
             100 * PAGE_SIZE + 123, // unaligned
         ];
         let subpage_lens = [0, PAGE_SIZE / 2, PAGE_SIZE - 1];
+
+        #[verus_spec(base_iter =>
+            invariant
+                base_iter.seq().len() == 2,
+                base_iter.seq().all(|base: usize| base == 100 * PAGE_SIZE || base == 100 * PAGE_SIZE + 123),
+                subpage_lens@.all(|len: usize| len < PAGE_SIZE),
+                regions@.len() == base_iter.index() * subpage_lens@.len(),
+                regions@.all(EMPTY_USABLE),
+        )]
         for base in bases {
+            #[verus_spec(len_iter =>
+                invariant
+                    len_iter.seq().len() == subpage_lens@.len(),
+                    len_iter.seq().all(|len: usize| len < PAGE_SIZE),
+                    0 <= base_iter.index() < 2,
+                    base == 100 * PAGE_SIZE || base == 100 * PAGE_SIZE + 123,
+                    regions@.len() == base_iter.index() * subpage_lens@.len() + len_iter.index(),
+                    regions@.all(EMPTY_USABLE),
+            )]
             for len in subpage_lens {
                 regions
                     .push(MemoryRegion::new(base, len, MemoryRegionType::Usable))
@@ -1090,7 +1146,86 @@ mod test {
             }
         }
         // `into_non_overlapping` drops usable regions whose lengths are smaller than a page.
+        proof! {
+            let aligned = regions@.map_values(|region: MemoryRegion| region.aligned_region());
+            aligned.lemma_all_neg_filter_empty(|region: MemoryRegion| region.len() > 0);
+            let boundaries = region_boundaries(regions.aligned_regions());
+            assert(boundaries =~= Set::<int>::empty());
+        }
         let regions = regions.into_non_overlapping();
         assert!(regions.is_empty());
     }
+
+    verus! {
+
+spec const EMPTY_USABLE: spec_fn(MemoryRegion) -> bool = |region: MemoryRegion|
+    region.typ() == MemoryRegionType::Usable && region.base() <= usize::MAX - (PAGE_SIZE - 1)
+        && region.aligned_region().len() == 0;
+
+proof fn lemma_expected_run(
+    output: Seq<MemoryRegion>,
+    input: Seq<MemoryRegion>,
+    expected_type: spec_fn(int) -> MemoryRegionType,
+    index: int,
+    start: int,
+    end: int,
+)
+    requires
+        is_partition(output),
+        preserves_types(output, input),
+        coalesced(output),
+        0 <= index < output.len(),
+        output[index].base() == start,
+        start < end <= output.last().end(),
+        forall|addr: int, typ: MemoryRegionType|
+            start <= addr <= end && addr < output.last().end() && #[trigger] selected_type(
+                input,
+                addr,
+                typ,
+            ) ==> typ == expected_type(addr),
+        forall|addr: int|
+            start <= addr < end ==> #[trigger] expected_type(addr) == expected_type(start),
+        end < output.last().end() ==> expected_type(end) != expected_type(start),
+    ensures
+        output[index].typ() == expected_type(start),
+        output[index].end() == end,
+        output[index].len() == end - start,
+        end < output.last().end() ==> index + 1 < output.len() && output[index + 1].base() == end,
+        end == output.last().end() ==> index + 1 == output.len(),
+{
+    reveal(coalesced);
+    let region = output[index];
+    assert(region.aligned(PAGE_SIZE as int));
+    let actual_end = region.base() + region.len();
+    assert(selected_type(input, start, region.typ()));
+    if actual_end > end {
+        assert(selected_type(input, end, region.typ()));
+    } else if actual_end < end {
+        let next = output[index + 1];
+        assert(next.aligned(PAGE_SIZE as int));
+        assert(selected_type(input, actual_end, next.typ()));
+    }
+    if end < output.last().end() {
+        assert(output[index + 1].aligned(PAGE_SIZE as int));
+    } else if index + 1 < output.len() {
+        lemma_partition_end_bound(output, index + 1);
+        assert(output[index + 1].aligned(PAGE_SIZE as int));
+    }
+}
+
+proof fn lemma_partition_end_bound(output: Seq<MemoryRegion>, index: int)
+    requires
+        is_partition(output),
+        0 <= index < output.len(),
+    ensures
+        output[index].end() <= output.last().end(),
+    decreases output.len() - index,
+{
+    if index + 1 < output.len() {
+        lemma_partition_end_bound(output, index + 1);
+        assert(output[index + 1].aligned(PAGE_SIZE as int));
+    }
+}
+
+} // verus!
 }

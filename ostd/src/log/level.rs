@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Log level and level filter types.
-use core::cmp::Ordering;
 use vstd::{
     prelude::*,
-    std_specs::cmp::{OrdSpec, OrdSpecImpl, PartialOrdSpec, PartialOrdSpecImpl},
+    std_specs::cmp::{OrdSpec, OrdSpecImpl, PartialEqSpecImpl, PartialOrdSpec, PartialOrdSpecImpl},
 };
+
+use core::cmp::Ordering;
 
 use core::fmt;
 
@@ -139,10 +140,20 @@ pub enum LevelFilter {
     Debug = 8,
 }
 
-// Rust derives PartialOrd for these fieldless enums by comparing their discriminants.
-macro_rules! impl_level_ord_specs {
+// Rust derives equality and ordering for these fieldless enums from their discriminants.
+macro_rules! impl_level_cmp_specs {
     ($ty:ty) => {
         verus! {
+            impl PartialEqSpecImpl for $ty {
+                open spec fn obeys_eq_spec() -> bool {
+                    true
+                }
+
+                open spec fn eq_spec(&self, other: &Self) -> bool {
+                    *self == *other
+                }
+            }
+
             impl OrdSpecImpl for $ty {
                 open spec fn obeys_cmp_spec() -> bool {
                     true
@@ -166,8 +177,8 @@ macro_rules! impl_level_ord_specs {
     };
 }
 
-impl_level_ord_specs!(Level);
-impl_level_ord_specs!(LevelFilter);
+impl_level_cmp_specs!(Level);
+impl_level_cmp_specs!(LevelFilter);
 
 #[verus_verify]
 impl LevelFilter {
@@ -214,12 +225,13 @@ impl LevelFilter {
     }
 }
 
-#[cfg(ktest)]
+// #[cfg(ktest)]
 mod test {
     use super::*;
-    use crate::prelude::*;
+    // use crate::prelude::*;
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn level_ordering() {
         assert!(Level::Emerg < Level::Alert);
         assert!(Level::Alert < Level::Crit);
@@ -230,7 +242,8 @@ mod test {
         assert!(Level::Info < Level::Debug);
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn level_filter_enabled() {
         assert!(!LevelFilter::Off.is_enabled(Level::Emerg));
         assert!(LevelFilter::Emerg.is_enabled(Level::Emerg));
@@ -241,14 +254,16 @@ mod test {
         assert!(LevelFilter::Debug.is_enabled(Level::Debug));
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn level_from_u8_clamping() {
         assert_eq!(Level::from_u8(0), Level::Emerg);
         assert_eq!(Level::from_u8(7), Level::Debug);
         assert_eq!(Level::from_u8(255), Level::Debug);
     }
 
-    #[ktest]
+    // #[ktest]
+    #[verus_spec]
     fn level_filter_from_level() {
         assert_eq!(LevelFilter::from_level(Level::Error), LevelFilter::Error);
         assert_eq!(LevelFilter::from_level(Level::Debug), LevelFilter::Debug);

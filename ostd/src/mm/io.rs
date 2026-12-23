@@ -41,9 +41,7 @@
 use vstd::{arithmetic::power2::is_pow2, math::min, prelude::*};
 use vstd_extra::ownership::Inv;
 
-pub use crate::specs::mm::io::{
-    VmIoMemView, VmIoOwner, axiom_kernel_mem_view, axiom_slice_in_kernel,
-};
+pub use crate::specs::mm::io::{VmIoMemView, VmIoOwner, axiom_kernel_mem_view};
 use crate::specs::mm::virt_mem::{MemView, VirtPtr};
 
 use crate::arch::mm::{__memcpy_fallible, __memset_fallible};
@@ -1139,11 +1137,6 @@ impl<'a> VmReader<'a, Fallible> {
     /// If the memory read failed, this method will return `Err`
     /// and the current reader's cursor remains pointing to
     /// the original starting position.
-    ///
-    /// The destination buffer is allocated fresh inside this function. The
-    /// kernel-space precondition for the resulting `VmWriter` is discharged
-    /// via [`axiom_slice_in_kernel`] — the natural trust boundary where a
-    /// native Rust slice meets the tracked-memory model.
     #[verus_spec(r =>
         requires
             old(self).inv(),
@@ -1170,9 +1163,6 @@ impl<'a> VmReader<'a, Fallible> {
         let ptr = {
             let slice: &[u8] = buf.as_slice();
             let ptr = slice.as_virt_ptr();
-            proof {
-                axiom_slice_in_kernel(slice);
-            }
             ptr
         };
         proof_decl! {
@@ -2005,14 +1995,10 @@ impl AsVirtPtr for [u8] {
             r.inv(),
             r.range@.start == r.vaddr,
             r.range@.end - r.range@.start == self.len(),
-            r.vaddr == ::vstd_extra::external::slice::as_ptr_spec(self) as usize,
     )]
     fn as_virt_ptr(&self) -> VirtPtr {
         let addr = self.as_ptr() as usize;
         let len = self.len();
-        proof {
-            ::vstd_extra::external::slice::axiom_slice_addr_no_overflow(self);
-        }
         let ghost range: Range<usize> = addr..(addr + len) as usize;
         VirtPtr { vaddr: addr, range: Ghost(range) }
     }
@@ -2030,11 +2016,6 @@ impl<'a> From<&'a mut [u8]> for VmWriter<'a, Infallible> {
 #[verus_verify]
 impl<'a> VmWriter<'a, Infallible> {
     /// Constructs a [`VmWriter<'a, Infallible>`] from a mutable byte slice.
-    ///
-    /// The slice's address establishes the writer's cursor range; the kernel-space
-    /// trust ([`axiom_slice_in_kernel`] + [`axiom_kernel_mem_view`] via
-    /// [`Self::from_kernel_space`]) supplies the tracked [`VmIoOwner`] with its
-    /// `WriteView`. Callers receive the owner via `proof_with!`.
     ///
     /// # Safety
     ///
@@ -2061,11 +2042,16 @@ impl<'a> VmWriter<'a, Infallible> {
         //   from a mutable reference that outlives the lifetime `'a`.
         // - The type, i.e., the `u8` slice, is plain-old-data.
         let shared: &[u8] = &*slice;
-        proof {
-            axiom_slice_in_kernel(shared);
-        }
         let ptr = shared.as_virt_ptr();
         let len = shared.len();
+        proof {
+            // We assume nonempty buffers passed here reside in kernel space. Callers receive
+            // the tracked [`VmIoOwner`] with its `WriteView` via `proof_with!`.
+            assume(len != 0 ==> {
+                &&& KERNEL_BASE_VADDR <= ptr.vaddr
+                &&& ptr.vaddr + len <= KERNEL_END_VADDR
+            });
+        }
         proof_decl! {
             let tracked mut owner_inner: VmIoOwner;
         }
@@ -2091,11 +2077,6 @@ impl<'a> From<&'a [u8]> for VmReader<'a, Infallible> {
 impl<'a> VmReader<'a, Infallible> {
     /// Constructs a [`VmReader<'a, Infallible>`] from a shared byte slice.
     ///
-    /// The slice's address establishes the reader's cursor range; the kernel-space
-    /// trust ([`axiom_slice_in_kernel`] + [`axiom_kernel_mem_view`] via
-    /// [`Self::from_kernel_space`]) supplies the tracked [`VmIoOwner`] with its
-    /// initialized `ReadView`. Callers receive the owner via `proof_with!`.
-    ///
     /// # Safety
     ///
     /// The slice's memory must be valid for reads during `'a` — guaranteed by
@@ -2119,11 +2100,16 @@ impl<'a> VmReader<'a, Infallible> {
         // - The validity requirements for read accesses are met because the pointer is converted
         //   from a shared reference that outlives the lifetime `'a`.
         // - The type, i.e., the `u8` slice, is plain-old-data.
-        proof {
-            axiom_slice_in_kernel(slice);
-        }
         let ptr = slice.as_virt_ptr();
         let len = slice.len();
+        proof {
+            // We assume nonempty buffers passed here reside in kernel space. Callers receive
+            // the tracked [`VmIoOwner`] with its initialized `ReadView` via `proof_with!`.
+            assume(len != 0 ==> {
+                &&& KERNEL_BASE_VADDR <= ptr.vaddr
+                &&& ptr.vaddr + len <= KERNEL_END_VADDR
+            });
+        }
         proof_decl! {
             let tracked mut owner_inner: VmIoOwner;
         }
@@ -2274,7 +2260,8 @@ pub trait PodOnce: Pod {
 #[cfg(any(
     target_arch = "x86_64",
     target_arch = "riscv64",
-    target_arch = "loongarch64"
+    target_arch = "loongarch64",
+    target_arch = "aarch64"
 ))]
 mod pod_once_impls {
     use super::PodOnce;
