@@ -279,7 +279,10 @@ pub(crate) const fn nr_base_per_page<C: PagingConstsTrait>(level: PagingLevel) -
 }
 
 /// Checks if the given address is page-aligned.
-pub const fn is_page_aligned(p: usize) -> bool {
+pub const fn is_page_aligned(p: usize) -> bool
+    returns
+        (p & ((PAGE_SIZE - 1) as usize)) == 0,
+{
     (p & (PAGE_SIZE - 1)) == 0
 }
 
