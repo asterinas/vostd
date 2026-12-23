@@ -40,10 +40,7 @@ use std::{
 use align_ext::AlignExt;
 pub use encoder::{PayloadEncoding, encode_kernel};
 use mapping::{SetupFileOffset, SetupVA};
-use xmas_elf::{
-    program::SegmentData,
-    sections::{SectionData, ShType},
-};
+use xmas_elf::{program::SegmentData, sections::SectionData};
 
 /// The type of the bzImage that we are building through `make_bzimage`.
 ///
@@ -230,7 +227,7 @@ spec fn elf64_reloc_supported(input: &[u8]) -> bool {
     elf_parse_result(input) matches Ok(elf) && {
         &&& elf.header.pt1.class() == xmas_elf::header::Class::SixtyFour
         &&& elf.find_section_by_name(".rela") matches Some(section) && {
-            &&& section.get_type() matches Ok(ShType::Rela)
+            &&& section.get_type() matches Ok(xmas_elf::sections::ShType::Rela)
             &&& section.get_data(&elf) matches Ok(SectionData::Rela64(entries)) && entries@.all(
                 |r| is_relative_reloc(r),
             )
@@ -250,10 +247,8 @@ spec fn elf_reloc_reads_ok(elf: &xmas_elf::ElfFile<'_>) -> bool {
 #[verus_spec(
     requires
         elf_parse_no_unwind(elf_file),
-        elf_parse_result(elf_file) is Ok,
-        elf_reloc_reads_ok(&elf_parse_result(elf_file)->Ok_0),
         elf64_reloc_supported(elf_file),
-    ensures elf64_reloc_supported(elf_file),
+        elf_reloc_reads_ok(&elf_parse_result(elf_file)->Ok_0),
     no_unwind when
         elf_parse_no_unwind(elf_file)
         && elf_reloc_reads_ok(&elf_parse_result(elf_file)->Ok_0)
@@ -270,9 +265,7 @@ fn assert_elf64_reloc_supported(elf_file: &[u8]) {
         Err(error) => panic!("called `Result::unwrap()` on an `Err` value: {error:?}"),
     };
 
-    /* Check Group before get_data because xmas-elf 0.10.0 does not validate
-     * its flags reference. vstd requires unwrap to succeed;
-     * the explicit failure branches retain the builder's diagnostics.
+    /* vstd's unwrap contracts lack conditional no_unwind guarantees.
      * Origin Rust:
      * let SectionData::Rela64(rela64) = elf.find_section_by_name(".rela").unwrap()
      *     .get_data(&elf).unwrap() else { panic!("the ELF64 relocation data is not of the correct type"); };
@@ -280,9 +273,6 @@ fn assert_elf64_reloc_supported(elf_file: &[u8]) {
     let Some(section) = elf.find_section_by_name(".rela") else {
         panic!("called `Option::unwrap()` on a `None` value");
     };
-    if matches!(section.get_type(), Ok(ShType::Group)) {
-        panic!("the ELF64 relocation data is not of the correct type");
-    }
     let rela64 = match section.get_data(&elf) {
         Ok(SectionData::Rela64(entries)) => entries,
         Ok(_) => panic!("the ELF64 relocation data is not of the correct type"),

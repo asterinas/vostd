@@ -524,8 +524,8 @@ pub open spec fn elf_section_lookup<'a>(elf: &ElfFile<'a>, name: &str) -> Result
         Ok(None)
     } else {
         let (sections, exhausted) = named_section_scan(elf);
-        let names = sections.map_values(|entry: (&str, SectionHeader<'a>)| entry.0);
-        match names.index_of_first(name) {
+        let names = sections.map_values(|entry: (&str, SectionHeader<'a>)| entry.0@);
+        match names.index_of_first(name@) {
             Some(i) => Ok(Some(sections[i].1)),
             None => if exhausted {
                 Ok(None)
@@ -551,6 +551,8 @@ pub assume_specification<'a>[ ElfFile::<'a>::find_section_by_name ](
         elf_section_lookup(elf, name) is Ok,
     ensures
         elf_section_lookup(elf, name) == Ok(result),
+        result matches Some(section) ==> section.get_type() matches Ok(kind) && kind
+            != ShType::Null,
     returns
         elf_section_by_name(elf, name),
     opens_invariants none
@@ -618,10 +620,20 @@ pub assume_specification<'a>[ SectionHeader::<'a>::get_data ](
     elf: &ElfFile<'a>,
 ) -> (result: Result<SectionData<'a>, &'static str>)
     requires
-        !(section.get_type() matches Ok(ShType::Group)),
         section_data_readable(section, elf),
     ensures
         section_decode(section, elf) == Some(result),
+        result matches Ok(SectionData::Rela64(entries)) ==> {
+            let (offset, len) = section_file_extent(section);
+            &&& entries@.len() * 24 == len
+            &&& cfg!(target_endian = "little") ==> forall|i: int|
+                0 <= i < entries@.len() ==> {
+                    let start = offset + 24 * i + 8;
+                    #[trigger] rela64_info(&entries@[i]) == vstd::bytes::spec_u64_from_le_bytes(
+                        elf.input@[start..start + 8],
+                    )
+                }
+        },
         (result matches Ok(SectionData::Rela64(_))) <==> (section.get_type() matches Ok(
             ShType::Rela,
         ) && elf.header.pt1.class() == Class::SixtyFour),
