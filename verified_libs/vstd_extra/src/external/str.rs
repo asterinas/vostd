@@ -12,6 +12,7 @@
 use alloc::string::String;
 use vstd::{
     prelude::*,
+    seq_lib::lemma_seq_concat_contains_all_elements,
     string::StringSliceAdditionalSpecFns,
     utf8::{
         decode_utf8, encode_scalar, encode_utf8, encode_utf8_decode_utf8, encode_utf8_first_scalar,
@@ -111,46 +112,13 @@ pub proof fn lemma_encode_utf8_contains_ascii(chars: Seq<char>, c: char)
         let hs = encode_scalar(h);
         let rs = encode_utf8(rest);
         encode_utf8_first_scalar(chars);
-        assert(encode_utf8(chars) == hs + rs);
         lemma_encode_utf8_contains_ascii(rest, c);
         if has_width_1_encoding(h) {
-            let s1 = seq![head];
-            assert(is_ascii_chars(s1));
-            is_ascii_chars_encode_utf8(s1);
-            assert(s1.drop_first() == Seq::<char>::empty());
-            assert(hs == seq![head as u8]);
-            if head == c {
-                assert(encode_utf8(chars)[0] == c as u8);
-            }
-            if encode_utf8(chars)[0] == c as u8 {
-                assert(head == c);
-            }
-        } else {
-            assert forall|k: int| 0 <= k < hs.len() implies hs[k] >= 0x80 by {
-                assert(hs[k] == encode_utf8(chars)[k]);
-            };
+            is_ascii_chars_encode_utf8(seq![head]);
         }
-        if exists|i: int| 0 <= i < encode_utf8(chars).len() && encode_utf8(chars)[i] == c as u8 {
-            let i = choose|i: int|
-                0 <= i < encode_utf8(chars).len() && encode_utf8(chars)[i] == c as u8;
-            if i < hs.len() {
-                assert(chars[0] == c);
-            } else {
-                assert(rs[i - hs.len()] == c as u8);
-                let j = choose|j: int| 0 <= j < rest.len() && rest[j] == c;
-                assert(chars[j + 1] == c);
-            }
-        }
-        if chars.contains(c) {
-            let j = choose|j: int| 0 <= j < chars.len() && chars[j] == c;
-            if j == 0 {
-                assert(encode_utf8(chars)[0] == c as u8);
-            } else {
-                assert(rest[j - 1] == c);
-                let i = choose|i: int| 0 <= i < rs.len() && rs[i] == c as u8;
-                assert(encode_utf8(chars)[hs.len() + i] == c as u8);
-            }
-        }
+        assert(chars == seq![head] + rest);
+        lemma_seq_concat_contains_all_elements(hs, rs, c as u8);
+        lemma_seq_concat_contains_all_elements(seq![head], rest, c);
     }
 }
 

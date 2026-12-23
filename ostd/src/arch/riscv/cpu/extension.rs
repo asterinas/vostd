@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! RISC-V ISA extensions.
-use bitflags::bitflags;
 use vstd::{
     prelude::*,
     seq_lib::lemma_seq_contains_after_push,
@@ -17,6 +16,8 @@ use vstd_extra::external::{
         lemma_str_bytes_eq_iff_view_eq,
     },
 };
+
+use bitflags::bitflags;
 
 /*use spin::Once;
 
@@ -298,7 +299,6 @@ fn parse_isa_string(isa: &fdt::node::NodeProperty) -> IsaExtensions {
             lemma_extension_table_wf();
         }
         proof_decl! {
-            let ghost prev_bits = extensions.bits();
             let ghost found: Option<&ExtensionData>;
         }
         if let Some(ext_data) = EXTENSION_TABLE.iter().find(
@@ -320,7 +320,45 @@ fn parse_isa_string(isa: &fdt::node::NodeProperty) -> IsaExtensions {
             }
         }
         proof! {
-            lemma_first_char_step(first_part@, it.index(), ch, found, prev_bits, extensions.bits());
+            let chars = first_part@;
+            let k = it.index();
+            let items = extension_table().as_ref();
+            let n = extension_table().len() as int;
+            let pred_old = |e: ExtensionData|
+                e.name.spec_bytes().len() == 1 && e.name@.len() == 1 && chars[..k].contains(e.name@[0]);
+            let pred_new = |e: ExtensionData|
+                e.name.spec_bytes().len() == 1 && e.name@.len() == 1 && chars[..k + 1].contains(e.name@[0]);
+            assert(chars[..k + 1] == chars[..k].push(ch));
+            assert forall|c: char| #[trigger]
+                chars[..k + 1].contains(c) <==> (chars[..k].contains(c) || c == ch) by {
+                lemma_seq_contains_after_push(chars[..k], ch, c);
+            };
+            if let Some(ext_data) = found {
+                let idx = choose|idx: int| 0 <= idx < items.len() && items[idx] == ext_data;
+                assert(extension_table()[idx] == *ext_data);
+                lemma_single_byte_str(extension_table()[idx].name);
+                assert forall|j: int| 0 <= j < n && j != idx implies pred_new(extension_table()[j])
+                    == pred_old(extension_table()[j]) by {
+                    let e = extension_table()[j];
+                    if e.name.spec_bytes().len() == 1 {
+                        lemma_single_byte_str(e.name);
+                        if e.name@[0] == ch {
+                            assert(e.name@ == extension_table()[idx].name@);
+                        }
+                    }
+                };
+                lemma_bits_for_add_one(pred_old, pred_new, idx, n);
+            } else {
+                assert forall|j: int| 0 <= j < n implies pred_new(extension_table()[j]) == pred_old(
+                    extension_table()[j],
+                ) by {
+                    let e = extension_table()[j];
+                    if e.name.spec_bytes().len() == 1 && e.name@.len() == 1 && e.name@[0] == ch {
+                        assert(items[j] == &extension_table()[j]);
+                    }
+                };
+                lemma_bits_for_ext(pred_old, pred_new, n);
+            }
         }
     }
 
@@ -963,88 +1001,6 @@ proof fn lemma_prefix_matches_slice(bytes: Seq<u8>, prefix: Seq<u8>)
         } else if forall|i: int| 0 <= i < prefix.len() ==> #[trigger] prefix[i] == bytes[i] {
             assert(prefix == bytes[..prefix.len()]);
         }
-    }
-}
-
-proof fn lemma_first_char_step(
-    chars: Seq<char>,
-    k: int,
-    ch: char,
-    found: Option<&ExtensionData>,
-    prev_bits: u128,
-    new_bits: u128,
-)
-    requires
-        0 <= k < chars.len(),
-        chars[k] == ch,
-        prev_bits == bits_for(
-            |e: ExtensionData|
-                e.name.spec_bytes().len() == 1 && e.name@.len() == 1 && chars[..k].contains(
-                    e.name@[0],
-                ),
-            extension_table().len() as int,
-        ),
-        found matches Some(ext_data) ==> {
-            let items = extension_table().as_ref();
-            &&& exists|idx: int| 0 <= idx < items.len() && items[idx] == ext_data
-            &&& ext_data.name.spec_bytes().len() == 1
-            &&& ext_data.name@.len() >= 1
-            &&& ext_data.name@[0] == ch
-            &&& new_bits == prev_bits | ext_data.flag.bits()
-        },
-        found is None ==> {
-            let items = extension_table().as_ref();
-            &&& new_bits == prev_bits
-            &&& forall|i: int|
-                0 <= i < items.len() ==> !((#[trigger] items[i]).name.spec_bytes().len() == 1
-                    && items[i].name@.len() >= 1 && items[i].name@[0] == ch)
-        },
-    ensures
-        new_bits == bits_for(
-            |e: ExtensionData|
-                e.name.spec_bytes().len() == 1 && e.name@.len() == 1 && chars[..k + 1].contains(
-                    e.name@[0],
-                ),
-            extension_table().len() as int,
-        ),
-{
-    lemma_extension_table_wf();
-    let items = extension_table().as_ref();
-    let n = extension_table().len() as int;
-    let pred_old = |e: ExtensionData|
-        e.name.spec_bytes().len() == 1 && e.name@.len() == 1 && chars[..k].contains(e.name@[0]);
-    let pred_new = |e: ExtensionData|
-        e.name.spec_bytes().len() == 1 && e.name@.len() == 1 && chars[..k + 1].contains(e.name@[0]);
-    assert(chars[..k + 1] == chars[..k].push(ch));
-    assert forall|c: char| #[trigger]
-        chars[..k + 1].contains(c) <==> (chars[..k].contains(c) || c == ch) by {
-        lemma_seq_contains_after_push(chars[..k], ch, c);
-    };
-    if let Some(ext_data) = found {
-        let idx = choose|idx: int| 0 <= idx < items.len() && items[idx] == ext_data;
-        assert(extension_table()[idx] == *ext_data);
-        lemma_single_byte_str(extension_table()[idx].name);
-        assert forall|j: int| 0 <= j < n && j != idx implies pred_new(extension_table()[j])
-            == pred_old(extension_table()[j]) by {
-            let e = extension_table()[j];
-            if e.name.spec_bytes().len() == 1 {
-                lemma_single_byte_str(e.name);
-                if e.name@[0] == ch {
-                    assert(e.name@ == extension_table()[idx].name@);
-                }
-            }
-        };
-        lemma_bits_for_add_one(pred_old, pred_new, idx, n);
-    } else {
-        assert forall|j: int| 0 <= j < n implies pred_new(extension_table()[j]) == pred_old(
-            extension_table()[j],
-        ) by {
-            let e = extension_table()[j];
-            if e.name.spec_bytes().len() == 1 && e.name@.len() == 1 && e.name@[0] == ch {
-                assert(items[j] == &extension_table()[j]);
-            }
-        };
-        lemma_bits_for_ext(pred_old, pred_new, n);
     }
 }
 
