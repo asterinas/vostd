@@ -8,7 +8,7 @@ pub(crate) mod boot;
 pub mod cpu;
 pub mod device;
 pub(crate) mod io;
-/*pub(crate) mod iommu;*/
+pub(crate) mod iommu;
 pub mod irq;
 pub mod kernel;
 pub(crate) mod mm;
