@@ -51,7 +51,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       VERUS_REPOSITORY: https://github.com/asterinas/verus.git
-      VERUS_BASE_COMMIT: 966418d1f848040ce49fdc6e832a6580866d5b7c
+      VERUS_BASE_COMMIT: 7398a6ced855e16f4e252ce4df3b33bec966ced7
       VERUS_IRC11_PATCH: tools/patches/verus-irc11.patch
 
     steps:
