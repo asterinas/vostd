@@ -3,6 +3,7 @@
 use vstd::{
     prelude::*,
     seq_lib::lemma_seq_contains_after_push,
+    std_specs::iter::IteratorSpec,
     string::StringSliceAdditionalSpecFns,
     utf8::{
         encode_utf8_valid_utf8, group_utf8_lib, is_ascii_chars, is_char_boundary,
@@ -11,6 +12,7 @@ use vstd::{
 };
 use vstd_extra::external::{
     fdt::{lemma_trim_trailing_nul_len, trim_trailing_nul_len},
+    slice::{split_fields, split_offset},
     str::{
         lemma_ascii_char_boundary_after, lemma_encode_utf8_contains_ascii, lemma_single_byte_str,
         lemma_str_bytes_eq_iff_view_eq,
@@ -546,11 +548,8 @@ fn parse_isa_string(isa: &fdt::node::NodeProperty) -> IsaExtensions {
     extensions
 }
 
-/* Origin Rust:
- * Replace unspecified slice::split and unverified BitOrAssign with a bounded NUL scan and union,
- * and split the `if let Ok(...) && let Some(...)` chain into nested `if let` to attach per-branch
- * proof steps (UTF-8 error skip vs. table lookup).
- * TODO: restore the original split-based code once vstd/vstd_extra specifies slice::split.
+/* Split the let chain so the UTF-8 error branch can prove that the flags stay unchanged.
+ * Origin Rust:
 fn parse_isa_extensions_list(isa_extensions: &fdt::node::NodeProperty) -> IsaExtensions {
     let mut extensions = IsaExtensions::empty();
     let isa_extensions_list = isa_extensions.value;
@@ -582,150 +581,97 @@ fn parse_isa_extensions_list(isa_extensions: &fdt::node::NodeProperty) -> IsaExt
         );
     }
 
-    let mut pos = 0;
-    #[verus_spec(
-        invariant_except_break
-            0 <= pos <= isa_extensions_list.len(),
-            pos > 0 ==> isa_extensions_list@[pos - 1] == 0,
-            extensions.bits() == bits_for(
-                |e: ExtensionData|
-                    has_name(
-                        isa_extensions_list@,
-                        0,
-                        if pos == 0 {
-                            0
-                        } else {
-                            pos - 1
-                        },
-                        e.name.spec_bytes(),
-                        Some(0),
-                    ),
-                extension_table().len() as int,
-            ),
-        ensures
-            extensions.bits() == bits_for(
-                |e: ExtensionData|
-                    has_name(
-                        isa_extensions_list@,
-                        0,
-                        isa_extensions_list.len() as int,
-                        e.name.spec_bytes(),
-                        Some(0),
-                    ),
-                extension_table().len() as int,
-            ),
-        decreases isa_extensions_list.len() + 1 - pos,
+    #[verus_spec(it =>
+        invariant
+            it.iter.obeys_prophetic_iter_laws(),
+            split_fields(isa_extensions_list@, it.seq(), |b: u8| b == 0),
+            ({
+                let pos = split_offset(it.seq(), it.index() as nat);
+                let prev_hi = if pos == 0 { 0 } else { pos - 1 };
+                &&& 0 <= pos <= isa_extensions_list.len() + 1
+                &&& 0 < pos <= isa_extensions_list.len() ==> isa_extensions_list@[pos - 1] == 0
+                &&& extensions.bits() == bits_for(
+                    |e: ExtensionData|
+                        has_name(isa_extensions_list@, 0, prev_hi, e.name.spec_bytes(), Some(0)),
+                    extension_table().len() as int,
+                )
+            }),
     )]
-    while pos <= isa_extensions_list.len() {
-        let mut end = pos;
-        #[verus_spec(
-            invariant
-                pos <= end <= isa_extensions_list.len(),
-                forall|i: int| pos <= i < end ==> isa_extensions_list@[i] != 0,
-            decreases isa_extensions_list.len() - end,
+    for str in isa_extensions_list.split(
+        #[verus_spec(ret: bool =>
+            ensures ret == (b == 0),
         )]
-        while end < isa_extensions_list.len() && isa_extensions_list[end] != 0 {
-            end += 1;
-        }
-        let str = &isa_extensions_list[pos..end];
+        |&b: &u8| b == 0,
+    ) {
         proof_decl! {
+            let ghost bytes = isa_extensions_list@;
+            let ghost pos = split_offset(it.seq(), it.index() as nat);
+            let ghost end = pos + str@.len();
             let ghost prev_hi: int = if pos == 0 { 0 } else { pos - 1 };
         }
-        if !str.is_empty() {
-            if let Ok(ext_name) = core::str::from_utf8(str) {
-                proof_decl! {
-                    let ghost prev_bits = extensions.bits();
-                    let ghost base = |_e: ExtensionData| false;
-                    let ghost found: Option<&ExtensionData>;
-                }
+        if str.is_empty() {
+            proof! {
+                lemma_delim_skip_step(bytes, prev_hi, pos, end);
+            }
+            continue;
+        }
+        if let Ok(ext_name) = core::str::from_utf8(str) {
+            proof_decl! {
+                let ghost prev_bits = extensions.bits();
+                let ghost base = |_e: ExtensionData| false;
+                let ghost found: Option<&ExtensionData>;
+            }
+            proof! {
+                lemma_bits_for_ext(
+                    |e: ExtensionData|
+                        has_name(bytes, 0, prev_hi, e.name.spec_bytes(), Some(0)),
+                    |e: ExtensionData|
+                        base(e) || has_name(bytes, 0, prev_hi, e.name.spec_bytes(), Some(0)),
+                    extension_table().len() as int,
+                );
+            }
+            if let Some(ext_data) = EXTENSION_TABLE.iter().find(
+                #[verus_spec(ret: bool =>
+                    ensures ret == (e.name@ == ext_name@),
+                )]
+                |e| e.name == ext_name,
+            ) {
+                extensions |= ext_data.flag;
                 proof! {
-                    lemma_bits_for_ext(
-                        |e: ExtensionData|
-                            has_name(isa_extensions_list@, 0, prev_hi, e.name.spec_bytes(), Some(0)),
-                        |e: ExtensionData|
-                            base(e) || has_name(
-                                isa_extensions_list@,
-                                0,
-                                prev_hi,
-                                e.name.spec_bytes(),
-                                Some(0),
-                            ),
-                        extension_table().len() as int,
-                    );
-                }
-                if let Some(ext_data) = EXTENSION_TABLE.iter().find(
-                    #[verus_spec(ret: bool =>
-                        ensures ret == (e.name@ == ext_name@),
-                    )]
-                    |e| e.name == ext_name,
-                ) {
-                    extensions = extensions.union(ext_data.flag);
-                    proof! {
-                        found = Some(ext_data);
-                    }
-                } else {
-                    proof! {
-                        found = None;
-                    }
-                }
-                proof! {
-                    lemma_delim_find_step(
-                        base,
-                        isa_extensions_list@,
-                        0,
-                        prev_hi,
-                        pos as int,
-                        end as int,
-                        0,
-                        ext_name,
-                        found,
-                        prev_bits,
-                        extensions.bits(),
-                    );
-                    lemma_bits_for_ext(
-                        |e: ExtensionData|
-                            base(e) || has_name(
-                                isa_extensions_list@,
-                                0,
-                                end as int,
-                                e.name.spec_bytes(),
-                                Some(0),
-                            ),
-                        |e: ExtensionData|
-                            has_name(
-                                isa_extensions_list@,
-                                0,
-                                end as int,
-                                e.name.spec_bytes(),
-                                Some(0),
-                            ),
-                        extension_table().len() as int,
-                    );
+                    found = Some(ext_data);
                 }
             } else {
                 proof! {
-                    lemma_delim_skip_step(
-                        isa_extensions_list@,
-                        prev_hi,
-                        pos as int,
-                        end as int,
-                    );
+                    found = None;
                 }
+            }
+            proof! {
+                lemma_delim_find_step(
+                    base,
+                    bytes,
+                    0,
+                    prev_hi,
+                    pos,
+                    end,
+                    0,
+                    ext_name,
+                    found,
+                    prev_bits,
+                    extensions.bits(),
+                );
+                lemma_bits_for_ext(
+                    |e: ExtensionData|
+                        base(e) || has_name(bytes, 0, end, e.name.spec_bytes(), Some(0)),
+                    |e: ExtensionData|
+                        has_name(bytes, 0, end, e.name.spec_bytes(), Some(0)),
+                    extension_table().len() as int,
+                );
             }
         } else {
             proof! {
-                lemma_delim_skip_step(
-                    isa_extensions_list@,
-                    prev_hi,
-                    pos as int,
-                    end as int,
-                );
+                lemma_delim_skip_step(bytes, prev_hi, pos, end);
             }
         }
-        if end == isa_extensions_list.len() {
-            break;
-        }
-        pos = end + 1;
     }
 
     proof! {
