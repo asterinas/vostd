@@ -2,7 +2,7 @@
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 use syn::{
-    parse_macro_input, Attribute, Data, DataStruct, DataUnion, DeriveInput, Fields, Generics,
+    Attribute, Data, DataStruct, DataUnion, DeriveInput, Fields, Generics, parse_macro_input,
 };
 
 /// Deriving [`Pod`] trait for a struct or union.
