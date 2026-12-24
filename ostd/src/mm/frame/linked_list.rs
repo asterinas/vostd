@@ -1572,6 +1572,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
                     != meta_to_index(old(owner).list[j].slot_vaddr),
             old(owner).relate_region(*old(regions)),
         ensures
+            final(owner).inv(),
             final(owner).list.len() == 0,
             forall|idx: int|
                 #![trigger final(regions).slot_owners[idx]]
@@ -1719,6 +1720,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
 
         // Restore the list owner from the cursor's final (empty) list.
         proof {
+            cursor_own.list_own.lemma_relate_region_implies_inv(*regions);
             let tracked mut final_list_own = cursor_own.list_own;
             vstd::modes::tracked_swap(owner, &mut final_list_own);
             final_list_own.tracked_destroy_empty();
