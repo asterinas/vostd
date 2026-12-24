@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798036616427,
+  "lastUpdate": 1798100256365,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -21630,6 +21630,96 @@ window.BENCHMARK_DATA = {
             "value": 1459211,
             "unit": "rlimit",
             "extra": "smt-run=392ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "liudugang@szu.edu.cn",
+            "name": "DID-Lab-SZU",
+            "username": "DID-Lab-SZU"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ce1c79daca89cf604c517a20cb8977769637f70f",
+          "message": "prove: specify slice::split and model Split iterator semantics (#1088)\n\n* Specify slice::split for deterministic predicates in vstd_extra\n\n* Use natural indices for slice split offsets\n\n* Update ci-irc11.yml\n\n---------\n\nCo-authored-by: lifetruthuu <lifetruthuuu@gmail.com>\nCo-authored-by: rikosellic <64517311+rikosellic@users.noreply.github.com>",
+          "timestamp": "2026-12-24T15:57:37+08:00",
+          "tree_id": "80ee4d2c6df807e1040ad7a419744eb3d6e2cd3b",
+          "url": "https://github.com/asterinas/vostd/commit/ce1c79daca89cf604c517a20cb8977769637f70f"
+        },
+        "date": 1798100255878,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1101444699,
+            "unit": "rlimit",
+            "extra": "verified=5546 errors=0 smt-run=243,697ms wall=215,384ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 307537250,
+            "unit": "rlimit",
+            "extra": "smt-run=86,893ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 139375375,
+            "unit": "rlimit",
+            "extra": "smt-run=32,317ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 127230346,
+            "unit": "rlimit",
+            "extra": "smt-run=14,725ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=2,593ms"
+          },
+          {
+            "name": "rlimit: arithmetic::div_mod",
+            "value": 8787959,
+            "unit": "rlimit",
+            "extra": "smt-run=996ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,276ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=621ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2027793,
+            "unit": "rlimit",
+            "extra": "smt-run=532ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=500ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1459211,
+            "unit": "rlimit",
+            "extra": "smt-run=295ms"
           }
         ]
       }
