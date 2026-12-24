@@ -158,7 +158,7 @@ impl<M: ?Sized> Frame<M> {
         }
     }
 
-    pub(in crate::mm) proof fn take_metadata_perm(tracked &mut self) -> (tracked perm:
+    pub(in crate::mm) proof fn tracked_take_metadata_perm(tracked &mut self) -> (tracked perm:
         FracMetadataPerm)
         requires
             old(self).metadata_perm_option() is Some,
@@ -500,15 +500,13 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + ?Sized> Frame<M> {
     ///
     /// # Verified Properties
     /// ## Preconditions
-    /// - **Safety Invariant**: Metaslot region invariants must hold.
-    /// - **Bookkeeping**: The caller must have a valid and well-typed permission for the frame.
+    /// - **Bookkeeping**: The supplied owner must match the frame's metadata slot.
     /// ## Postconditions
     /// - **Correctness**: The function returns the reference count of the frame.
     #[verus_spec(
         with
             Tracked(slot_own): Tracked<&MetaSlotOwner>,
         requires
-            self.ptr_inv(),
             self.slot_perm_ref().value().wf(*slot_own),
         returns
             slot_own.ref_count(),
@@ -594,16 +592,13 @@ impl<M: ?Sized> Frame<M> {
     /// Gets the metadata slot of the frame.
     ///
     /// # Verified Properties
-    /// ## Preconditions
-    /// - **Safety**: The caller must have a valid permission for the frame.
     /// ## Postconditions
     /// - **Correctness**: The function returns a reference to the metadata slot of the frame.
     /// ## Safety
+    /// - The frame's type invariant guarantees a valid permission for its metadata slot.
     /// - There is no way to mutably borrow the metadata slot, so taking an immutable reference is safe.
     /// (The fields of the slot can be mutably borrowed, but not the slot itself.)
     #[verus_spec(
-        requires
-            self.ptr_inv(),
         returns
             self.slot_perm_ref().value(),
     )]
@@ -611,6 +606,7 @@ impl<M: ?Sized> Frame<M> {
         // SAFETY: `ptr` points to a valid `MetaSlot` that will never be
         // mutably borrowed, so taking an immutable reference to it is safe.
         proof_decl! {
+            use_type_invariant(self);
             let tracked slot_perm = *self.tracked_slot_perm;
         }
         // Origin Rust: unsafe { &*self.ptr }

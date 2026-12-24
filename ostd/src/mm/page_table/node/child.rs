@@ -89,7 +89,7 @@ impl<C: PageTableConfig> Child<C> {
             Child::PageTable(mut node) => {
                 let paddr = node.start_paddr();
                 proof {
-                    owner.node_permission = Some(node.take_metadata_perm());
+                    owner.node_permission = Some(node.tracked_take_metadata_perm());
                 }
                 let _ = ManuallyDrop::new(node);
                 C::E::new_pt(paddr)

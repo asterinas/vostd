@@ -508,6 +508,9 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
             old(self).wf(*owner),
             owner.relate_region(*regions),
         ensures
+            final(self).size == old(self).size,
+            final(self).front == old(self).front,
+            final(self).back == old(self).back,
             old(self).list_id != 0 ==> *final(self) == *old(self),
             (valid_frame_paddr(frame) && exists|i: int| 0 <= i < owner.list.len()
                 && #[trigger] meta_to_index(owner.list[i].slot_vaddr) == frame_to_index(frame))
