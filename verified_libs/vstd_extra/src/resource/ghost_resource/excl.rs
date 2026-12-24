@@ -58,11 +58,13 @@ impl<T> ExclusiveGhost<T> {
     }
 
     /// Updates the ghost value and returns the old value.
-    pub proof fn update(tracked &mut self, value: T) -> (res: T)
+    pub proof fn update(tracked &mut self, value: T) -> T
         ensures
             final(self).id() == old(self).id(),
             final(self).view() == value,
             final(self).wf(),
+        returns
+            old(self).view(),
     {
         use_type_invariant(&*self);
         Self::update_helper(&mut self.0, value)
