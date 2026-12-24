@@ -57,16 +57,15 @@ pub assume_specification<'a, T>[ core::slice::from_raw_parts_mut::<'a, T> ](
     no_unwind
 ;
 
-/// Fills every element with a clone of `value`; the length is unchanged.
-///
-/// Fills in place with no allocation, so there is no input-dependent panic; a panicking
-/// `T::clone` is assumed away by `cloned`.
+/// Rust 1.100.1, `core/src/slice/specialize.rs`. The default implementation calls
+/// `clone_from` on all but the last element, then moves `value` into the last slot.
+/// `cloned_from` also covers this move and the copies used by specializations.
 pub assume_specification<T: Clone>[ <[T]>::fill ](s: &mut [T], value: T)
     ensures
         final(s)@.len() == old(s)@.len(),
         forall|i: int|
             #![trigger final(s)@[i]]
-            0 <= i < final(s)@.len() ==> cloned::<T>(value, final(s)@[i]),
+            0 <= i < final(s)@.len() ==> cloned_from::<T>(value, old(s)@[i], final(s)@[i]),
 ;
 
 #[verifier::external_type_specification]
