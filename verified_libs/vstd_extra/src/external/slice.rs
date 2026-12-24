@@ -78,30 +78,26 @@ pub struct ExSplit<'a, T: 'a, P: FnMut(&T) -> bool>(Split<'a, T, P>);
 /// Start of field `i`, counting one separator after each preceding field.
 /// At `fields.len()` this is one past the input length.
 #[verifier::opaque]
-pub open spec fn split_offset<T>(fields: Seq<&[T]>, i: int) -> int
+pub open spec fn split_offset<T>(fields: Seq<&[T]>, i: nat) -> int
     recommends
-        0 <= i <= fields.len(),
+        i <= fields.len(),
 {
-    if i <= 0 {
-        0
-    } else {
-        fields[..i].fold_left(0int, |offset: int, field: &[T]| offset + field@.len() + 1)
-    }
+    fields[..i].fold_left(0int, |offset: int, field: &[T]| offset + field@.len() + 1)
 }
 
 /// Fields in source order, including empty fields at either end and between separators.
 pub open spec fn split_fields<T>(s: Seq<T>, fields: Seq<&[T]>, sep: spec_fn(T) -> bool) -> bool {
     &&& split_offset(fields, 0) == 0
     &&& 1 <= fields.len() <= s.len() + 1
-    &&& split_offset(fields, fields.len() as int) == s.len() + 1
-    &&& forall|i: int|
-        #![trigger fields[i]]
-        0 <= i < fields.len() ==> {
+    &&& split_offset(fields, fields.len()) == s.len() + 1
+    &&& forall|i: nat|
+        i < fields.len() ==> {
+            let field = #[trigger] fields[i as int];
             let start = split_offset(fields, i);
-            let end = start + fields[i]@.len();
+            let end = start + field@.len();
             &&& split_offset(fields, i + 1) == end + 1
             &&& 0 <= start <= end <= s.len()
-            &&& fields[i]@ == s[start..end]
+            &&& field@ == s[start..end]
             &&& forall|j: int| start <= j < end ==> !sep(#[trigger] s[j])
             &&& if i + 1 < fields.len() {
                 end < s.len() && sep(s[end])
