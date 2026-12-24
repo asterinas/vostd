@@ -76,6 +76,8 @@ pub struct IoMem<SecuritySensitivity = Insensitive> {
     phantom: PhantomData<SecuritySensitivity>,
     #[cfg(verus_keep_ghost_body)]
     tracked_perm: Tracked<Option<FreePermit>>,
+    #[cfg(verus_keep_ghost_body)]
+    ghost_tracks_writes: Tracked<Ghost<bool>>,
 }
 
 verus! {
@@ -90,6 +92,11 @@ impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
     /// The allocator-issued permit for the original MMIO range, if present.
     pub closed spec fn allocation_perm(&self) -> Option<FreePermit> {
         self.tracked_perm@
+    }
+
+    /// Whether writes through this mapping require a tracked write sequence.
+    pub closed spec fn tracks_writes(&self) -> bool {
+        self.ghost_tracks_writes@@
     }
 }
 
@@ -254,6 +261,7 @@ impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
             result.offset_spec() < PAGE_SIZE,
             result.allocation_perm() is None,
             result.cache_policy() == cache,
+            !result.tracks_writes(),
     )]
     pub(crate) unsafe fn new(range: Range<Paddr>, flags: PageFlags, cache: CachePolicy) -> Self {
         let first_page_start = range.start.align_down(PAGE_SIZE);
@@ -300,7 +308,10 @@ impl<SecuritySensitivity> IoMem<SecuritySensitivity> {
         // physical address range is I/O memory, so it is safe to map.
         let kva = unsafe { KVirtArea::map_untracked_frames(area_size, 0, frames_range, prop) };
 
-        proof_with! { tracked_perm: Tracked(None) }
+        proof_with! {
+            tracked_perm: Tracked(None),
+            ghost_tracks_writes: Tracked(Ghost(false)),
+        }
         Self {
             kvirt_area: Arc::new(kva),
             offset: range.start - first_page_start,
@@ -481,9 +492,13 @@ impl Clone for IoMem<Sensitive> {
         ret.mapped_start_spec() == self.mapped_start_spec(),
         ret.allocation_perm() is None,
         ret.cache_policy() == self.cache_policy(),
+        ret.tracks_writes() == self.tracks_writes(),
     )]
     fn clone(&self) -> Self {
-        proof_with! { tracked_perm: Tracked(None) }
+        proof_with! {
+            tracked_perm: Tracked(None),
+            ghost_tracks_writes: Tracked(Ghost(self.tracks_writes())),
+        }
         Self {
             kvirt_area: self.kvirt_area.clone(),
             offset: self.offset,
@@ -497,6 +512,33 @@ impl Clone for IoMem<Sensitive> {
 
 #[cfg(target_arch = "x86_64")]
 verus! {
+
+/// Outstanding MMIO writes, consumed in order by `IoMem<Sensitive>::write_once`.
+pub tracked struct IoMemWriteSequence<T> {
+    ghost id: int,
+    ghost remaining: Seq<(Paddr, usize, T)>,
+}
+
+impl<T> View for IoMemWriteSequence<T> {
+    type V = Seq<(Paddr, usize, T)>;
+
+    closed spec fn view(&self) -> Seq<(Paddr, usize, T)> {
+        self.remaining
+    }
+}
+
+impl<T> IoMemWriteSequence<T> {
+    pub closed spec fn id(&self) -> int {
+        self.id
+    }
+
+    pub(crate) proof fn tracked_new(writes: Seq<(Paddr, usize, T)>) -> (tracked trace: Self)
+        ensures
+            trace@ == writes,
+    {
+        IoMemWriteSequence { id: arbitrary(), remaining: writes }
+    }
+}
 
 #[cfg_attr(target_arch = "loongarch64", expect(unused))]
 impl IoMem<Sensitive> {
@@ -542,7 +584,12 @@ impl IoMem<Sensitive> {
             vstd_extra::external::ptr::read_volatile_wrapper(ptr)
         }
     }
+}
 
+} // verus!
+#[cfg(target_arch = "x86_64")]
+#[verus_verify]
+impl IoMem<Sensitive> {
     /// Writes a value of the `PodOnce` type at the specified offset using one
     /// non-tearing memory store.
     ///
@@ -555,25 +602,39 @@ impl IoMem<Sensitive> {
     /// e.g., follows the specification when used for implementing drivers, does
     /// not cause any out-of-bounds access, and does not cause unsound side
     /// effects (e.g., corrupting the kernel memory).
-    pub(crate) unsafe fn write_once<T: PodOnce>(&self, offset: usize, value: &T)
+    #[verus_spec(
+        with Tracked(expected): Tracked<Option<&mut IoMemWriteSequence<T>>>,
         requires
             size_of::<T>() == 1 || size_of::<T>() == 2 || size_of::<T>() == 4 || size_of::<T>()
                 == 8,
             offset + size_of::<T>() <= self.length(),
             self.mapped_start_spec() + offset + size_of::<T>() <= usize::MAX,
             (self.mapped_start_spec() + offset) % (align_of::<T>() as int) == 0,
-    {
+            self.tracks_writes() ==> expected is Some,
+            expected matches Some(writes) ==> {
+                &&& writes@.len() > 0
+                &&& writes@[0] == (self.paddr(), offset, *value)
+            },
+        ensures
+            expected matches Some(writes) ==> {
+                &&& final(writes).id() == writes.id()
+                &&& final(writes)@ == writes@.drop_first()
+            },
+    )]
+    pub(crate) unsafe fn write_once<T: PodOnce>(&self, offset: usize, value: &T) {
         debug_assert!(offset + size_of::<T>() <= self.limit);
-        proof {
+        proof! {
             broadcast use vstd::raw_ptr::axiom_ptr_mut_from_data;
-
+            if let Some(writes) = expected {
+                writes.remaining = writes@.drop_first();
+            }
         }
         /* Verus models integer-to-pointer casts through exposed provenance.
          * Origin Rust: let ptr = (self.kvirt_area.deref().start() + self.offset + offset) as *mut T;
          */
         let ptr = vstd::raw_ptr::with_exposed_provenance(
             self.kvirt_area.deref().start() + self.offset + offset,
-            Tracked(vstd::raw_ptr::IsExposed::null()),
+            verus_exec_expr! { Tracked(vstd::raw_ptr::IsExposed::null()) },
         );
         // SAFETY: The safety of the write operation's semantics is upheld by the caller.
         /* The architecture MMIO routine uses inline assembly outside Verus support.
@@ -586,5 +647,3 @@ impl IoMem<Sensitive> {
         };
     }
 }
-
-} // verus!
