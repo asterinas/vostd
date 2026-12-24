@@ -19,6 +19,7 @@ use core::{alloc::Layout, ops::Range};
 verus! {
 
 /// Options for allocating physical memory frames.
+#[derive(SpecAccessors)]
 pub struct FrameAllocOptions {
     zeroed: bool,
 }
@@ -32,6 +33,7 @@ impl Default for FrameAllocOptions {
 #[verus_verify]
 impl FrameAllocOptions {
     /// Creates new options for allocating the specified number of frames.
+    #[verus_spec(r => ensures r.zeroed_spec())]
     pub fn new() -> Self {
         Self { zeroed: true }
     }
@@ -43,6 +45,7 @@ impl FrameAllocOptions {
     /// should clear them before sharing them with other components.
     ///
     /// By default, the frames are zero-initialized.
+    #[verus_spec(ensures final(self).zeroed_spec() == zeroed)]
     pub fn zeroed(&mut self, zeroed: bool) {
         self.zeroed = zeroed
     }

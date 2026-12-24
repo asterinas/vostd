@@ -4,7 +4,6 @@
 //! They are subject to change if `vstd` covers more cases in the future.
 pub mod acpi;
 mod bitvec;
-mod bool;
 pub mod btree;
 pub mod c_str;
 pub mod cmp;
