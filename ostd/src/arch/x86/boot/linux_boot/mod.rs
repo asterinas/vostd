@@ -1,20 +1,37 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The Linux 64-bit Boot Protocol supporting module.
 //!
-use linux_boot_params::{BootParams, E820Type, EfiInfo, LINUX_BOOT_HEADER_MAGIC};
+use vstd::{bytes::spec_u32_from_le_bytes, prelude::*};
+
+use linux_boot_params::{BootParams, /* E820Type, */ EfiInfo, /* LINUX_BOOT_HEADER_MAGIC */};
 
 use super::ToEarlyBootInfo;
 use crate::{
-    arch::if_tdx_enabled,
+    /* arch::if_tdx_enabled, */
     boot::{
-        BootloaderAcpiArg, BootloaderFramebufferArg,
-        memory_region::{MemoryRegion, MemoryRegionArray, MemoryRegionType},
+        BootloaderAcpiArg,
+        BootloaderFramebufferArg,
+        /* memory_region::{MemoryRegion, MemoryRegionArray, MemoryRegionType}, */
     },
-    mm::kspace::paddr_to_vaddr,
+    /* mm::kspace::paddr_to_vaddr, */
 };
 
+verus! {
+
+pub(super) open spec fn is_efi_boot_spec(boot_params: &BootParams) -> bool {
+    let signature = boot_params.efi_info.efi_loader_signature;
+    ||| signature == spec_u32_from_le_bytes((*b"EL32")@)
+    ||| signature == spec_u32_from_le_bytes((*b"EL64")@)
+    ||| signature == spec_u32_from_le_bytes((*b"AS64")@)
+}
+
+} // verus!
+#[verifier::when_used_as_spec(is_efi_boot_spec)]
+#[verus_spec(returns is_efi_boot_spec(boot_params))]
 fn is_efi_boot(boot_params: &BootParams) -> bool {
+    #[verus_spec(ensures EFI32_LOADER_SIGNATURE == spec_u32_from_le_bytes((*b"EL32")@))]
     const EFI32_LOADER_SIGNATURE: u32 = u32::from_le_bytes(*b"EL32");
+    #[verus_spec(ensures EFI64_LOADER_SIGNATURE == spec_u32_from_le_bytes((*b"EL64")@))]
     const EFI64_LOADER_SIGNATURE: u32 = u32::from_le_bytes(*b"EL64");
 
     let efi_info = boot_params.efi_info;
@@ -24,6 +41,7 @@ fn is_efi_boot(boot_params: &BootParams) -> bool {
     )
 }
 
+/*
 impl From<E820Type> for MemoryRegionType {
     fn from(value: E820Type) -> Self {
         match value {
@@ -37,16 +55,16 @@ impl From<E820Type> for MemoryRegionType {
         }
     }
 }
+*/
 
+#[verus_verify]
 impl ToEarlyBootInfo for BootParams {
-    fn bootloader_name(&self) -> &'static str {
-        // The bootloaders have assigned IDs in Linux, see
-        // https://www.kernel.org/doc/Documentation/x86/boot.txt
-        // for details.
-        match self.hdr.type_of_loader {
-            0x0 => "LILO", // (0x00 reserved for pre-2.00 bootloader)
+    #[verus_spec(
+        returns match self.hdr.type_of_loader >> 4 {
+            0x0 if self.hdr.type_of_loader != 0x00 => "LILO",
             0x1 => "Loadlin",
-            0x2 => "bootsect-loader", // (0x20, all other values reserved)
+            0x2 if self.hdr.type_of_loader == 0x20 => "bootsect-loader",
+            0x2 => "Reserved",
             0x3 => "Syslinux",
             0x4 => "Etherboot/gPXE/iPXE",
             0x5 => "ELILO",
@@ -57,15 +75,60 @@ impl ToEarlyBootInfo for BootParams {
             0xB => "Qemu",
             0xC => "Arcturus Networks uCbootloader",
             0xD => "kexec-tools",
-            0xE => "Extended loader",
-            0xF => "Special", // (0xFF = undefined)
-            0x10 => "Reserved",
+            0xE => match self.hdr.ext_loader_type {
+                0 => "Reserved",
+                1 => "Minimal Linux Bootloader <http://sebastian-plotz.blogspot.de>",
+                2 => "OVMF UEFI virtualization stack",
+                3 => "barebox",
+                _ => "Unknown Linux Loader",
+            },
+            0xF if self.hdr.type_of_loader != 0xFF => "Special",
+            _ => "Unknown Linux Loader",
+        },
+    )]
+    fn bootloader_name(&self) -> &'static str {
+        // Bootloader ID decoding ported from https://github.com/asterinas/asterinas/pull/4546.
+        // The bootloaders have assigned IDs in Linux, see
+        // https://www.kernel.org/doc/Documentation/x86/boot.txt
+        // for details.
+        const EXTENDED_LOADER_MARKER: u8 = 0xE;
+        const EXTENDED_LOADER_ID_BASE: u16 = 0x10;
+
+        // The high nibble encodes the loader type. The low nibble is part of the version.
+        let type_of_loader = self.hdr.type_of_loader;
+        proof! {
+            assert((type_of_loader >> 4) < 0x10) by (bit_vector);
+        }
+        let loader_id = match type_of_loader >> 4 {
+            EXTENDED_LOADER_MARKER => EXTENDED_LOADER_ID_BASE + u16::from(self.hdr.ext_loader_type),
+            id => u16::from(id),
+        };
+
+        match loader_id {
+            0x0 if type_of_loader != 0x00 => "LILO", // (0x00 reserved for pre-2.00 bootloader)
+            0x1 => "Loadlin",
+            0x2 if type_of_loader == 0x20 => "bootsect-loader", // (0x20, all other values reserved)
+            0x2 => "Reserved",
+            0x3 => "Syslinux",
+            0x4 => "Etherboot/gPXE/iPXE",
+            0x5 => "ELILO",
+            0x7 => "GRUB",
+            0x8 => "U-Boot",
+            0x9 => "Xen",
+            0xA => "Gujin",
+            0xB => "Qemu",
+            0xC => "Arcturus Networks uCbootloader",
+            0xD => "kexec-tools",
+            0xF if type_of_loader != 0xFF => "Special", // (0xFF = undefined)
+            EXTENDED_LOADER_ID_BASE => "Reserved",
             0x11 => "Minimal Linux Bootloader <http://sebastian-plotz.blogspot.de>",
             0x12 => "OVMF UEFI virtualization stack",
+            0x13 => "barebox",
             _ => "Unknown Linux Loader",
         }
     }
 
+    /*
     fn kernel_commandline(&self) -> Option<&'static str> {
         if self.ext_cmd_line_ptr != 0 {
             // TODO: We can support the above 4GiB command line after setting up
@@ -123,7 +186,17 @@ impl ToEarlyBootInfo for BootParams {
 
         Some(initramfs)
     }
+    */
 
+    #[verus_spec(
+        returns if self.acpi_rsdp_addr != 0 {
+            BootloaderAcpiArg::Rsdp(self.acpi_rsdp_addr as usize)
+        } else if is_efi_boot_spec(self) {
+            BootloaderAcpiArg::NotProvided
+        } else {
+            BootloaderAcpiArg::ScanBios
+        },
+    )]
     fn acpi_arg(&self) -> BootloaderAcpiArg {
         let rsdp = self.acpi_rsdp_addr;
 
@@ -138,10 +211,30 @@ impl ToEarlyBootInfo for BootParams {
         }
     }
 
+    #[verus_spec(
+        returns {
+            let screen = self.screen_info;
+            if screen.lfb_base == 0 && screen.ext_lfb_base == 0 {
+                None
+            } else {
+                Some(BootloaderFramebufferArg {
+                    address: (screen.lfb_base + 0x1_0000_0000 * screen.ext_lfb_base) as usize,
+                    width: screen.lfb_width as usize,
+                    height: screen.lfb_height as usize,
+                    bpp: screen.lfb_depth as usize,
+                })
+            }
+        },
+    )]
     fn framebuffer_arg(&self) -> Option<BootloaderFramebufferArg> {
         let screen_info = self.screen_info;
 
         let address = screen_info.lfb_base as usize | ((screen_info.ext_lfb_base as usize) << 32);
+        proof! {
+            let lo = screen_info.lfb_base;
+            let hi = screen_info.ext_lfb_base;
+            assert((lo as usize | ((hi as usize) << 32)) == lo + 0x1_0000_0000 * hi) by (bit_vector);
+        }
         if address == 0 {
             return None;
         }
@@ -154,6 +247,7 @@ impl ToEarlyBootInfo for BootParams {
         })
     }
 
+    /*
     fn memory_regions(
         &self,
         initramfs: Option<&'static [u8]>,
@@ -209,8 +303,10 @@ impl ToEarlyBootInfo for BootParams {
 
         super::finish_memory_regions(regions, framebuffer_arg, initramfs, kernel_cmdline)
     }
+    */
 }
 
+/*
 /// The entry point of the Rust code portion of Asterinas (with Linux boot parameters).
 ///
 /// # Safety
@@ -235,3 +331,4 @@ unsafe extern "sysv64" fn __linux_boot(params_ptr: *const BootParams) -> ! {
     // once after setting up necessary resources.
     unsafe { start_kernel() };
 }
+*/
