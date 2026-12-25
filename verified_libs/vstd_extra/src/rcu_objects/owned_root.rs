@@ -17,7 +17,7 @@ use crate::{
     atomic_irc11::{AtomicHistory, ThreadView},
     ownership::Inv,
     rcu_objects::{
-        RcuBlockInfo, RcuOwnedObject, RcuRegistration,
+        RcuBlockInfo, RcuDomainAuth, RcuOwnedObject, RcuRegistration,
         root::{RcuRootGhost, current_registration_matches, rcu_root_history_inv},
     },
 };
@@ -114,6 +114,7 @@ impl<T, O> RcuRootOwnedGhost<T, O> {
 
     /// Initializes a root while retaining its registration and client resource.
     pub proof fn tracked_initial(
+        tracked domain: RcuDomainAuth,
         ptr: *mut T,
         tracked ownership: Option<O>,
         history: AtomicHistory<*mut T>,
@@ -121,9 +122,12 @@ impl<T, O> RcuRootOwnedGhost<T, O> {
         message_view: ThreadView,
     ) -> (tracked res: Self)
         requires
+            domain.inv(),
+            domain.objects() == Map::<nat, usize>::empty(),
             (ownership is Some) == (ptr.addr() != 0),
             history.is_singleton(timestamp, (ptr, message_view)),
         ensures
+            res.domain() == domain.id(),
             rcu_owned_root_history_inv(history, res),
             res.root().current_timestamp() == timestamp,
             res.current_ownership() == ownership,
@@ -140,6 +144,7 @@ impl<T, O> RcuRootOwnedGhost<T, O> {
             },
     {
         let tracked (root, registration) = RcuRootGhost::tracked_initial(
+            domain,
             ptr,
             history,
             timestamp,
@@ -179,6 +184,8 @@ impl<T, O> RcuRootOwnedGhost<T, O> {
 
     /// Appends a fresh registration or null message, returning the previous client resource.
     ///
+    /// The returned retire permission still belongs to this root's domain.
+    ///
     /// This transfers bookkeeping resources only. It does not certify that the
     /// previous allocation is detached from every link or safe to reclaim.
     pub proof fn tracked_push_fresh(
@@ -201,6 +208,9 @@ impl<T, O> RcuRootOwnedGhost<T, O> {
             final(self).root().domain_auth().retire_registry() == old(
                 self,
             ).root().domain_auth().retire_registry(),
+            old(self).current_owned() matches Some(previous) ==> previous.retire_perm().belongs_to(
+                final(self).root().domain_auth(),
+            ),
             final(self).root().current_timestamp() == new_timestamp,
             final(self).current_ownership() == ownership,
             final(self).root().publications() == old(self).root().publications().insert(
