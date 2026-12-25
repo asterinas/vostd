@@ -21,6 +21,8 @@ const _: () = {
 verus! {
 
 pub assume_specification[ NUM_REGISTERS ] -> usize
+    returns
+        8usize,
 ;
 
 /// Register offsets must be below `NUM_REGISTERS`.
