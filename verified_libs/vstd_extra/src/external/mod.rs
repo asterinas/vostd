@@ -64,6 +64,12 @@ use vstd::prelude::*;
 
 verus! {
 
+// TODO: Propose the opaque RefMut declaration to Verus and remove this model once vstd provides it.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(T)]
+pub struct ExRefMut<'b, T: ?Sized + 'b>(core::cell::RefMut<'b, T>);
+
 pub assume_specification[ core::hint::spin_loop ]()
     opens_invariants none
     no_unwind
