@@ -9,6 +9,11 @@ macro_rules! __log_prefix {
 pub(in crate::arch) mod dmar;
 pub(in crate::arch) mod remapping;
 
+use vstd::{layout::size_of, prelude::*};
+use vstd_extra::external::acpi::{PhysicalMappingSpec, acpi_mapping_is_valid};
+
+use crate::mm::kspace::LINEAR_MAPPING_BASE_VADDR;
+
 use core::{/*num::NonZeroU8,*/ ptr::NonNull};
 
 use acpi::{
@@ -27,16 +32,41 @@ use crate::{
     warn,
 };
 
+#[verus_verify]
 #[derive(Clone, Debug)]
 pub(crate) struct AcpiMemoryHandler {}
 
+#[verus_verify]
 impl AcpiHandler for AcpiMemoryHandler {
+    // Trusted: see `ExAcpiHandler` for why this contract bypasses the trait spec.
+    #[verifier::assume_compatibility_with_trait_spec]
+    #[verus_spec(ret =>
+        requires
+            physical_address + LINEAR_MAPPING_BASE_VADDR < usize::MAX,
+            size >= size_of::<T>(),
+            acpi_mapping_is_valid::<T>(physical_address, paddr_to_vaddr(physical_address), size),
+        ensures
+            ret.physical_start() == physical_address,
+            ret.virtual_start_spec().as_ptr().addr() == paddr_to_vaddr(physical_address),
+            ret.region_length_spec() == size,
+            ret.mapped_length_spec() == size,
+            ret.handler_spec() == *self,
+    )]
     unsafe fn map_physical_region<T>(
         &self,
         physical_address: usize,
         size: usize,
     ) -> acpi::PhysicalMapping<Self, T> {
-        let virtual_address = NonNull::new(paddr_to_vaddr(physical_address) as *mut T).unwrap();
+        proof! {
+            assert(LINEAR_MAPPING_BASE_VADDR > 0) by (compute_only);
+        }
+        /* Verus does not support casting `usize` directly to `*mut T`.
+         * Origin Rust: let virtual_address = NonNull::new(paddr_to_vaddr(physical_address) as *mut T).unwrap();
+         */
+        let virtual_address = NonNull::new(core::ptr::with_exposed_provenance_mut::<T>(
+            paddr_to_vaddr(physical_address),
+        ))
+        .unwrap();
 
         // SAFETY: The caller should guarantee that `physical_address..physical_address + size` is
         // part of the ACPI table. Then the memory region is mapped to `virtual_address` and is
