@@ -10,9 +10,9 @@
 //! The executable callback is a boxed `dyn FnOnce`, which Verus does not support
 //! because of its `Output` type. It is kept in an opaque struct, and the two
 //! functions that touch it are trusted: `erase` boxes a closure that runs the
-//! context, and [`RawCallbackWithProof::call_once`] calls that closure. Neither
+//! context, and [`CallbackWithProof::call_once`] calls that closure. Neither
 //! has a postcondition. The closure and the predicate belong to the same context
-//! because the fields are private and only [`RawCallbackWithProof::new`] sets them.
+//! because the fields are private and only [`CallbackWithProof::new`] sets them.
 use vstd::prelude::*;
 #[cfg(feature = "irc11")]
 use vstd::thread_view::Objective;
@@ -23,12 +23,12 @@ verus! {
 
 /// Bounds every erased context.
 #[cfg(not(feature = "irc11"))]
-pub trait RawCallbackCapture: Send + 'static {
+pub trait CallbackContextBounds: Send + 'static {
 
 }
 
 #[cfg(not(feature = "irc11"))]
-impl<C: Send + 'static> RawCallbackCapture for C {
+impl<C: Send + 'static> CallbackContextBounds for C {
 
 }
 
@@ -39,17 +39,17 @@ impl<C: Send + 'static> RawCallbackCapture for C {
 /// `unsafe impl Objective` and does not check it, so each one is trusted and its
 /// SAFETY comment must cover every field.
 #[cfg(feature = "irc11")]
-pub trait RawCallbackCapture: Send + 'static + Objective {
+pub trait CallbackContextBounds: Send + 'static + Objective {
 
 }
 
 #[cfg(feature = "irc11")]
-impl<C: Send + 'static + Objective> RawCallbackCapture for C {
+impl<C: Send + 'static + Objective> CallbackContextBounds for C {
 
 }
 
 /// A callback context whose verified body consumes a proof `S`.
-pub trait RawCallbackContextWithProof<S>: RawCallbackCapture {
+pub trait CallbackContext<S>: CallbackContextBounds {
     /// What the invoker must establish about `proof` to run this context.
     spec fn call_requires(&self, proof: S) -> bool;
 
@@ -67,10 +67,10 @@ struct ErasedCallback<S> {
     callback: Box<dyn FnOnce(Tracked<S>) + Send + 'static>,
 }
 
-/// A type-erased [`RawCallbackContextWithProof`] awaiting its proof.
+/// A type-erased [`CallbackContext`] awaiting its proof.
 #[verifier::reject_recursive_types(S)]
 #[must_use]
-pub struct RawCallbackWithProof<S> {
+pub struct CallbackWithProof<S> {
     callback: ErasedCallback<S>,
     // Stored rather than left uninterpreted over `callback`: assuming that an
     // opaque value determines every predicate over `S` can be inconsistent.
@@ -80,18 +80,18 @@ pub struct RawCallbackWithProof<S> {
 // SAFETY: `new` only accepts `Objective` contexts, and `S` is never stored.
 #[cfg(feature = "irc11")]
 #[verifier::external]
-unsafe impl<S> Objective for RawCallbackWithProof<S> {
+unsafe impl<S> Objective for CallbackWithProof<S> {
 
 }
 
-impl<S> RawCallbackWithProof<S> {
+impl<S> CallbackWithProof<S> {
     /// The invocation predicate of the erased context.
     pub closed spec fn call_requires(&self, proof: S) -> bool {
         (self.ghost_call_requires@)(proof)
     }
 
     /// Boxes `context` without running it.
-    pub fn new<C: RawCallbackContextWithProof<S>>(context: C) -> (res: Self)
+    pub fn new<C: CallbackContext<S>>(context: C) -> (res: Self)
         ensures
             forall|proof: S| #[trigger] res.call_requires(proof) == context.call_requires(proof),
     {
@@ -119,7 +119,7 @@ impl<S> RawCallbackWithProof<S> {
 /// Boxes a closure that runs `context`. The closure must only be called with a
 /// proof that satisfies the context's `call_requires`.
 #[verifier::external_body]
-fn erase<C: RawCallbackContextWithProof<S>, S>(context: C) -> ErasedCallback<S> {
+fn erase<C: CallbackContext<S>, S>(context: C) -> ErasedCallback<S> {
     ErasedCallback { callback: Box::new(move |proof| context.run(proof)) }
 }
 

@@ -8,7 +8,7 @@ extern crate alloc;
 #[path = "../../verified_libs/vstd_extra/src/raw_callback.rs"]
 mod raw_callback;
 
-use raw_callback::{RawCallbackContextWithProof, RawCallbackWithProof};
+use raw_callback::{CallbackContext, CallbackWithProof};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vstd::prelude::*;
 #[cfg(feature = "irc11")]
@@ -27,7 +27,7 @@ unsafe impl Objective for Context {
 
 }
 
-impl RawCallbackContextWithProof<nat> for Context {
+impl CallbackContext<nat> for Context {
     closed spec fn call_requires(&self, proof: nat) -> bool {
         proof == self.expected
     }
@@ -38,15 +38,15 @@ impl RawCallbackContextWithProof<nat> for Context {
     }
 }
 
-fn make_callback(counter: &'static AtomicUsize) -> (callback: RawCallbackWithProof<nat>)
+fn make_callback(counter: &'static AtomicUsize) -> (callback: CallbackWithProof<nat>)
     ensures
         callback.call_requires(7nat),
         !callback.call_requires(8nat),
 {
-    RawCallbackWithProof::new(Context { counter, expected: 7 })
+    CallbackWithProof::new(Context { counter, expected: 7 })
 }
 
-fn invoke(callback: RawCallbackWithProof<nat>)
+fn invoke(callback: CallbackWithProof<nat>)
     requires
         callback.call_requires(7nat),
 {
@@ -74,7 +74,7 @@ mod recursive_proof {
 
     tracked enum Proof {
         Nil,
-        Callback(RawCallbackWithProof<Proof>),
+        Callback(CallbackWithProof<Proof>),
     }
 
     struct Liar;
@@ -85,7 +85,7 @@ mod recursive_proof {
 
     }
 
-    impl RawCallbackContextWithProof<Proof> for Liar {
+    impl CallbackContext<Proof> for Liar {
         closed spec fn call_requires(&self, proof: Proof) -> bool {
             proof matches Proof::Callback(callback) ==> !callback.call_requires(proof)
         }
@@ -98,7 +98,7 @@ mod recursive_proof {
         ensures
             false,
     {
-        let callback = RawCallbackWithProof::<Proof>::new(Liar);
+        let callback = CallbackWithProof::<Proof>::new(Liar);
         assert(callback.call_requires(Proof::Callback(callback)) == Liar.call_requires(
             Proof::Callback(callback),
         ));
@@ -108,9 +108,9 @@ mod recursive_proof {
 
 // A runner verified for a `'static` borrow must not receive a shorter one.
 #[cfg(raw_callback_reject_short_lived_proof)]
-fn reject_short_lived_proof<'a>(
-    callback: RawCallbackWithProof<&'static nat>,
-) -> RawCallbackWithProof<&'a nat> {
+fn reject_short_lived_proof<'a>(callback: CallbackWithProof<&'static nat>) -> CallbackWithProof<
+    &'a nat,
+> {
     callback
 }
 
@@ -124,7 +124,7 @@ mod subjective_context {
         tracked_view: Tracked<ViewSeen>,
     }
 
-    impl RawCallbackContextWithProof<nat> for Subjective {
+    impl CallbackContext<nat> for Subjective {
         closed spec fn call_requires(&self, proof: nat) -> bool {
             true
         }
