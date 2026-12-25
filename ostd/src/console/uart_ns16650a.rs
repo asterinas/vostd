@@ -39,6 +39,7 @@ pub open spec fn is_console_config(config: Config) -> bool {
 /// interactive input low.
 exec const CONFIG: Config
     ensures
+        CONFIG.frequency != 0,
         is_console_config(CONFIG),
 {
     Config {
