@@ -463,4 +463,38 @@ pub proof fn lemma_filter_index_take_len_lt<T>(s: Seq<T>, keep: spec_fn(int) -> 
     }
 }
 
+/// The array whose view is `s`. Meaningful only when `s.len() == N`.
+pub open spec fn seq_to_array<T, const N: usize>(s: Seq<T>) -> [T; N] {
+    choose|a: [T; N]| a@ == s
+}
+
+pub broadcast proof fn lemma_seq_to_array_view<T, const N: usize>(s: Seq<T>)
+    requires
+        s.len() == N,
+    ensures
+        #[trigger] seq_to_array::<T, N>(s)@ == s,
+{
+    let a = lemma_array_matching_prefix::<T, N>(s, N as nat);
+    assert(a@ =~= s);
+}
+
+/// Builds an array that agrees with `s` on the first `n` elements.
+proof fn lemma_array_matching_prefix<T, const N: usize>(s: Seq<T>, n: nat) -> (a: [T; N])
+    requires
+        s.len() == N,
+        n <= N,
+    ensures
+        forall|i: int| 0 <= i < n ==> a@[i] == #[trigger] s[i],
+    decreases n,
+{
+    broadcast use vstd::array::axiom_spec_array_update;
+
+    if n == 0 {
+        arbitrary()
+    } else {
+        let a = lemma_array_matching_prefix::<T, N>(s, (n - 1) as nat);
+        vstd::array::spec_array_update(a, n - 1, s[n - 1])
+    }
+}
+
 } // verus!

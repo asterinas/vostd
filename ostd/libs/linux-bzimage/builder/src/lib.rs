@@ -13,7 +13,7 @@
 //! in the builder.
 #![feature(proc_macro_hygiene)]
 
-#[macro_use]
+#[macro_use(derive)]
 extern crate ostd_pod;
 
 pub mod encoder;

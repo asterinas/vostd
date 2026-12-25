@@ -146,13 +146,6 @@ bitflags::bitflags! {
     }
 }
 
-/* The flags macro's backing type does not implement `Pod`.
- * Origin Rust: #[derive(Pod)]
- * SAFETY: The C-layout struct contains a single transparent `usize` wrapper,
- * with no padding or invalid bit patterns.
- */
-unsafe impl Pod for PageTableFlags {}
-
 verus! {
 
 /// Flush any TLB entry that contains the map of the given virtual address.
