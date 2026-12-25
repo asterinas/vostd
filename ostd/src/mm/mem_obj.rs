@@ -6,7 +6,7 @@ use vstd::prelude::*;
 use core::ops::Range;*/
 
 use super::Paddr;
-/*use crate::mm::Daddr;*/
+use crate::mm::Daddr;
 
 verus! {
 
@@ -16,11 +16,11 @@ pub trait HasPaddr {
     fn paddr(&self) -> Paddr;
 }
 
-/*/// Memory objects that have a mapped address in the device address space.
+/// Memory objects that have a mapped address in the device address space.
 pub trait HasDaddr {
     /// Returns the base address of the mapping in the device address space.
     fn daddr(&self) -> Daddr;
-}*/
+}
 
 /// Memory objects that have a length in bytes.
 pub trait HasSize {

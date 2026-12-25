@@ -23,6 +23,7 @@ log.workspace = true
 acpi.workspace = true
 xmas-elf.workspace = true
 uefi-raw.workspace = true
+uart_16550.workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 x86_64.workspace = true

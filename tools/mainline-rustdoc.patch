@@ -1,8 +1,8 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index bfbd085dc..ce876f0e4 100644
+index 57579337e..1d9632ca0 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -1410,8 +1410,10 @@ dependencies = [
+@@ -1411,8 +1411,10 @@ dependencies = [
   "acpi",
   "align_ext",
   "bit_field",
@@ -14,7 +14,7 @@ index bfbd085dc..ce876f0e4 100644
   "gimli 0.28.1",
   "id-alloc",
 diff --git a/ostd/Cargo.toml b/ostd/Cargo.toml
-index 2523e77a6..89df2e163 100644
+index 5d2f425ae..6c505c411 100644
 --- a/ostd/Cargo.toml
 +++ b/ostd/Cargo.toml
 @@ -18,6 +18,8 @@ targets = ["x86_64-unknown-none"]
@@ -108,80 +108,6 @@ index 0cff3c00b..6e53bd2a9 100644
      ) {
          // Set root table address
          self.root_table_address
-diff --git a/ostd/src/arch/x86/irq/chip/ioapic.rs b/ostd/src/arch/x86/irq/chip/ioapic.rs
-index b52ce6152..eef453d6f 100644
---- a/ostd/src/arch/x86/irq/chip/ioapic.rs
-+++ b/ostd/src/arch/x86/irq/chip/ioapic.rs
-@@ -4,7 +4,7 @@ use bit_field::BitField;
-
- use crate::{
-     Error, Result, info,
--    io::{IoMem, IoMemAllocatorBuilder, Sensitive},
-+    io::{IoMem, IoMemAllocatorBuilder},
-     irq::IrqLine,
-     mm::HasPaddr,
- };
-@@ -182,7 +182,7 @@ impl IoApic {
- }
-
- struct IoApicAccess {
--    io_mem: IoMem<Sensitive>,
-+    io_mem: IoMem,
- }
-
- impl IoApicAccess {
-diff --git a/ostd/src/arch/x86/kernel/apic/mod.rs b/ostd/src/arch/x86/kernel/apic/mod.rs
-index 87df7cd20..f1057a914 100644
---- a/ostd/src/arch/x86/kernel/apic/mod.rs
-+++ b/ostd/src/arch/x86/kernel/apic/mod.rs
-@@ -8,7 +8,7 @@ use spin::Once;
- use crate::{
-     cpu::PinCurrentCpu,
-     cpu_local,
--    io::{IoMem, IoMemAllocatorBuilder, Sensitive},
-+    io::{IoMem, IoMemAllocatorBuilder},
- };
-
- mod x2apic;
-@@ -139,7 +139,7 @@ pub(in crate::arch) trait ApicTimer {
- }
-
- enum ApicType {
--    XApic(IoMem<Sensitive>),
-+    XApic(IoMem),
-     X2Apic,
- }
-
-diff --git a/ostd/src/arch/x86/kernel/apic/xapic.rs b/ostd/src/arch/x86/kernel/apic/xapic.rs
-index 9acd818ad..4b2ea8ddd 100644
---- a/ostd/src/arch/x86/kernel/apic/xapic.rs
-+++ b/ostd/src/arch/x86/kernel/apic/xapic.rs
-@@ -7,13 +7,13 @@ use x86::{
-
- use super::ApicTimer;
- use crate::{
--    io::{IoMem, Sensitive},
--    mm::{HasPaddr, HasSize},
-+    io::{IoMem},
-+    mm::HasPaddr,
- };
-
- #[derive(Debug)]
- pub(super) struct XApic {
--    io_mem: IoMem<Sensitive>,
-+    io_mem: IoMem,
- }
-
- // The APIC instance can be shared among threads running on the same CPU, but not among those
-@@ -22,7 +22,7 @@ impl !Send for XApic {}
- impl !Sync for XApic {}
-
- impl XApic {
--    pub(super) fn new(io_mem: &IoMem<Sensitive>) -> Option<Self> {
-+    pub(super) fn new(io_mem: &IoMem) -> Option<Self> {
-         if !Self::has_xapic() {
-             return None;
-         }
 diff --git a/ostd/src/arch/x86/mm/mod.rs b/ostd/src/arch/x86/mm/mod.rs
 index b5f87f40b..40d01e44a 100644
 --- a/ostd/src/arch/x86/mm/mod.rs
@@ -292,13 +218,13 @@ index 4a1637b4a..1a8d45223 100644
          fn __einit_array();
      }
 diff --git a/ostd/src/mm/dma/mod.rs b/ostd/src/mm/dma/mod.rs
-index e7da6e080..adf1b035b 100644
+index 8e324d36a..e46c4d943 100644
 --- a/ostd/src/mm/dma/mod.rs
 +++ b/ostd/src/mm/dma/mod.rs
-@@ -13,7 +13,9 @@ use inherit_methods_macro::inherit_methods;
+@@ -12,7 +12,9 @@ pub use dma_stream::{DmaDirection, DmaStream, DmaStreamSlice};
  use spin::Once;
 
- use super::Paddr;
+ use super::{HasDaddr, Paddr};
 -use crate::{arch::iommu::has_dma_remapping, mm::PAGE_SIZE, sync::SpinLock};
 +#[cfg(not(doc))]
 +use crate::arch::iommu::has_dma_remapping;
