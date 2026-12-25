@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The IRQ disabling guard.
 use vstd::prelude::*;
-use vstd_extra::SpecAccessors;
+use vstd_extra::{SpecAccessors, ownership::Inv};
+
+use crate::specs::task::{
+    cpu_local::CpuLocalAuth,
+    irq::{IrqRestorePermission, LocalIrqGuardOwner, LocalIrqGuardView},
+};
 
 use crate::{arch::irq as arch_irq, sync::GuardTransfer, task::atomic_mode::InAtomicMode};
 
@@ -31,6 +36,9 @@ verus! {
 /// // Re-enable IRQs if they were previously enabled.
 /// drop(guard);
 /// ```
+///
+/// Verification still trusts this entry point until callers provide CPU-local resources.
+#[cfg_attr(not(target_arch = "aarch64"), verifier::external_body)]
 pub fn disable_local() -> DisabledLocalIrqGuard {
     DisabledLocalIrqGuard::new()
 }
@@ -59,6 +67,7 @@ unsafe impl InAtomicMode for DisabledLocalIrqGuard {
 
 }
 
+#[cfg(target_arch = "aarch64")]
 impl DisabledLocalIrqGuard {
     #[verifier::external_body]
     fn new() -> Self {
@@ -69,6 +78,55 @@ impl DisabledLocalIrqGuard {
         Self { was_enabled }
     }
 }
+
+} // verus!
+#[cfg(not(target_arch = "aarch64"))]
+#[verus_verify]
+impl DisabledLocalIrqGuard {
+    /// Constructs a guard from a coherent CPU-bound owner and matching authority.
+    /// On normal return, IRQs are disabled, depth increases, and the saved flag
+    /// matches the restore permission. Hardware effects use trusted IRQ contracts.
+    #[verus_spec(ret =>
+        with Tracked(owner): Tracked<&mut LocalIrqGuardOwner>,
+            Tracked(auth): Tracked<&mut CpuLocalAuth<bool>>
+            -> permission: Tracked<IrqRestorePermission>
+        requires
+            old(owner).inv(),
+            old(owner).coherent(),
+            old(owner).id() == old(auth).id(),
+        ensures
+            final(owner).inv(),
+            final(owner).coherent(),
+            final(owner).id() == old(owner).id(),
+            final(owner)@ == (LocalIrqGuardView {
+                cpu: old(owner)@.cpu,
+                enabled: false,
+                depth: old(owner)@.depth + 1,
+            }),
+            permission@.inv(),
+            permission@.id() == old(owner).id(),
+            permission@.previous() == old(owner)@,
+            ret.was_enabled_spec() == old(owner)@.enabled,
+            final(auth).id() == old(auth).id(),
+            final(auth)@ == old(auth)@.insert(old(owner)@.cpu, false),
+            final(auth).cpus() == old(auth).cpus(),
+    )]
+    fn new() -> Self {
+        #[verus_spec(with Tracked(&*owner))]
+        let was_enabled = arch_irq::is_local_enabled();
+        if was_enabled {
+            #[verus_spec(with Tracked(owner))]
+            arch_irq::disable_local();
+        }
+        proof_decl! {
+            let tracked permission = owner.tracked_disable(auth);
+        }
+        #[verus_spec(with |= Tracked(permission))]
+        Self { was_enabled }
+    }
+}
+
+verus! {
 
 impl GuardTransfer for DisabledLocalIrqGuard {
     /// # Verified Properties
