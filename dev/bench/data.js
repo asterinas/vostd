@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798102267538,
+  "lastUpdate": 1798169591608,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -21810,6 +21810,96 @@ window.BENCHMARK_DATA = {
             "value": 1459211,
             "unit": "rlimit",
             "extra": "smt-run=302ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "etyyuiope@qq.com",
+            "name": "Hiroki Chen",
+            "username": "hiroki-chen"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a7287d58f30f8ee1ab0add5e7213a81148b51a72",
+          "message": "Add proof-carrying raw callbacks to `vstd_extra` (#1084)\n\n* Add proof-carrying raw callbacks to vstd_extra\n\n`RawCallbackWithProof<S>` is a type-erased, one-shot callback. It keeps the\ninvocation predicate of the context it was built from and consumes a tracked\nproof `S` when it runs, so the proof need not exist when the callback is\nqueued. RCU deferred reclamation will use it to hold a retired pointer until\nthe end of a grace period.\n\nVerus does not support function pointers, so construction, invocation and the\nprivate runner are `external_body`. Two attributes of the type keep that\nboundary sound:\n\n- It rejects recursion through `S`. Otherwise a proof type containing its own\n  callback can state a predicate that negates itself, which proves `false`.\n- It is invariant in `S`. Otherwise a callback verified for a `'static` borrow\n  accepts a shorter one.\n\nThe IRC11 workflow compiles and runs a smoke test, and checks that five misuses\nare rejected for the expected reason, including the two above.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Store the raw callback predicate instead of leaving it uninterpreted\n\n`call_requires` was an uninterpreted function of a struct holding two pointers,\nand the trusted postcondition of `new` equated it with the context's predicate.\nTwo pointers cannot determine every predicate over `S`. With `S` itself a pair\nof pointers, a context that negates the predicate its proof stands for proves\n`false` inside the module.\n\nKeep the predicate in a ghost field and define `call_requires` from it. Verus\nnow proves the postcondition of `new`, and no trusted function has one. The\nfield also makes Verus require `reject_recursive_types(S)`.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Erase raw callbacks as boxed closures instead of raw pointers\n\nThe module stored a context pointer and a runner pointer and transmuted the\nrunner back into a function. The RCU monitor's original callback type is\n`Box<dyn FnOnce() + Send + 'static>`, so keep a boxed closure and add only the\nerased `Tracked<S>` argument.\n\nVerus rejects `dyn FnOnce` because of its `Output` type, so the box sits in an\nopaque struct. `erase` and `call_once` remain trusted, each with a one-line body\nand no postcondition. The runner, the transmute, the raw pointers and the manual\n`Send` impl are gone. The public API is unchanged.\n\nDropping a callback without calling it now drops its context instead of leaking\nit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Follow mode conventions in the raw callback test\n\nPrefix the proof-only field with `tracked_` and declare the proof-only enum\n`tracked`. Also document that each context's `unsafe impl Objective` is trusted,\nbecause Verus requires an explicit impl and does not check it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Rename the raw callback types\n\nUse clearer names, as suggested in review:\n\n- RawCallbackCapture -> CallbackContextBounds\n- RawCallbackContextWithProof -> CallbackContext\n- RawCallbackWithProof -> CallbackWithProof\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T22:11:54-05:00",
+          "tree_id": "04894ef7042778a0064dc1c39539967498214fc7",
+          "url": "https://github.com/asterinas/vostd/commit/a7287d58f30f8ee1ab0add5e7213a81148b51a72"
+        },
+        "date": 1798169590776,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1103188925,
+            "unit": "rlimit",
+            "extra": "verified=5547 errors=0 smt-run=247,554ms wall=215,911ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 307537250,
+            "unit": "rlimit",
+            "extra": "smt-run=82,287ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 139375375,
+            "unit": "rlimit",
+            "extra": "smt-run=29,080ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 127230346,
+            "unit": "rlimit",
+            "extra": "smt-run=16,869ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=2,620ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,464ms"
+          },
+          {
+            "name": "rlimit: utf8",
+            "value": 4462254,
+            "unit": "rlimit",
+            "extra": "smt-run=1,114ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=729ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2027793,
+            "unit": "rlimit",
+            "extra": "smt-run=483ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=589ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1459211,
+            "unit": "rlimit",
+            "extra": "smt-run=350ms"
           }
         ]
       }
