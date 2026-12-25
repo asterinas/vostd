@@ -512,6 +512,8 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
             final(self).front == old(self).front,
             final(self).back == old(self).back,
             old(self).list_id != 0 ==> *final(self) == *old(self),
+            !valid_frame_paddr(frame) ==> *final(self) == *old(self),
+            valid_frame_paddr(frame) ==> final(self).list_id != 0,
             (valid_frame_paddr(frame) && exists|i: int| 0 <= i < owner.list.len()
                 && #[trigger] meta_to_index(owner.list[i].slot_vaddr) == frame_to_index(frame))
                 ==> r,
@@ -605,6 +607,9 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> LinkedList<M> {
                 &&& co.inv()
                 &&& *cursor.list == *old(self)
                 &&& *final(self) == *final(cursor.list)
+                &&& final(owner).list.len() == 0
+                &&& final(owner).metadata_perms.len() == 0
+                &&& final(owner).inv()
             }),
     )]
     pub fn cursor_mut_at(&mut self, frame: Paddr) -> Option<CursorMut<'_, M>> {
