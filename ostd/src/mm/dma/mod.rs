@@ -17,7 +17,7 @@ mod test;
 use crate::sync::{PreemptDisabled, SpinLock, SpinLockGuard};
 use alloc::collections::BTreeSet;
 
-use super::Paddr;
+use super::{HasDaddr, Paddr};
 
 verus! {
 
@@ -88,13 +88,6 @@ pub enum DmaType {
 pub enum DmaError {
     InvalidArgs,
     AlreadyMapped,
-}
-
-/// A trait for types that have mapped address in the device address space.
-pub trait HasDaddr {
-    /// Gets the base address of the mapping in the
-    /// device address space.
-    fn daddr(&self) -> Daddr;
 }
 
 #[verifier::inline]

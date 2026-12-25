@@ -38,7 +38,7 @@ mod test;
 use core::fmt::Debug;
 
 pub use self::{
-    dma::{Daddr, DmaCoherent, /* DmaDirection, DmaStream, DmaStreamSlice, */ HasDaddr},
+    dma::{Daddr, DmaCoherent /* DmaDirection, DmaStream, DmaStreamSlice */},
     frame::{
         Frame,
         allocator::FrameAllocOptions,
@@ -51,7 +51,7 @@ pub use self::{
         VmWriter,
     },
     kspace::{KERNEL_VADDR_RANGE, MAX_USERSPACE_VADDR},
-    mem_obj::{HasPaddr, HasSize},
+    mem_obj::{HasDaddr, HasPaddr, HasSize},
     page_prop::{CachePolicy, PageFlags, PageProperty},
     vm_space::VmSpace,
 };
