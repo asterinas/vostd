@@ -2,7 +2,7 @@
 //! Interrupts.
 mod plic;
 
-use alloc::boxed::Box;
+/*use alloc::boxed::Box;
 use core::{
     fmt,
     ops::{Deref, DerefMut},
@@ -203,4 +203,4 @@ pub(super) struct InterruptSourceOnChip {
     index: usize,
     /// Interrupt source number on the interrupt controller.
     interrupt: u32,
-}
+}*/
