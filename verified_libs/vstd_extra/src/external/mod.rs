@@ -38,6 +38,7 @@ pub mod uart_16550;
 pub mod uefi;
 pub mod uefi_raw;
 pub mod vec;
+pub mod vecdeque;
 #[cfg(target_arch = "x86_64")]
 pub mod x86;
 pub mod xmas_elf;

@@ -180,6 +180,7 @@ impl Default for AtomicCpuId {
 } */
 
 /// Trait for fetching common scheduling information.
+#[verus_verify]
 pub trait CommonSchedInfo {
     /// Gets the CPU that the task is running on or lately ran on.
     fn cpu(&self) -> &AtomicCpuId;
