@@ -43,6 +43,8 @@ use crate::task::{
 
 mod monitor;
 pub mod non_null;
+#[cfg(feature = "irc11")]
+pub mod weak_lock;
 
 verus! {
 
