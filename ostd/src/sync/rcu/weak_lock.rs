@@ -17,22 +17,16 @@ use vstd::{
         ghost_var::{GhostVar, GhostVarAuth},
     },
 };
-use vstd_extra::{
-    atomic_irc11::{
-        AtomicHistory, AtomicId, AtomicPointsTo, Objective, PAtomicWeakPtr, ReleaseViewSeen,
-        ThreadView, ViewAt, ViewSeen, observes_timestamp,
-    },
-    external::NonNullAdditionalFns,
+use vstd_extra::atomic_irc11::{
+    AtomicHistory, AtomicId, AtomicPointsTo, Objective, PAtomicWeakBool, ReleaseViewSeen,
+    ThreadView, ViewAt, ViewSeen, observes_timestamp,
 };
 
 use core::{marker::PhantomData, sync::atomic::Ordering};
 
 verus! {
 
-broadcast use {
-    vstd::atomic_weak::group_view_history,
-    vstd_extra::external::nonnull::group_nonull_axioms,
-};
+broadcast use vstd::atomic_weak::group_view_history;
 
 /// What a lock guarantees about the resource it protects.
 pub trait WeakLockPredicate<R> {
@@ -49,7 +43,7 @@ pub trait WeakLockPredicate<R> {
 }
 
 tracked struct LockState<R> {
-    points_to: AtomicPointsTo<*mut u8>,
+    points_to: AtomicPointsTo<bool>,
     owner: GhostVarAuth<(nat, ThreadView)>,
     available: Option<(ViewAt<R>, GhostVar<(nat, ThreadView)>)>,
 }
@@ -59,7 +53,7 @@ tracked struct LockState<R> {
 // requires having observed its view. Verus does not recognize derived auto
 // impls, so this one is explicit, and the bounds make rustc check each field.
 unsafe impl<R> Objective for LockState<R> where
-    AtomicPointsTo<*mut u8>: Objective,
+    AtomicPointsTo<bool>: Objective,
     GhostVarAuth<(nat, ThreadView)>: Objective,
     Option<(ViewAt<R>, GhostVar<(nat, ThreadView)>)>: Objective,
  {
@@ -82,7 +76,7 @@ impl<R, P: WeakLockPredicate<R>> InvariantPredicate<
         &&& unlocked_is_followed(state.points_to.hist(), state.owner@.0)
         &&& match state.available {
             Some((resource, token)) => {
-                &&& state.points_to.hist().value(state.owner@.0).addr() == 0
+                &&& !state.points_to.hist().value(state.owner@.0)
                 &&& token.id() == key.1
                 &&& P::inv(key.2, resource.value())
                 &&& state.points_to.hist().thread_view(state.owner@.0).contains(
@@ -92,7 +86,7 @@ impl<R, P: WeakLockPredicate<R>> InvariantPredicate<
                     P::required_view(resource.value()),
                 )
             },
-            None => state.points_to.hist().value(state.owner@.0).addr() != 0,
+            None => state.points_to.hist().value(state.owner@.0),
         }
     }
 }
@@ -101,9 +95,9 @@ impl<R, P: WeakLockPredicate<R>> InvariantPredicate<
 ///
 /// An acquiring CAS needs a free timestamp right after the unlocked message it
 /// reads, so it can only read the newest one.
-spec fn unlocked_is_followed(history: AtomicHistory<*mut u8>, newest: nat) -> bool {
+spec fn unlocked_is_followed(history: AtomicHistory<bool>, newest: nat) -> bool {
     forall|ts: nat|
-        history.contains_timestamp(ts) && ts != newest && #[trigger] history.value(ts).addr() == 0
+        history.contains_timestamp(ts) && ts != newest && !#[trigger] history.value(ts)
             ==> history.contains_timestamp(ts + 1)
 }
 
@@ -154,18 +148,16 @@ impl<R> WeakLockGuard<R> {
 }
 
 /// A try-lock that hands a resource `R` over between threads through IRC11 views.
-///
-/// The flag is a [`PAtomicWeakPtr`] that is null when unlocked. It is never
-/// dereferenced.
 pub struct RcuWeakLock<R: 'static, P: WeakLockPredicate<R> + 'static> {
-    atomic: PAtomicWeakPtr<u8>,
+    /// Whether the lock is held.
+    locked: PAtomicWeakBool,
     tracked_state: Tracked<&'static LockInvariant<R, P>>,
 }
 
 impl<R: 'static, P: WeakLockPredicate<R> + 'static> RcuWeakLock<R, P> {
     #[verifier::type_invariant]
     closed spec fn type_inv(self) -> bool {
-        self.atomic.loc() == self.tracked_state@.constant().0
+        self.locked.loc() == self.tracked_state@.constant().0
     }
 }
 
@@ -197,7 +189,7 @@ impl<R: 'static, P: WeakLockPredicate<R> + 'static> RcuWeakLock<R, P> {
         // Start locked: the release store below is then the only unlocked
         // message, so no acquirer can read one that lacks the published view.
         let (atomic, Tracked(mut points_to), Tracked(initial), Ghost(initial_ts)) =
-            PAtomicWeakPtr::<u8>::new(core::ptr::NonNull::<u8>::dangling().as_ptr());
+            PAtomicWeakBool::new(true);
         proof {
             let ghost before = view@;
             let tracked previous = *view;
@@ -214,7 +206,7 @@ impl<R: 'static, P: WeakLockPredicate<R> + 'static> RcuWeakLock<R, P> {
             points_to.get_timestamp_monotonic(view@, initial@);
         }
         let Ghost(stored) = atomic.store(
-            core::ptr::null_mut(),
+            false,
             Ordering::Release,
             Tracked(view),
             Tracked(ReleaseViewSeen::new()),
@@ -233,18 +225,18 @@ impl<R: 'static, P: WeakLockPredicate<R> + 'static> RcuWeakLock<R, P> {
             state,
             0,
         );
-        Self { atomic, tracked_state: Tracked(tracked_static_ref(invariant)) }
+        Self { locked: atomic, tracked_state: Tracked(tracked_static_ref(invariant)) }
     }
 
     // Invariant blocks may contain only one atomic instruction, so the field is
     // read outside them.
-    fn raw_atomic(&self) -> (res: &PAtomicWeakPtr<u8>)
+    fn raw_atomic(&self) -> (res: &PAtomicWeakBool)
         ensures
-            res.loc() == self.atomic.loc(),
+            res.loc() == self.locked.loc(),
         opens_invariants none
         no_unwind
     {
-        &self.atomic
+        &self.locked
     }
 
     /// Tries once to take the lock and imports the last release's view on success.
@@ -269,17 +261,15 @@ impl<R: 'static, P: WeakLockPredicate<R> + 'static> RcuWeakLock<R, P> {
         }
         let result;
         let atomic = self.raw_atomic();
-        let locked = core::ptr::NonNull::<u8>::dangling().as_ptr();
-        let unlocked = core::ptr::null_mut();
         vstd::invariant::open_atomic_invariant!(self.tracked_state.get() => state => {
             let ghost before = state.points_to;
-            let update = atomic.compare_exchange(unlocked, locked,
+            let update = atomic.compare_exchange(false, true,
                 Ordering::AcqRel, Ordering::Relaxed, Tracked(view),
                 Tracked(ReleaseViewSeen::new()), Tracked(&mut state.points_to));
             match update.0 { Ok(_) => {
                 let tracked guard;
                 proof {
-                    assert(before.hist().value(update.2@.load_timestamp).addr() == 0);
+                    assert(!before.hist().value(update.2@.load_timestamp));
                     assert(update.2@.load_timestamp == state.owner@.0);
                     let tracked (resource, mut token) = state.available.tracked_take();
                     state.owner.update(&mut token, (update.2@.load_timestamp + 1, view@));
@@ -294,7 +284,7 @@ impl<R: 'static, P: WeakLockPredicate<R> + 'static> RcuWeakLock<R, P> {
                     let tracked resource = resource.into_inner(*view);
                     guard = WeakLockGuard { resource, token };
                     lemma_append_keeps_unlocked_followed(before.hist(), update.2@.load_timestamp,
-                        update.2@.load_timestamp + 1, locked, update.2@.store_message_view);
+                        update.2@.load_timestamp + 1, true, update.2@.store_message_view);
                 }
                 result = (true, Tracked(Some(guard)));
             }, Err(_) => {
@@ -322,7 +312,6 @@ impl<R: 'static, P: WeakLockPredicate<R> + 'static> RcuWeakLock<R, P> {
             use_type_invariant(self);
         }
         let atomic = self.raw_atomic();
-        let unlocked = core::ptr::null_mut();
         let tracked WeakLockGuard { resource, mut token } = guard;
         // The release store below publishes the view at which the resource was parked.
         let tracked (resource, parked) = ViewAt::new_incl(resource, *view);
@@ -342,13 +331,13 @@ impl<R: 'static, P: WeakLockPredicate<R> + 'static> RcuWeakLock<R, P> {
             }
             let ghost before = state.points_to;
             let ghost newest = state.owner@.0;
-            let Ghost(stored) = atomic.store(unlocked, Ordering::Release,
+            let Ghost(stored) = atomic.store(false, Ordering::Release,
                 Tracked(view), Tracked(ReleaseViewSeen::new()), Tracked(&mut state.points_to));
             proof {
                 state.owner.update(&mut token, (stored.timestamp, view@));
                 state.available = Some((resource, token));
                 lemma_append_keeps_unlocked_followed(before.hist(), newest,
-                    stored.timestamp, unlocked, stored.message_view);
+                    stored.timestamp, false, stored.message_view);
             }
         });
     }
@@ -361,25 +350,26 @@ verus! {
 /// Appending a newer message keeps every older unlocked message followed, as
 /// long as the old newest message was locked or the new one directly follows it.
 proof fn lemma_append_keeps_unlocked_followed(
-    history: AtomicHistory<*mut u8>,
+    history: AtomicHistory<bool>,
     newest: nat,
     timestamp: nat,
-    value: *mut u8,
+    value: bool,
     message_view: ThreadView,
 )
     requires
         history.is_max_timestamp(newest),
         unlocked_is_followed(history, newest),
         newest < timestamp,
-        history.value(newest).addr() != 0 || timestamp == newest + 1,
+        history.value(newest) || timestamp == newest + 1,
     ensures
         history.insert(timestamp, value, message_view).is_max_timestamp(timestamp),
         unlocked_is_followed(history.insert(timestamp, value, message_view), timestamp),
 {
     let next = history.insert(timestamp, value, message_view);
     assert forall|ts: nat|
-        next.contains_timestamp(ts) && ts != timestamp && #[trigger] next.value(ts).addr()
-            == 0 implies next.contains_timestamp(ts + 1) by {
+        next.contains_timestamp(ts) && ts != timestamp && !#[trigger] next.value(
+            ts,
+        ) implies next.contains_timestamp(ts + 1) by {
         assert(history.contains_timestamp(ts));
         assert(history.value(ts) == next.value(ts));
         if ts != newest {
