@@ -319,6 +319,7 @@ dependencies = [
  "iced-x86",
  "id-alloc",
  "int-to-c-enum",
+ "linux-boot-params",
  "log",
  "loongArch64",
  "minicov",
