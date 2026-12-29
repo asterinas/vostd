@@ -292,6 +292,7 @@ specify_vmx_constants! {
 
 specify_vmx_constants! {
     guest;
+    VMX_PREEMPTION_TIMER_VALUE = 0x482eu32,
     RIP = 0x681eu32,
 }
 
@@ -309,6 +310,7 @@ specify_vmx_constants! {
     VMEXIT_MSR_LOAD_COUNT = 0x4010u32,
     VMENTRY_CONTROLS = 0x4012u32,
     VMENTRY_MSR_LOAD_COUNT = 0x4014u32,
+    VMENTRY_INTERRUPTION_INFO_FIELD = 0x4016u32,
     SECONDARY_PROCBASED_EXEC_CONTROLS = 0x401eu32,
 }
 

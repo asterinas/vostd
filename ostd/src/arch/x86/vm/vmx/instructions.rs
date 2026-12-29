@@ -143,12 +143,9 @@ pub(super) unsafe fn vmptrld(vmcs_region: Paddr, _irq_guard: &DisabledLocalIrqGu
 /// The tracked access must belong to this uninterrupted activation.
 #[verus_verify(external_body)]
 #[verus_spec(result =>
-    with
-        Tracked(observed): Tracked<&mut Ghost<(u32, Result<usize>)>>,
-        Tracked(access): Tracked<&VmcsAccess>,
+    with Tracked(access): Tracked<&mut VmcsAccess>,
     ensures
-        final(observed)@ == (field, result),
-        access.agrees(field, result),
+        old(access).read(field, result, *final(access)),
 )]
 pub(super) unsafe fn vmread(field: u32, _irq_guard: &DisabledLocalIrqGuard) -> Result<usize> {
     let value: usize;

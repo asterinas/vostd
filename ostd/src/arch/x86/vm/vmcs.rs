@@ -13,7 +13,7 @@ use vstd_extra::{
 
 use super::vmx::{
     control_register_is_valid_spec,
-    vmcs::{VmcsAccess, committed, lemma_commit_write, successful_writes},
+    vmcs::{VmcsAccess, VmcsEvent, committed, lemma_commit_event},
 };
 
 use ::x86::{
@@ -293,9 +293,13 @@ macro_rules! write_vmcs_fields {
 
 verus! {
 
-broadcast use lemma_commit_write;
+broadcast use lemma_commit_event;
 
-pub(super) open spec fn configured(caps: Seq<(u32, u64)>, writes: Seq<(u32, usize)>) -> bool {
+pub(super) open spec fn configured(
+    caps: Seq<(u32, u64)>,
+    writes: Seq<VmcsEvent>,
+    result: Result<()>,
+) -> bool {
     &&& caps.len() <= 5
     &&& caps.len() <= writes.len()
     &&& forall|i: int|
@@ -303,14 +307,22 @@ pub(super) open spec fn configured(caps: Seq<(u32, u64)>, writes: Seq<(u32, usiz
             let c = controls()[i];
             let cap = (#[trigger] caps[i]).1;
             let value = c.fixed(cap);
-            &&& writes[i] == (c.field_spec(), value as usize)
+            &&& writes[i] == VmcsEvent::Write(
+                c.field_spec(),
+                value as usize,
+                if i == writes.len() - 1 {
+                    result
+                } else {
+                    Ok(())
+                },
+            )
             &&& c.supported_by(cap) ==> c.fixed_valid(cap)
         }
 }
 
 pub(super) open spec fn fixed_writes(
     caps: Seq<(u32, u64)>,
-    writes: Seq<(u32, usize)>,
+    writes: Seq<VmcsEvent>,
     result: Result<()>,
 ) -> bool {
     let fields = seq![
@@ -328,8 +340,17 @@ pub(super) open spec fn fixed_writes(
     } else {
         5
     }
-    &&& configured(caps, writes)
-    &&& forall|i: int| 5 <= i < writes.len() ==> #[trigger] writes[i] == (fields[i - 5], 0usize)
+    &&& configured(caps, writes, result)
+    &&& forall|i: int|
+        5 <= i < writes.len() ==> #[trigger] writes[i] == VmcsEvent::Write(
+            fields[i - 5],
+            0usize,
+            if i == writes.len() - 1 {
+                result
+            } else {
+                Ok(())
+            },
+        )
     &&& if result is Ok {
         writes.len() == 12
     } else {
@@ -368,13 +389,12 @@ impl CurrentVmcs<'_> {
             self.owns(*old(writes)),
         ensures
             self.owns(*final(writes)),
-            final(writes).fields() == committed(old(writes).fields(), final(writes)@, result),
+            final(writes).fields() == committed(old(writes).fields(), final(writes)@),
             selected(final(reads)@.0, final(reads)@.1),
             fixed_writes(final(reads)@.1, final(writes)@, result),
             result is Ok ==> final(writes).fields().contains_pair(
                 control::VMENTRY_CONTROLS, controls()[4].fixed(final(reads)@.1[4].1) as usize),
-            successful_writes(final(writes)@, result).all(|w: (u32, usize)|
-                final(writes).fields().contains_pair(w.0, w.1)),
+            final(writes)@.all(|w: VmcsEvent| w matches VmcsEvent::Write(f, v, Ok(())) ==> final(writes).fields().contains_pair(f, v)),
     )]
     pub(super) fn setup_fixed_controls(&self, _vmx_guard: &VmxGuard) -> Result<()> {
         // SAFETY: `_vmx_guard` guarantees VMX support on every CPU.
@@ -391,11 +411,11 @@ impl CurrentVmcs<'_> {
                 selected(vmx_basic, reads@.1),
                 reads@.1.len() == rows.index(),
                 writes@.len() == rows.index(),
-                configured(reads@.1, writes@),
-                forall|i: int| 0 <= i < rows.index() ==> (#[trigger] writes@[i]).0 == controls()[i].field,
-                writes@.all(|w: (u32, usize)| writes.fields().contains_pair(w.0, w.1)),
+                configured(reads@.1, writes@, Ok(())),
+                forall|i: int| 0 <= i < rows.index() ==> (#[trigger] writes@[i])->Write_0 == controls()[i].field,
+                writes@.all(|w: VmcsEvent| w matches VmcsEvent::Write(f, v, Ok(())) && writes.fields().contains_pair(f, v)),
                 self.owns(*writes),
-                writes.fields() == committed(old(writes).fields(), writes@, Ok(())),
+                writes.fields() == committed(old(writes).fields(), writes@),
         )]
         for control in &VMCS_CONTROLS {
             // SAFETY: `_vmx_guard` guarantees support for these capability MSRs,
@@ -436,38 +456,37 @@ impl CurrentVmcs<'_> {
     /// `eptp` must identify a valid EPT that isolates guest memory from the host.
     /// Page-table and backing frames must remain alive while the guest can access them.
     #[verus_spec(result =>
-        with
-            Tracked(observed): Tracked<&mut Ghost<(u32, Result<usize>)>>,
-            Tracked(writes): Tracked<&mut VmcsAccess>,
-        requires
-            self.owns(*old(writes)),
+        with Tracked(access): Tracked<&mut VmcsAccess>,
+        requires self.owns(*old(access)),
         ensures
-            self.owns(*final(writes)),
-            final(writes).fields() == committed(old(writes).fields(), final(writes)@, result),
-            final(writes)@.len() < 2 ==> final(writes).fields() == old(writes).fields(),
-            final(observed)@.0 == control::VMENTRY_CONTROLS,
-            old(writes).agrees(control::VMENTRY_CONTROLS, final(observed)@.1),
+            self.owns(*final(access)),
+            final(access).fields() == committed(old(access).fields(), final(access)@),
+            final(access)@.len() < 3 ==> final(access).fields() == old(access).fields(),
             result is Err ==> result == Err(Error::InvalidArgs),
-            match final(observed)@.1 {
-                Err(e) => result == Err(e) && final(writes)@.len() == 0,
-                Ok(old_entry) => {
-                    let entry = (control::VMENTRY_CONTROLS, guest_entry(old_entry, guest_efer));
-                    let ept = (control::EPTP_FULL, (eptp | 0x1eu64) as usize);
-                    &&& guest_mode_valid(old_entry, guest_efer)
-                    &&& final(writes)@.len() == 2 ==> final(writes).fields().contains_pair(
-                        entry.0, entry.1 as u32 as usize)
-                    &&& result is Ok ==> final(writes).fields().contains_pair(ept.0, ept.1)
-                    &&& (result is Err && final(writes)@ =~= seq![entry])
-                        || final(writes)@ =~= seq![entry, ept]
-                },
+            final(access)@[0] matches VmcsEvent::Read(field, sample) && {
+                &&& field == control::VMENTRY_CONTROLS
+                &&& old(access).agrees(field, sample)
+                &&& match sample {
+                    Err(e) => result == Err(e) && final(access)@.len() == 1,
+                    Ok(old_entry) => {
+                        let entry = guest_entry(old_entry, guest_efer);
+                        let ept = (eptp | 0x1eu64) as usize;
+                        &&& guest_mode_valid(old_entry, guest_efer)
+                        &&& final(access)@.len() == 3 ==> final(access).fields().contains_pair(field, entry as u32 as usize)
+                        &&& result is Ok ==> final(access).fields().contains_pair(control::EPTP_FULL, ept)
+                        &&& (result is Err && final(access)@.len() == 2 && final(access)@[1] == VmcsEvent::Write(field, entry, result))
+                            || (final(access)@.len() == 3 && final(access)@[1] == VmcsEvent::Write(field, entry, Ok(()))
+                            && final(access)@[2] == VmcsEvent::Write(control::EPTP_FULL, ept, result))
+                    },
+                }
             },
     )]
     pub(super) unsafe fn sync_controls(&self, eptp: u64, guest_efer: u64) -> Result<()> {
         const EPT_MEM_TYPE_WB: u64 = 6;
         const EPT_PAGE_WALK_LENGTH_4_LEVELS: u64 = 3 << 3;
 
-        proof! { self.begin_trace(writes); }
-        let mut entry = (#[verus_spec(with Tracked(observed), Tracked(&*writes))]
+        proof! { self.begin_trace(access); }
+        let mut entry = (#[verus_spec(with Tracked(access))]
         self.read(control::VMENTRY_CONTROLS))?
             & !(EntryControls::IA32E_MODE_GUEST.bits() as usize);
         if guest_efer & EferFlags::LONG_MODE_ACTIVE.bits() != 0 {
@@ -475,7 +494,7 @@ impl CurrentVmcs<'_> {
         }
 
         proof! {
-            let old_entry = observed@.1->Ok_0;
+            let old_entry = access@[0]->Read_1->Ok_0;
             let c = controls()[4];
             lemma_control_masks(4);
             assert((guest_entry(old_entry, guest_efer) & (IA32E_MODE_GUEST as usize) != 0)
@@ -494,7 +513,7 @@ impl CurrentVmcs<'_> {
         // SAFETY: `VmxGuard` validates both guest modes, and the caller guarantees
         // EPT isolation and frame lifetimes.
         unsafe {
-            write_vmcs_fields!(self, writes;
+            write_vmcs_fields!(self, access;
                 [control::VMENTRY_CONTROLS, entry],
                 [control::EPTP_FULL, eptp],
             )

@@ -116,21 +116,35 @@ verus! {
 
 pub(in crate::arch::vm) type VmcsFields = Map<u32, usize>;
 
+pub(in crate::arch::vm) ghost enum VmcsEvent {
+    Read(u32, Result<usize>),
+    Write(u32, usize, Result<()>),
+}
+
+impl VmcsEvent {
+    pub(in crate::arch::vm) open spec fn apply(self, fields: VmcsFields) -> VmcsFields {
+        match self {
+            Self::Write(field, value, Ok(())) => written(fields, field, value),
+            _ => fields,
+        }
+    }
+}
+
 /// Pair a fresh token with each exclusive activation. Discard it on VMCS switch,
 /// VMCLEAR or guest entry.
 pub(in crate::arch::vm) tracked struct VmcsAccess {
     tracked session: Empty<()>,
     ghost known: VmcsFields,
-    ghost attempts: Seq<(u32, usize)>,
+    ghost events: Seq<VmcsEvent>,
 }
 
 impl VmcsAccess {
     proof fn fresh() -> (tracked access: Self)
         ensures
             access.fields() == Map::<u32, usize>::empty(),
-            access@ == Seq::<(u32, usize)>::empty(),
+            access@ == Seq::<VmcsEvent>::empty(),
     {
-        Self { session: Empty::new(), known: Map::empty(), attempts: Seq::empty() }
+        Self { session: Empty::new(), known: Map::empty(), events: Seq::empty() }
     }
 
     pub(in crate::arch::vm) closed spec fn session(self) -> Loc {
@@ -141,8 +155,8 @@ impl VmcsAccess {
         self.known
     }
 
-    pub(in crate::arch::vm) closed spec fn view(self) -> Seq<(u32, usize)> {
-        self.attempts
+    pub(in crate::arch::vm) closed spec fn view(self) -> Seq<VmcsEvent> {
+        self.events
     }
 
     pub(in crate::arch::vm) open spec fn agrees(self, field: u32, result: Result<usize>) -> bool {
@@ -150,6 +164,18 @@ impl VmcsAccess {
             Ok(value) => self.fields().contains_key(field) ==> value == self.fields()[field],
             Err(e) => e == Error::InvalidArgs,
         }
+    }
+
+    pub(in crate::arch::vm) open spec fn read(
+        self,
+        field: u32,
+        result: Result<usize>,
+        after: Self,
+    ) -> bool {
+        &&& after.session() == self.session()
+        &&& after.fields() == self.fields()
+        &&& after@ == self@.push(VmcsEvent::Read(field, result))
+        &&& self.agrees(field, result)
     }
 
     pub(in crate::arch::vm) open spec fn wrote(
@@ -160,7 +186,7 @@ impl VmcsAccess {
         after: Self,
     ) -> bool {
         &&& after.session() == self.session()
-        &&& after@ == self@.push((field, value))
+        &&& after@ == self@.push(VmcsEvent::Write(field, value, result))
         &&& match result {
             Ok(()) => after.fields() == written(self.fields(), field, value),
             Err(e) => e == Error::InvalidArgs && after.fields() == self.fields(),
@@ -175,9 +201,9 @@ impl CurrentVmcs<'_> {
         ensures
             self.owns(*final(access)),
             final(access).fields() == old(access).fields(),
-            final(access)@ == Seq::<(u32, usize)>::empty(),
+            final(access)@ == Seq::<VmcsEvent>::empty(),
     {
-        access.attempts = Seq::empty();
+        access.events = Seq::empty();
     }
 
     pub(in crate::arch::vm) closed spec fn owns(&self, access: VmcsAccess) -> bool {
@@ -197,7 +223,8 @@ pub(in crate::arch::vm) open spec fn written(
         == x86::VMENTRY_CONTROLS || field == x86::EXCEPTION_BITMAP || field
         == x86::PAGE_FAULT_ERR_CODE_MASK || field == x86::PAGE_FAULT_ERR_CODE_MATCH || field
         == x86::CR3_TARGET_COUNT || field == x86::VMEXIT_MSR_STORE_COUNT || field
-        == x86::VMEXIT_MSR_LOAD_COUNT || field == x86::VMENTRY_MSR_LOAD_COUNT {
+        == x86::VMEXIT_MSR_LOAD_COUNT || field == x86::VMENTRY_MSR_LOAD_COUNT || field
+        == x86::VMX_PREEMPTION_TIMER_VALUE || field == x86::VMENTRY_INTERRUPTION_INFO_FIELD {
         before.insert(field, value as u32 as usize)
     } else {
         // Unmodeled writes may alias known fields, e.g. EPTP_HIGH changes EPTP_FULL.
@@ -205,45 +232,22 @@ pub(in crate::arch::vm) open spec fn written(
     }
 }
 
-pub(in crate::arch::vm) open spec fn successful_writes(
-    attempts: Seq<(u32, usize)>,
-    result: Result<()>,
-) -> Seq<(u32, usize)> {
-    if result is Err && attempts.len() > 0 {
-        attempts.drop_last()
-    } else {
-        attempts
-    }
-}
-
 pub(in crate::arch::vm) open spec fn committed(
     before: VmcsFields,
-    attempts: Seq<(u32, usize)>,
-    result: Result<()>,
+    events: Seq<VmcsEvent>,
 ) -> VmcsFields {
-    successful_writes(attempts, result).fold_left(
-        before,
-        |fields: VmcsFields, w: (u32, usize)| written(fields, w.0, w.1),
-    )
+    events.fold_left(before, |fields: VmcsFields, event: VmcsEvent| event.apply(fields))
 }
 
-pub(in crate::arch::vm) broadcast proof fn lemma_commit_write(
+pub(in crate::arch::vm) broadcast proof fn lemma_commit_event(
     before: VmcsFields,
-    attempts: Seq<(u32, usize)>,
-    w: (u32, usize),
-    result: Result<()>,
+    events: Seq<VmcsEvent>,
+    event: VmcsEvent,
 )
     ensures
-        #[trigger] committed(before, attempts.push(w), result) == {
-            let prior = committed(before, attempts, Ok(()));
-            if result is Ok {
-                written(prior, w.0, w.1)
-            } else {
-                prior
-            }
-        },
+        #[trigger] committed(before, events.push(event)) == event.apply(committed(before, events)),
 {
-    assert(attempts.push(w).drop_last() =~= attempts);
+    assert(events.push(event).drop_last() =~= events);
 }
 
 } // verus!
@@ -266,19 +270,16 @@ impl CurrentVmcs<'_> {
 
     /// Reads a field from this VMCS.
     #[verus_spec(result =>
-        with
-            Tracked(observed): Tracked<&mut Ghost<(u32, Result<usize>)>>,
-            Tracked(access): Tracked<&VmcsAccess>,
-        requires
-            self.owns(*access),
+        with Tracked(access): Tracked<&mut VmcsAccess>,
+        requires self.owns(*old(access)),
         ensures
-            final(observed)@ == (field, result),
-            access.agrees(field, result),
+            self.owns(*final(access)),
+            old(access).read(field, result, *final(access)),
     )]
     pub(in crate::arch::vm) fn read(&self, field: u32) -> Result<usize> {
         // SAFETY: The guards keep VMX enabled and this VMCS current on this CPU.
         unsafe {
-            #[verus_spec(with Tracked(observed), Tracked(access))]
+            #[verus_spec(with Tracked(access))]
             instructions::vmread(field, self.irq_guard)
         }
     }
