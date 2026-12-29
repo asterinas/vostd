@@ -299,14 +299,14 @@ impl<'a> VmSpaceOwner {
     /// - The reader must be well-formed with respect to the [`VmSpaceOwner`].
     /// - The reader's virtual address range must be mapped within the [`VmSpaceOwner`]'s memory view.
     /// ## Postconditions
-    /// - The reader will be added to the [`VmSpace`]'s readers list.
+    /// - The VM space owner remains active and preserves its invariant.
     /// - The reader will be activated with a view of its virtual address range taken from the [`VmSpaceOwner`]'s memory view.
     /// ## Safety
     /// - The function preserves all memory invariants.
     /// - The [`MemView`] invariants ensure that the reader has a consistent view of memory.
     /// - The [`VmSpaceOwner`] invariants ensure that the viewed memory is owned exclusively by this [`VmSpace`].
     #[inline(always)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             old(self).mem_view matches Some(mv) &&
                 forall |va: usize|
@@ -320,6 +320,8 @@ impl<'a> VmSpaceOwner {
             old(owner_r).mem_view is None,
             reader.inv(),
         ensures
+            final(self).inv(),
+            final(self).active,
             reader.wf(*final(owner_r)),
             final(owner_r).mem_view == Some(VmIoMemView::ReadView(old(self).mem_view@->0.borrow_at(
                 old(owner_r).range.start,

@@ -3,8 +3,8 @@
 //! These specifications are determined with careful inspection of the std library source code and documentation, and trusted as TCB.
 //! They are subject to change if `vstd` covers more cases in the future.
 pub mod acpi;
+mod array;
 mod bitvec;
-mod bool;
 pub mod btree;
 pub mod c_str;
 pub mod cmp;
@@ -33,6 +33,7 @@ pub mod str;
 #[cfg(target_arch = "x86_64")]
 pub mod tdx_guest;
 pub mod time;
+pub mod uart_16550;
 #[cfg(target_arch = "x86_64")]
 pub mod uefi;
 pub mod uefi_raw;

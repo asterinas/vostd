@@ -38,7 +38,7 @@ mod test;
 use core::fmt::Debug;
 
 pub use self::{
-    dma::{Daddr, DmaCoherent, /* DmaDirection, DmaStream, DmaStreamSlice, */ HasDaddr},
+    dma::{Daddr, DmaCoherent /* DmaDirection, DmaStream, DmaStreamSlice */},
     frame::{
         Frame,
         allocator::FrameAllocOptions,
@@ -51,7 +51,7 @@ pub use self::{
         VmWriter,
     },
     kspace::{KERNEL_VADDR_RANGE, MAX_USERSPACE_VADDR},
-    mem_obj::{HasPaddr, HasSize},
+    mem_obj::{HasDaddr, HasPaddr, HasSize},
     page_prop::{CachePolicy, PageFlags, PageProperty},
     vm_space::VmSpace,
 };
@@ -279,7 +279,10 @@ pub(crate) const fn nr_base_per_page<C: PagingConstsTrait>(level: PagingLevel) -
 }
 
 /// Checks if the given address is page-aligned.
-pub const fn is_page_aligned(p: usize) -> bool {
+pub const fn is_page_aligned(p: usize) -> bool
+    returns
+        (p & ((PAGE_SIZE - 1) as usize)) == 0,
+{
     (p & (PAGE_SIZE - 1)) == 0
 }
 
