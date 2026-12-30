@@ -45,7 +45,7 @@ impl<'a, C: PageTableConfig> OwnerOf for ChildRef<'a, C> {
                 &&& node.slot_vaddr() == owner.node().slot_vaddr()
                 &&& node@.ptr_inv()
                 &&& node.external_meta_wf(owner.node().metadata)
-                &&& node@.tracked_metadata_perm@ matches Some(permission) ==> {
+                &&& node@.metadata_perm_option() matches Some(permission) ==> {
                     &&& node.inv()
                     &&& owner.node().matches_permission(permission)
                 }

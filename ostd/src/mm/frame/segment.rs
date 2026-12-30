@@ -1039,6 +1039,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage>> Segment<M> {
         ensures
             final(regions).inv(),
     )]
+    #[verifier::spinoff_prover]
     pub fn drop(self) {
         let ghost n = self.len();
         let mut paddr = self.range.start;

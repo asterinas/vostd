@@ -30,7 +30,11 @@ use crate::{
 
 verus! {
 
-broadcast use group_ghost_tree_lemmas;
+broadcast use {
+    group_ghost_tree_lemmas,
+    crate::mm::frame::lemma_frame_from_perms,
+    crate::mm::frame::lemma_frame_without_metadata,
+};
 
 pub struct Entry<'a, 'rcu, C: PageTableConfig> {
     /// The page table entry.
@@ -256,8 +260,8 @@ impl<'a, 'rcu, C: PageTableConfig> Entry<'a, 'rcu, C> {
             old(parent_owner).metaregion_sound_node(*old(regions)),
         ensures
             res matches Child::PageTable(node) ==> {
-                &&& node.tracked_slot_perm@ == final(regions).slots[final(owner).node().slot_index]
-                &&& node.tracked_metadata_perm@ == old(owner).node_permission
+                &&& node.slot_perm_ref() == final(regions).slots[final(owner).node().slot_index]
+                &&& node.metadata_perm_option() == old(owner).node_permission
             },
             final(self).invariants(*final(new_owner), *final(regions)),
             res.invariants(*final(owner), *final(regions)),
@@ -1316,8 +1320,8 @@ impl<'rcu, C: PageTableConfig> PageTableGuard<'rcu, C> {
             old(parent_owner).metaregion_sound_node(*old(regions)),
         ensures
             res matches Child::PageTable(node) ==> {
-                &&& node.tracked_slot_perm@ == final(regions).slots[final(owner).node().slot_index]
-                &&& node.tracked_metadata_perm@ == old(owner).node_permission
+                &&& node.slot_perm_ref() == final(regions).slots[final(owner).node().slot_index]
+                &&& node.metadata_perm_option() == old(owner).node_permission
             },
             res.invariants(*final(owner), *final(regions)),
             final(new_owner).inv(),

@@ -49,7 +49,7 @@ use crate::specs::{
     },
 };
 
-use core::{marker::PhantomData, ops::Range};
+use core::ops::Range;
 
 //use log::info;
 pub(crate) mod kvirt_area;
@@ -75,6 +75,8 @@ use crate::{
 };
 
 verus! {
+
+broadcast use crate::mm::frame::lemma_frame_from_perms;
 
 /// The shortest supported address width is 39 bits. And the literal
 /// values are written for 48 bits address width. Adjust the values
@@ -229,8 +231,8 @@ unsafe impl PageTableConfig for KernelPtConfig {
                 Tracked(
                     Some(
                         FrameRawPerms {
-                            slot_perm: frame.tracked_slot_perm@,
-                            metadata_perm: frame.tracked_metadata_perm@->0,
+                            slot_perm: frame.slot_perm_ref(),
+                            metadata_perm: frame.frac_metadata_perm(),
                         },
                     ),
                 ),
@@ -301,14 +303,10 @@ unsafe impl PageTableConfig for KernelPtConfig {
     ) -> Self::Item {
         if prop.flags.contains(PageFlags::AVAIL1) {
             MappedItem::Tracked(
-                Frame::<MetaSlotStorage> {
-                    ptr: (perm@->0).slot_perm.ptr(),
-                    _marker: PhantomData,
-                    #[cfg(verus_keep_ghost_body)]
-                    tracked_slot_perm: Tracked((perm@->0).slot_perm),
-                    #[cfg(verus_keep_ghost_body)]
-                    tracked_metadata_perm: Tracked(Some((perm@->0).metadata_perm)),
-                },
+                Frame::<MetaSlotStorage>::from_perms_spec(
+                    (perm@->0).slot_perm,
+                    Some((perm@->0).metadata_perm),
+                ),
                 Self::decode_tracked_prop(prop),
             )
         } else {
@@ -367,6 +365,7 @@ unsafe impl PageTableConfig for KernelPtConfig {
 
         match item {
             MappedItem::Tracked(frame, prop_actual) => {
+                frame.lemma_from_own_perms();
                 assert(Self::item_well_formed(item));
                 prop_actual.lemma_avail1_tag_encoding();
             },

@@ -308,7 +308,7 @@ impl<'rcu, C: PageTableConfig> NodeOwner<C> {
     pub open spec fn relate_guard(self, guard: PageTableGuard<'rcu, C>) -> bool {
         &&& guard.inner@.wf(self)
         &&& guard.inner.external_meta_wf(self.metadata)
-        &&& guard.inner@.tracked_metadata_perm@ matches Some(permission) ==> {
+        &&& guard.inner@.metadata_perm_option() matches Some(permission) ==> {
             &&& guard.inner.inv()
             &&& self.matches_permission(permission)
         }
