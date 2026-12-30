@@ -410,6 +410,15 @@ impl<T> PAtomicWeakPtr<T> {
     }
 }
 
+/// Whether `view` has observed the write at `timestamp` or a later one.
+pub open spec fn observes_timestamp<T>(
+    points_to: AtomicPointsTo<T>,
+    view: ThreadView,
+    timestamp: Timestamp,
+) -> bool {
+    points_to.get_timestamp(view) matches Some(seen) && timestamp <= seen
+}
+
 /// The partial order used for weak-memory views, written from old to new.
 pub open spec fn view_le(old_view: ThreadView, new_view: ThreadView) -> bool {
     new_view.contains(old_view)
