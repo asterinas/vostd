@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798604125551,
+  "lastUpdate": 1798621574704,
   "repoUrl": "https://github.com/asterinas/vostd",
   "entries": {
     "verify-perf": [
@@ -22080,6 +22080,96 @@ window.BENCHMARK_DATA = {
             "value": 1459211,
             "unit": "rlimit",
             "extra": "smt-run=293ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "22045841+Marsman1996@users.noreply.github.com",
+            "name": "Yuwei LIU",
+            "username": "Marsman1996"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "691899778c773d2598c13ebcab62aee3f3fbfcc8",
+          "message": "prove: verify frame-to-UFrame size and linked-list cursor operations (#1004)\n\n* prove: verify frame-to-UFrame size and linked-list cursor operations\n\n* refine: use_type_invariant\n\n* refine: restrict vis\n\n* fix: rlimit error in loongarch\n\n* fix: rlimit\n\n* refine: frame permission proofs and linked list contracts\n\n* refine: enhence frame clone and linked-list lookup postconditions",
+          "timestamp": "2026-12-30T16:56:34+08:00",
+          "tree_id": "d44e82d1d651a760abd14cf9fad0c858cf9275d5",
+          "url": "https://github.com/asterinas/vostd/commit/691899778c773d2598c13ebcab62aee3f3fbfcc8"
+        },
+        "date": 1798621573976,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "total rlimit",
+            "value": 1197055985,
+            "unit": "rlimit",
+            "extra": "verified=5494 errors=0 smt-run=301,760ms wall=257,791ms"
+          },
+          {
+            "name": "rlimit: mm::page_table::cursor",
+            "value": 375384167,
+            "unit": "rlimit",
+            "extra": "smt-run=102,087ms"
+          },
+          {
+            "name": "rlimit: specs::mm::page_table::cursor::cursor_steps",
+            "value": 135262797,
+            "unit": "rlimit",
+            "extra": "smt-run=34,677ms"
+          },
+          {
+            "name": "rlimit: mm::frame::linked_list",
+            "value": 122308214,
+            "unit": "rlimit",
+            "extra": "smt-run=19,669ms"
+          },
+          {
+            "name": "rlimit: std_specs::bits",
+            "value": 25097301,
+            "unit": "rlimit",
+            "extra": "smt-run=3,161ms"
+          },
+          {
+            "name": "rlimit: seq_lib",
+            "value": 8483101,
+            "unit": "rlimit",
+            "extra": "smt-run=1,804ms"
+          },
+          {
+            "name": "rlimit: utf8",
+            "value": 4462254,
+            "unit": "rlimit",
+            "extra": "smt-run=1,291ms"
+          },
+          {
+            "name": "rlimit: temporal_logic::rules",
+            "value": 3161615,
+            "unit": "rlimit",
+            "extra": "smt-run=798ms"
+          },
+          {
+            "name": "rlimit: bits",
+            "value": 2027793,
+            "unit": "rlimit",
+            "extra": "smt-run=567ms"
+          },
+          {
+            "name": "rlimit: ghost_tree",
+            "value": 1920072,
+            "unit": "rlimit",
+            "extra": "smt-run=678ms"
+          },
+          {
+            "name": "rlimit: inferred_initializers",
+            "value": 1459211,
+            "unit": "rlimit",
+            "extra": "smt-run=397ms"
           }
         ]
       }
