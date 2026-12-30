@@ -138,11 +138,16 @@ pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
     }
 }
 
+verus! {
+
+/// Flush all TLB entries except for the global-page entries.
+#[verifier::external_body]
 pub(crate) fn tlb_flush_all_excluding_global() {
     // TODO: excluding global?
     riscv::asm::sfence_vma_all()
 }
 
+} // verus!
 pub(crate) fn tlb_flush_all_including_global() {
     riscv::asm::sfence_vma_all()
 }

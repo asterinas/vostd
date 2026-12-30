@@ -700,15 +700,14 @@ impl<'rcu, C: PageTableConfig> Cursor<'rcu, C> {
             !old(self).find_next_panic_condition(len),
         ensures
             final(self).invariants(*final(owner), *final(regions), *final(guards)),
-            res is Some ==> {
-                &&& res->0 == final(self).va
+            res matches Some(va) ==> {
+                &&& va == final(self).va
+                &&& old(self).va <= va < old(self).va + len
                 &&& final(owner).level <= final(owner).guard_level
                 &&& final(owner).in_barrier_va()
+                &&& Self::find_not_unmap_subtree_ensures(*old(owner), *final(owner))
             },
-            res is Some ==> Self::find_not_unmap_subtree_ensures(*old(owner), *final(owner)),
-            res is None ==> {
-                &&& final(self).va >= old(self).va + len
-            },
+            res is None ==> final(self).va >= old(self).va + len,
     )]
     pub fn find_next(&mut self, len: usize) -> Option<Vaddr> {
         #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]
@@ -2164,11 +2163,14 @@ impl<'rcu, C: PageTableConfig> CursorMut<'rcu, C> {
             !old(self).0.find_next_panic_condition(len),
         ensures
             final(self).0.invariants(*final(owner), *final(regions), *final(guards)),
-            res is Some ==> {
-                &&& res->0 == final(self).0.va
+            res matches Some(va) ==> {
+                &&& va == final(self).0.va
+                &&& old(self).0.va <= va < old(self).0.va + len
                 &&& final(owner).level <= final(owner).guard_level
                 &&& final(owner).in_barrier_va()
+                &&& Cursor::<C>::find_not_unmap_subtree_ensures(*old(owner), *final(owner))
             },
+            res is None ==> final(self).0.va >= old(self).0.va + len,
     )]
     pub fn find_next(&mut self, len: usize) -> Option<Vaddr> {
         #[verus_spec(with Tracked(owner), Tracked(regions), Tracked(guards))]

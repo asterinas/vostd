@@ -155,6 +155,10 @@ fn vaddr_to_vpn(vaddr: Vaddr) -> usize {
     (vaddr >> 12) & ((1 << 44) - 1)
 }
 
+verus! {
+
+/// Flush all TLB entries except for the global-page entries.
+#[verifier::external_body]
 pub(crate) fn tlb_flush_all_excluding_global() {
     // We use `SHARED_ASID` all the time, so all non-global pages are associated with it.
     //
@@ -164,6 +168,7 @@ pub(crate) fn tlb_flush_all_excluding_global() {
     };
 }
 
+} // verus!
 pub(crate) fn tlb_flush_all_including_global() {
     // SAFETY: This invalidates the TLB, which doesn't affect the memory safety.
     unsafe { asm!("dsb nshst", "tlbi vmalle1", "dsb nsh", "isb") };

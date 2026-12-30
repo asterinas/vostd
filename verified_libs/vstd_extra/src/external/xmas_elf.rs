@@ -10,8 +10,6 @@ use xmas_elf::{
     },
 };
 
-use super::slice::as_ptr_spec;
-
 verus! {
 
 #[verifier::external_type_specification]
@@ -60,15 +58,18 @@ pub struct ExHeaderMachine(Machine_);
 /// The parser's normal return value, including its original error string.
 pub uninterp spec fn elf_parse_result<'a>(input: &'a [u8]) -> Result<ElfFile<'a>, &'static str>;
 
+/// Caller guarantee for `zero::read`: every buffer represented by `input`
+/// is aligned to `align` at `offset`.
+pub uninterp spec fn aligned_at(input: &[u8], offset: int, align: int) -> bool;
+
 /// <https://docs.rs/xmas-elf/0.10.0/src/xmas_elf/header.rs.html#9-52>
 pub open spec fn elf_parse_no_unwind(input: &[u8]) -> bool {
     if input@.len() < 16 || input@[..4] != seq![0x7fu8, b'E', b'L', b'F'] {
         true
     } else {
-        let addr_pt2 = as_ptr_spec(input).addr() + 16;
         match input@[4] {
-            1 => input@.len() < 52 || addr_pt2 % 4 == 0,
-            2 => input@.len() < 64 || addr_pt2 % 8 == 0,
+            1 => input@.len() < 52 || aligned_at(input, 16, 4),
+            2 => input@.len() < 64 || aligned_at(input, 16, 8),
             _ => true,
         }
     }
@@ -108,7 +109,7 @@ pub open spec fn elf_program_headers_readable(elf: &ElfFile<'_>) -> bool {
         &&& end <= usize::MAX
         &&& end <= elf.input@.len()
         &&& entry_size >= size
-        &&& (as_ptr_spec(elf.input).addr() + start) % align == 0
+        &&& aligned_at(elf.input, start, align)
         &&& (count == 1 || (entry_size as int) % align == 0)
     }
 }
@@ -135,10 +136,7 @@ pub assume_specification<'a>[ ElfFile::<'a>::new ](input: &'a [u8]) -> (result: 
     &'static str,
 >)
     ensures
-        result matches Ok(elf) ==> {
-            &&& elf.input == input
-            &&& as_ptr_spec(elf.input) == as_ptr_spec(input)
-        },
+        result matches Ok(elf) ==> elf.input == input,
     returns
         elf_parse_result(input),
     opens_invariants none

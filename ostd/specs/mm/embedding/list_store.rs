@@ -738,6 +738,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
             old(self).loose.dom().contains(lid),
         ensures
             final(self).inv(),
+            final(self).loose == old(self).loose.remove(lid),
     {
         let ghost old_self = *self;
         // The other lists' ids — the lazily-minted id must avoid these.
@@ -792,6 +793,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
             old(self).loose.dom().contains(lid),
         ensures
             final(self).inv(),
+            final(self).loose == old(self).loose.remove(lid),
     {
         let ghost old_self = *self;
         let ghost used = Set::<u64>::full().unwrap().filter(
@@ -846,6 +848,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotSmall>> ListStore<M> {
             0 <= n <= old(self).lists[id].list.len(),
         ensures
             final(self).inv(),
+            final(self).loose == old(self).loose.remove(lid),
     {
         let ghost old_self = *self;
         let ghost used = Set::<u64>::full().unwrap().filter(

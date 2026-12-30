@@ -37,9 +37,12 @@ use vstd::{
 };
 use vstd_extra::{
     bits::{group_u64_bit_algebra, lemma_u64_and_zero, u64_bit_is_set},
-    external::smallvec::{
-        axiom_smallvec_array_size_of_array, axiom_smallvec_from_iter_ensures,
-        group_smallvec_models, obeys_smallvec_array, smallvec_view,
+    external::{
+        BitmapSliceU64, bitslice_u64_view,
+        smallvec::{
+            axiom_smallvec_array_size_of_array, axiom_smallvec_from_iter_ensures,
+            group_smallvec_models, obeys_smallvec_array, smallvec_view,
+        },
     },
     ownership::Inv,
 };
@@ -51,7 +54,7 @@ use core::{
     //sync::atomic::{AtomicU64, Ordering},
 };
 
-use bitvec::{order::Lsb0, view::BitView};
+// use bitvec::{order::Lsb0, view::BitView};
 use smallvec::SmallVec;
 
 use crate::const_assert;
@@ -266,6 +269,27 @@ impl<I: Id> Inv for IdSet<I> {
                 smallvec_view(&self.bits),
                 i,
             )
+    }
+}
+
+/// The strictly ascending sequence of all integers in `s` within `[start, end)`.
+pub open spec fn sorted_ids_in_range(s: Set<int>, start: int, end: int) -> Seq<int>
+    decreases
+            (if end > start {
+                end - start
+            } else {
+                0
+            }),
+{
+    if start >= end {
+        Seq::empty()
+    } else {
+        let prev = sorted_ids_in_range(s, start, end - 1);
+        if s.contains(end - 1) {
+            prev.push(end - 1)
+        } else {
+            prev
+        }
     }
 }
 
@@ -516,10 +540,33 @@ impl<I: Id> IdSet<I> {
     }
 }
 
+#[verus_verify]
 impl<I: Id> IdSet<I> {
     /// Iterates over all IDs in the set.
     ///
     /// The iteration is guaranteed to be in ascending order.
+    #[verus_spec(ret =>
+        requires
+            self.inv(),
+        ensures
+            ret.obeys_prophetic_iter_laws(),
+            ret.decrease() is Some,
+            ({
+                let expected = sorted_ids_in_range(self@, 0, I::cardinality() as int);
+                &&& ret.remaining().len() == expected.len()
+                &&& ret.produces().len() == ret.remaining().len()
+                &&& expected.len() <= I::cardinality()
+                &&& forall|k: int|
+                    0 <= k < ret.remaining().len() && ret.produces()[k] ==>
+                        (#[trigger] ret.remaining()[k]).into_spec() == expected[k]
+                &&& expected.all(|id: int| 0 <= id < I::cardinality() && self@.contains(id))
+                &&& forall|i: int, j: int|
+                    0 <= i < j < expected.len() ==>
+                        #[trigger] expected[i] < #[trigger] expected[j]
+                &&& forall|x: int|
+                    #[trigger] self@.contains(x) ==> expected.contains(x)
+            }),
+    )]
     #[inline]
     pub fn iter(&self) -> impl Iterator<Item = I> + '_ {
         self.iter_in(..)
@@ -529,18 +576,69 @@ impl<I: Id> IdSet<I> {
     ///
     /// The iteration is guaranteed to be in ascending order.
     /// Only IDs that are both in the set and within the specified range will be returned.
+    #[verus_spec(ret =>
+        requires
+            self.inv(),
+            slicer.to_range_bounds().0 <= slicer.to_range_bounds().1 <= I::cardinality(),
+        ensures
+            ret.obeys_prophetic_iter_laws(),
+            ret.decrease() is Some,
+            ({
+                let (start, end) = slicer.to_range_bounds();
+                let expected = sorted_ids_in_range(self@, start as int, end as int);
+                &&& ret.remaining().len() == expected.len()
+                &&& ret.produces().len() == ret.remaining().len()
+                &&& expected.len() <= end - start
+                &&& forall|k: int|
+                    0 <= k < ret.remaining().len() && ret.produces()[k] ==>
+                        (#[trigger] ret.remaining()[k]).into_spec() == expected[k]
+                &&& expected.all(|id: int| start <= id < end && self@.contains(id))
+                &&& forall|i: int, j: int|
+                    0 <= i < j < expected.len() ==>
+                        #[trigger] expected[i] < #[trigger] expected[j]
+                &&& forall|x: int|
+                    start <= x < end && #[trigger] self@.contains(x) ==> expected.contains(x)
+            }),
+    )]
     pub fn iter_in<S: IdSetSlicer<I>>(&self, slicer: S) -> impl Iterator<Item = I> + '_ {
         let (start, end) = slicer.to_range_bounds();
 
-        self.bits.view_bits::<Lsb0>()[start..end]
-            .iter_ones()
-            .map(move |offset| {
-                // SAFETY: `offset` is relative to the slice `[start..end]`,
-                // therefore `start + offset` is the absolute index of the bit.
-                // Since `offset` only iterates over relative positions of bit 1s, the
-                // resulting absolute index must refer to an active bit in `self.bits`.
-                unsafe { I::new_unchecked((start + offset) as u32) }
-            })
+        /* Use `BitmapSliceU64` wrapper to avoid Verus cycle checking on bitvec's
+         * `BitStore`/`BitOrder` traits, and bind intermediate values for the proof.
+         * Origin Rust: self.bits.view_bits::<Lsb0>()[start..end].iter_ones().map(move |offset| ...)
+         */
+        let full_bits = BitmapSliceU64::from_slice(&self.bits);
+        let sub_bits = full_bits.subslice(start..end);
+        let ones = sub_bits.iter_ones();
+        let to_id = #[verus_spec(ret: I =>
+            requires start + offset < I::cardinality(),
+            ensures ret.into_spec() == start + offset,
+        )]
+        move |offset: usize| {
+            // SAFETY: `offset` is relative to the slice `[start..end]`,
+            // therefore `start + offset` is the absolute index of the bit.
+            // Since `offset` only iterates over relative positions of bit 1s, the
+            // resulting absolute index must refer to an active bit in `self.bits`.
+            unsafe { I::new_unchecked((start + offset) as u32) }
+        };
+        let mapped = ones.map(to_id);
+        proof! {
+            map_postcondition(ones, to_id, mapped);
+            lemma_mapped_iterator_laws(mapped);
+            lemma_sorted_ids_in_range_properties(self@, start as int, end as int);
+            let shifted = ones.remaining().map_values(|off: usize| start + off);
+            let expected = sorted_ids_in_range(self@, start as int, end as int);
+            assert forall|x: int|
+                start <= x < end && #[trigger] self@.contains(x) implies shifted.contains(x) by {
+                assert(bitslice_u64_view(sub_bits)[x - start]);
+                let off = (x - start) as usize;
+                let k = choose|k: int|
+                    0 <= k < ones.remaining().len() && ones.remaining()[k] == off;
+                assert(shifted[k] == x);
+            }
+            lemma_sorted_seq_unique(shifted, expected, self@, start as int, end as int);
+        }
+        mapped
     }
 }
 
@@ -961,10 +1059,10 @@ impl<I: Id> AtomicIdSet<I> {
 mod id_set_tests {
     use vstd::std_specs::cmp::PartialEqSpecImpl;
 
-    // use alloc::vec;
+    use alloc::vec;
 
     use super::*;
-    // use crate::prelude::*;
+    use crate::prelude::*;
 
     /// A mock ID type for testing `IdSet`.
     /// `C` is the cardinality of this ID type.
@@ -1145,59 +1243,97 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         }
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn id_set_iter() {
-        type TestId = MockId<5>; // Cardinality 5
-        let mut set: IdSet<TestId> = IdSet::new_empty();
+        // type TestId = MockId<5>; // Cardinality 5
+        let mut set: IdSet<TestId<5>> = IdSet::new_empty();
 
-        set.add(TestId::new(2));
-        set.add(TestId::new(0));
-        set.add(TestId::new(4));
+        set.add(TestId::<5>::new(2));
+        set.add(TestId::<5>::new(0));
+        set.add(TestId::<5>::new(4));
 
-        let collected_ids: Vec<TestId> = set.iter().collect();
-        assert_eq!(
-            collected_ids,
-            vec![TestId::new(0), TestId::new(2), TestId::new(4)]
-        );
-
-        set.clear();
-        let collected_ids: Vec<TestId> = set.iter().collect();
-        assert!(collected_ids.is_empty());
-    }
-
-    #[cfg(ktest)]
-    #[ktest]
-    fn id_set_iter_full() {
-        type TestId = MockId<3>; // Cardinality 3
-        let set: IdSet<TestId> = IdSet::new_full();
-        let collected_ids: Vec<TestId> = set.iter().collect();
-        assert_eq!(
-            collected_ids,
-            vec![TestId::new(0), TestId::new(1), TestId::new(2)]
-        );
-    }
-
-    #[cfg(ktest)]
-    #[ktest]
-    fn id_set_iter_multi_part() {
-        type TestId = MockId<100>; // Cardinality 100
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(1));
-        set.add(TestId::new(65));
-        set.add(TestId::new(99));
-        set.add(TestId::new(0));
-        set.add(TestId::new(63));
-
-        let collected_ids: Vec<TestId> = set.iter().collect();
+        let collected_ids: Vec<TestId<5>> = set.iter().collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(0), MockId(2), MockId(4)],
+                set@,
+                0,
+                5,
+            );
+        }
         assert_eq!(
             collected_ids,
             vec![
-                TestId::new(0),
-                TestId::new(1),
-                TestId::new(63),
-                TestId::new(65),
-                TestId::new(99)
+                TestId::<5>::new(0),
+                TestId::<5>::new(2),
+                TestId::<5>::new(4)
+            ]
+        );
+
+        set.clear();
+        let collected_ids: Vec<TestId<5>> = set.iter().collect();
+        proof! {
+            lemma_mock_id_seq_eq(collected_ids@, Seq::empty(), set@, 0, 5);
+        }
+        assert!(collected_ids.is_empty());
+    }
+
+    // #[ktest]
+    #[verus_verify]
+    fn id_set_iter_full() {
+        // type TestId = MockId<3>; // Cardinality 3
+        let set: IdSet<TestId<3>> = IdSet::new_full();
+        let collected_ids: Vec<TestId<3>> = set.iter().collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(0), MockId(1), MockId(2)],
+                set@,
+                0,
+                3,
+            );
+        }
+        assert_eq!(
+            collected_ids,
+            vec![
+                TestId::<3>::new(0),
+                TestId::<3>::new(1),
+                TestId::<3>::new(2)
+            ]
+        );
+    }
+
+    // #[ktest]
+    #[verus_verify]
+    fn id_set_iter_multi_part() {
+        // type TestId = MockId<100>; // Cardinality 100
+        let mut set: IdSet<TestId<100>> = IdSet::new_empty();
+        set.add(TestId::<100>::new(1));
+        set.add(TestId::<100>::new(65));
+        set.add(TestId::<100>::new(99));
+        set.add(TestId::<100>::new(0));
+        set.add(TestId::<100>::new(63));
+
+        let collected_ids: Vec<TestId<100>> = set.iter().collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(0), MockId(1), MockId(63), MockId(65), MockId(99)],
+                set@,
+                0,
+                100,
+            );
+        }
+        assert_eq!(
+            collected_ids,
+            vec![
+                TestId::<100>::new(0),
+                TestId::<100>::new(1),
+                TestId::<100>::new(63),
+                TestId::<100>::new(65),
+                TestId::<100>::new(99)
             ]
         );
     }
@@ -1309,241 +1445,402 @@ impl<const C: u32> PartialEqSpecImpl for MockId<C> {
         assert_eq!(set.count(), 0);
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_range() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
-        set.add(TestId::new(5));
-        set.add(TestId::new(6));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
+        set.add(TestId::<7>::new(5));
+        set.add(TestId::<7>::new(6));
 
-        let collected_ids: Vec<TestId> = set.iter_in(TestId::new(1)..TestId::new(5)).collect();
-        assert_eq!(collected_ids, vec![TestId::new(1), TestId::new(2)],);
+        let collected_ids: Vec<TestId<7>> = set
+            .iter_in(TestId::<7>::new(1)..TestId::<7>::new(5))
+            .collect();
+        proof! {
+            lemma_mock_id_seq_eq(collected_ids@, seq![MockId(1), MockId(2)], set@, 1, 5);
+        }
+        assert_eq!(
+            collected_ids,
+            vec![TestId::<7>::new(1), TestId::<7>::new(2)],
+        );
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_range_to() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
-        set.add(TestId::new(5));
-        set.add(TestId::new(6));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
+        set.add(TestId::<7>::new(5));
+        set.add(TestId::<7>::new(6));
 
-        let collected_ids: Vec<TestId> = set.iter_in(..TestId::new(5)).collect();
+        let collected_ids: Vec<TestId<7>> = set.iter_in(..TestId::<7>::new(5)).collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(0), MockId(1), MockId(2)],
+                set@,
+                0,
+                5,
+            );
+        }
         assert_eq!(
             collected_ids,
-            vec![TestId::new(0), TestId::new(1), TestId::new(2)],
+            vec![
+                TestId::<7>::new(0),
+                TestId::<7>::new(1),
+                TestId::<7>::new(2)
+            ],
         );
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_range_to_inclusive() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
-        set.add(TestId::new(5));
-        set.add(TestId::new(6));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
+        set.add(TestId::<7>::new(5));
+        set.add(TestId::<7>::new(6));
 
-        let collected_ids: Vec<TestId> = set.iter_in(..=TestId::new(5)).collect();
+        let collected_ids: Vec<TestId<7>> = set.iter_in(..=TestId::<7>::new(5)).collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(0), MockId(1), MockId(2), MockId(5)],
+                set@,
+                0,
+                6,
+            );
+        }
         assert_eq!(
             collected_ids,
             vec![
-                TestId::new(0),
-                TestId::new(1),
-                TestId::new(2),
-                TestId::new(5)
+                TestId::<7>::new(0),
+                TestId::<7>::new(1),
+                TestId::<7>::new(2),
+                TestId::<7>::new(5)
             ],
         );
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_range_from() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
-        set.add(TestId::new(5));
-        set.add(TestId::new(6));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
+        set.add(TestId::<7>::new(5));
+        set.add(TestId::<7>::new(6));
 
-        let collected_ids: Vec<TestId> = set.iter_in(TestId::new(2)..).collect();
+        let collected_ids: Vec<TestId<7>> = set.iter_in(TestId::<7>::new(2)..).collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(2), MockId(5), MockId(6)],
+                set@,
+                2,
+                7,
+            );
+        }
         assert_eq!(
             collected_ids,
-            vec![TestId::new(2), TestId::new(5), TestId::new(6)],
+            vec![
+                TestId::<7>::new(2),
+                TestId::<7>::new(5),
+                TestId::<7>::new(6)
+            ],
         );
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_range_full() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
-        set.add(TestId::new(5));
-        set.add(TestId::new(6));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
+        set.add(TestId::<7>::new(5));
+        set.add(TestId::<7>::new(6));
 
-        let collected_ids: Vec<TestId> = set.iter_in(..).collect();
+        let collected_ids: Vec<TestId<7>> = set.iter_in(..).collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(0), MockId(1), MockId(2), MockId(5), MockId(6)],
+                set@,
+                0,
+                7,
+            );
+        }
         assert_eq!(
             collected_ids,
             vec![
-                TestId::new(0),
-                TestId::new(1),
-                TestId::new(2),
-                TestId::new(5),
-                TestId::new(6)
+                TestId::<7>::new(0),
+                TestId::<7>::new(1),
+                TestId::<7>::new(2),
+                TestId::<7>::new(5),
+                TestId::<7>::new(6)
             ],
         );
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_bound_tuple_inclusive_exclusive() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
-        set.add(TestId::new(5));
-        set.add(TestId::new(6));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
+        set.add(TestId::<7>::new(5));
+        set.add(TestId::<7>::new(6));
 
-        let collected_ids: Vec<TestId> = set
+        let collected_ids: Vec<TestId<7>> = set
             .iter_in((
-                Bound::Included(TestId::new(1)),
-                Bound::Excluded(TestId::new(5)),
+                Bound::Included(TestId::<7>::new(1)),
+                Bound::Excluded(TestId::<7>::new(5)),
             ))
             .collect();
-        assert_eq!(collected_ids, vec![TestId::new(1), TestId::new(2)],);
+        proof! {
+            lemma_mock_id_seq_eq(collected_ids@, seq![MockId(1), MockId(2)], set@, 1, 5);
+        }
+        assert_eq!(
+            collected_ids,
+            vec![TestId::<7>::new(1), TestId::<7>::new(2)],
+        );
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_bound_tuple_exclusive_inclusive() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
-        set.add(TestId::new(5));
-        set.add(TestId::new(6));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
+        set.add(TestId::<7>::new(5));
+        set.add(TestId::<7>::new(6));
 
-        let collected_ids: Vec<TestId> = set
+        let collected_ids: Vec<TestId<7>> = set
             .iter_in((
-                Bound::Excluded(TestId::new(1)),
-                Bound::Included(TestId::new(5)),
+                Bound::Excluded(TestId::<7>::new(1)),
+                Bound::Included(TestId::<7>::new(5)),
             ))
             .collect();
-        assert_eq!(collected_ids, vec![TestId::new(2), TestId::new(5)],);
+        proof! {
+            lemma_mock_id_seq_eq(collected_ids@, seq![MockId(2), MockId(5)], set@, 2, 6);
+        }
+        assert_eq!(
+            collected_ids,
+            vec![TestId::<7>::new(2), TestId::<7>::new(5)],
+        );
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_unbounded_bounds() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
-        set.add(TestId::new(5));
-        set.add(TestId::new(6));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
+        set.add(TestId::<7>::new(5));
+        set.add(TestId::<7>::new(6));
 
-        let collected_ids: Vec<TestId> = set
-            .iter_in((Bound::Unbounded::<TestId>, Bound::Unbounded::<TestId>))
+        let collected_ids: Vec<TestId<7>> = set
+            .iter_in((Bound::Unbounded::<TestId<7>>, Bound::Unbounded::<TestId<7>>))
             .collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(0), MockId(1), MockId(2), MockId(5), MockId(6)],
+                set@,
+                0,
+                7,
+            );
+        }
         assert_eq!(
             collected_ids,
             vec![
-                TestId::new(0),
-                TestId::new(1),
-                TestId::new(2),
-                TestId::new(5),
-                TestId::new(6)
+                TestId::<7>::new(0),
+                TestId::<7>::new(1),
+                TestId::<7>::new(2),
+                TestId::<7>::new(5),
+                TestId::<7>::new(6)
             ],
         );
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_half_unbounded() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
-        set.add(TestId::new(5));
-        set.add(TestId::new(6));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
+        set.add(TestId::<7>::new(5));
+        set.add(TestId::<7>::new(6));
 
-        let collected_ids: Vec<TestId> = set
-            .iter_in((Bound::Included(TestId::new(2)), Bound::Unbounded::<TestId>))
+        let collected_ids: Vec<TestId<7>> = set
+            .iter_in((
+                Bound::Included(TestId::<7>::new(2)),
+                Bound::Unbounded::<TestId<7>>,
+            ))
             .collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(2), MockId(5), MockId(6)],
+                set@,
+                2,
+                7,
+            );
+        }
         assert_eq!(
             collected_ids,
-            vec![TestId::new(2), TestId::new(5), TestId::new(6)],
+            vec![
+                TestId::<7>::new(2),
+                TestId::<7>::new(5),
+                TestId::<7>::new(6)
+            ],
         );
 
-        let collected_ids: Vec<TestId> = set
-            .iter_in((Bound::Unbounded::<TestId>, Bound::Included(TestId::new(2))))
+        let collected_ids: Vec<TestId<7>> = set
+            .iter_in((
+                Bound::Unbounded::<TestId<7>>,
+                Bound::Included(TestId::<7>::new(2)),
+            ))
             .collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(0), MockId(1), MockId(2)],
+                set@,
+                0,
+                3,
+            );
+        }
         assert_eq!(
             collected_ids,
-            vec![TestId::new(0), TestId::new(1), TestId::new(2)],
+            vec![
+                TestId::<7>::new(0),
+                TestId::<7>::new(1),
+                TestId::<7>::new(2)
+            ],
         );
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_range_starts_after_last() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
 
-        let collected_ids: Vec<TestId> = set.iter_in(TestId::new(3)..).collect();
+        let collected_ids: Vec<TestId<7>> = set.iter_in(TestId::<7>::new(3)..).collect();
+        proof! {
+            lemma_mock_id_seq_eq(collected_ids@, Seq::empty(), set@, 3, 7);
+        }
         assert_eq!(collected_ids, vec![],);
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_range_ends_after_last() {
-        type TestId = MockId<7>;
-        let mut set: IdSet<TestId> = IdSet::new_empty();
-        set.add(TestId::new(0));
-        set.add(TestId::new(1));
-        set.add(TestId::new(2));
+        // type TestId = MockId<7>;
+        let mut set: IdSet<TestId<7>> = IdSet::new_empty();
+        set.add(TestId::<7>::new(0));
+        set.add(TestId::<7>::new(1));
+        set.add(TestId::<7>::new(2));
 
-        let collected_ids: Vec<TestId> = set.iter_in(..TestId::new(3)).collect();
+        let collected_ids: Vec<TestId<7>> = set.iter_in(..TestId::<7>::new(3)).collect();
+        proof! {
+            lemma_mock_id_seq_eq(
+                collected_ids@,
+                seq![MockId(0), MockId(1), MockId(2)],
+                set@,
+                0,
+                3,
+            );
+        }
         assert_eq!(
             collected_ids,
-            vec![TestId::new(0), TestId::new(1), TestId::new(2)],
+            vec![
+                TestId::<7>::new(0),
+                TestId::<7>::new(1),
+                TestId::<7>::new(2)
+            ],
         );
     }
 
-    #[cfg(ktest)]
-    #[ktest]
+    // #[ktest]
+    #[verus_verify]
     fn iter_in_range_next_part() {
-        type TestId = MockId<{ InnerPart::BITS }>;
-        let last_id = TestId::new(InnerPart::BITS - 1);
+        // type TestId = MockId<{ InnerPart::BITS }>;
+        let last_id = TestId::<{ InnerPart::BITS }>::new(InnerPart::BITS - 1);
 
-        let mut set: IdSet<TestId> = IdSet::new_empty();
+        let mut set: IdSet<TestId<{ InnerPart::BITS }>> = IdSet::new_empty();
         set.add(last_id);
 
-        let collected_ids: Vec<TestId> = set
+        let collected_ids: Vec<TestId<{ InnerPart::BITS }>> = set
             .iter_in((Bound::Excluded(last_id), Bound::Included(last_id)))
             .collect();
         assert_eq!(collected_ids, vec![],);
     }
+
+    verus! {
+
+proof fn lemma_mock_id_seq_eq<const C: u32>(
+    actual: Seq<MockId<C>>,
+    expected: Seq<MockId<C>>,
+    set_view: Set<int>,
+    start: int,
+    end: int,
+)
+    requires
+        actual.len() == sorted_ids_in_range(set_view, start, end).len(),
+        forall|k: int|
+            0 <= k < actual.len() ==> IntoSpec::<u32>::into_spec(#[trigger] actual[k])
+                == sorted_ids_in_range(set_view, start, end)[k],
+        forall|i: int, j: int|
+            0 <= i < j < expected.len() ==> (#[trigger] expected[i]).0 < (#[trigger] expected[j]).0,
+        expected.all(|id: MockId<C>| start <= id.0 < end && set_view.contains(id.0 as int)),
+        forall|x: int|
+            start <= x < end && #[trigger] set_view.contains(x) ==> exists|k: int|
+                0 <= k < expected.len() && (#[trigger] expected[k]).0 == x,
+    ensures
+        actual == expected,
+{
+    let target = sorted_ids_in_range(set_view, start, end);
+    let exp_ints = expected.map_values(|id: MockId<C>| id.0 as int);
+    if start <= end {
+        lemma_sorted_ids_in_range_properties(set_view, start, end);
+        assert forall|x: int|
+            start <= x < end && #[trigger] set_view.contains(x) implies exp_ints.contains(x) by {
+            let k = choose|k: int| 0 <= k < expected.len() && (#[trigger] expected[k]).0 == x;
+            assert(exp_ints[k] == x);
+        }
+        lemma_sorted_seq_unique(target, exp_ints, set_view, start, end);
+    } else if expected.len() > 0 {
+        assert(start <= expected[0].0 < end);
+    }
+}
+
+} // verus!
 }
 
 verus! {
@@ -1743,6 +2040,79 @@ proof fn lemma_collected_words<A: smallvec::Array, I: Iterator<Item = A::Item>>(
         iter.produces().len() == iter.remaining().len(),
         iter.produces().all(|produced: bool| produced),
 {
+}
+
+proof fn lemma_sorted_ids_in_range_properties(s: Set<int>, start: int, end: int)
+    requires
+        start <= end,
+    ensures
+        ({
+            let seq = sorted_ids_in_range(s, start, end);
+            &&& seq.len() <= end - start
+            &&& seq.all(|id: int| start <= id < end && s.contains(id))
+            &&& forall|i: int, j: int|
+                0 <= i < j < seq.len() ==> #[trigger] seq[i] < #[trigger] seq[j]
+            &&& forall|x: int| start <= x < end && #[trigger] s.contains(x) ==> seq.contains(x)
+        }),
+    decreases end - start,
+{
+    if start < end {
+        lemma_sorted_ids_in_range_properties(s, start, end - 1);
+        let prev = sorted_ids_in_range(s, start, end - 1);
+        let seq = sorted_ids_in_range(s, start, end);
+        assert forall|x: int| start <= x < end && #[trigger] s.contains(x) implies seq.contains(
+            x,
+        ) by {
+            if x == end - 1 {
+                assert(seq[prev.len() as int] == x);
+            } else {
+                let k = choose|k: int| 0 <= k < prev.len() && #[trigger] prev[k] == x;
+                assert(seq[k] == prev[k]);
+            }
+        }
+    }
+}
+
+proof fn lemma_sorted_seq_unique(a: Seq<int>, b: Seq<int>, s: Set<int>, start: int, end: int)
+    requires
+        forall|i: int, j: int| 0 <= i < j < a.len() ==> #[trigger] a[i] < #[trigger] a[j],
+        a.all(|id: int| start <= id < end && s.contains(id)),
+        forall|x: int| start <= x < end && #[trigger] s.contains(x) ==> a.contains(x),
+        forall|i: int, j: int| 0 <= i < j < b.len() ==> #[trigger] b[i] < #[trigger] b[j],
+        b.all(|id: int| start <= id < end && s.contains(id)),
+        forall|x: int| start <= x < end && #[trigger] s.contains(x) ==> b.contains(x),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        if b.len() > 0 {
+            assert(a.contains(b[0]));
+        }
+    } else {
+        let a_last = a.last();
+        let b_last = b.last();
+        if a_last < b_last {
+            assert(a.contains(b_last));
+        }
+        if b_last < a_last {
+            let k = choose|k: int| 0 <= k < b.len() && #[trigger] b[k] == a_last;
+            assert(b[k] <= b_last);
+        }
+        let a_pre = a.drop_last();
+        let b_pre = b.drop_last();
+        assert forall|x: int|
+            start <= x < a_last && #[trigger] s.contains(x) implies a_pre.contains(x) by {
+            let k = choose|k: int| 0 <= k < a.len() && #[trigger] a[k] == x;
+            assert(a_pre[k] == a[k]);
+        }
+        assert forall|x: int|
+            start <= x < a_last && #[trigger] s.contains(x) implies b_pre.contains(x) by {
+            let k = choose|k: int| 0 <= k < b.len() && #[trigger] b[k] == x;
+            assert(b_pre[k] == b[k]);
+        }
+        lemma_sorted_seq_unique(a_pre, b_pre, s, start, a_last);
+    }
 }
 
 proof fn lemma_id_word_padding<I: Id>(set: &IdSet<I>, index: int)

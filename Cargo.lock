@@ -330,6 +330,7 @@ dependencies = [
  "smallvec",
  "spin",
  "tdx-guest",
+ "uart_16550",
  "unwinding",
  "vstd",
  "vstd_extra",
@@ -709,13 +710,11 @@ dependencies = [
 
 [[package]]
 name = "uart_16550"
-version = "0.3.2"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e492212ac378a5e00da953718dafb1340d9fbaf4f27d6f3c5cab03d931d1c049"
+checksum = "c8ae51cd3e1478f97e290bda32a9ddc9512407182c5f3ded60dd6b90b74bf21d"
 dependencies = [
  "bitflags 2.13.0",
- "rustversion",
- "x86",
 ]
 
 [[package]]
@@ -857,6 +856,7 @@ dependencies = [
  "smallvec",
  "spin",
  "tdx-guest",
+ "uart_16550",
  "uefi",
  "uefi-raw",
  "vstd",

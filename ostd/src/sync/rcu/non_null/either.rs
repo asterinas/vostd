@@ -431,6 +431,7 @@ unsafe impl<L: NonNullPtr, R: NonNullPtr> NonNullPtr for Either<L, R> {
 } // verus!
 // A `min` implementation for use in constant evaluation.
 #[verus_verify(dual_spec)]
+#[verus_spec(returns min(a, b))]
 const fn min(a: u32, b: u32) -> u32 {
     if a < b { a } else { b }
 }

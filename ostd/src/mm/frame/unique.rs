@@ -385,6 +385,7 @@ impl<M: AnyFrameMeta + Repr<MetaSlotStorage> + OwnerOf + ?Sized> UniqueFrame<M> 
             old(regions).slot_owners[owner.slot_index].in_list_perm.value() == 0,
         ensures
             final(regions).inv(),
+            final(regions).ref_count(owner.slot_index) == REF_COUNT_UNUSED,
     )]
     pub fn reset_as_unused(mut self) {
         let mut this = self;
