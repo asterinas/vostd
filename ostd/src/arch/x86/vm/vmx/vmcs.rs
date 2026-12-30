@@ -1,42 +1,54 @@
 // SPDX-License-Identifier: MPL-2.0
+use vstd::{
+    prelude::*,
+    resource::{Loc, frac_opt::Empty},
+};
+use vstd_extra::external::x86;
+
 use alloc::collections::BTreeMap;
 use core::{
-    cell::{RefCell, RefMut},
-    sync::atomic::{AtomicBool, Ordering},
+    cell::{/*RefCell,*/ RefMut},
+    sync::atomic::{AtomicBool /*, Ordering*/},
 };
 
-use x86::{
+/*use x86::{
     msr::{IA32_VMX_BASIC, rdmsr},
     vmx::vmcs::ro,
-};
+};*/
 
-use super::{VmxGuard, context_switch, instructions};
+use super::VmxCapabilities;
+
+use super::{VmxGuard, /*context_switch,*/ instructions};
 use crate::{
     Error,
-    cpu::{CpuId, CpuSet, PinCurrentCpu},
-    cpu_local,
-    irq::{self, DisabledLocalIrqGuard},
-    mm::{Frame, FrameAllocOptions, paddr_to_vaddr},
+    cpu::{CpuId /*, CpuSet, PinCurrentCpu*/},
+    /*cpu_local,*/
+    irq::{/*self,*/ DisabledLocalIrqGuard},
+    mm::{Frame /*, FrameAllocOptions, paddr_to_vaddr*/},
     prelude::*,
-    sync::{LocalIrqDisabled, PreemptDisabled, SpinLock, SpinLockGuard},
-    task::{self, atomic_mode::AsAtomicModeGuard},
+    sync::{/*LocalIrqDisabled,*/ PreemptDisabled, SpinLock /*, SpinLockGuard*/},
+    /*task::{self, atomic_mode::AsAtomicModeGuard},*/
 };
 
 /// A reference-counted VMCS.
 pub(in crate::arch::vm) type Vmcs = Frame<VmcsRegionMeta>;
 
+#[verus_verify(external_body)]
 pub(in crate::arch::vm) struct VmcsRegionMeta {
-    state: SpinLock<VmcsState>,
+    /* The verified SpinLock requires its default guard to be explicit.
+     * Origin Rust: state: SpinLock<VmcsState>,
+     */
+    state: SpinLock<VmcsState, PreemptDisabled>,
     is_launched: AtomicBool,
 }
-crate::impl_frame_meta_for!(VmcsRegionMeta);
+/*crate::impl_frame_meta_for!(VmcsRegionMeta);*/
 
 struct VmcsState {
     active_cpu: Option<CpuId>,
     are_fixed_fields_initialized: bool,
 }
 
-impl Vmcs {
+/*impl Vmcs {
     /// Allocates an inactive VMCS.
     pub(in crate::arch::vm) fn new(_vmx_guard: &VmxGuard) -> Result<Self> {
         // SAFETY: `_vmx_guard` guarantees VMX support on every CPU.
@@ -100,26 +112,204 @@ impl Vmcs {
         // SAFETY: `vmcs_state` is the locked state of `vmcs`.
         unsafe { LocalVmcsState::do_deactivate(self, &mut self.meta().state.lock(), vmx_guard) }
     }
+}*/
+
+verus! {
+
+pub(in crate::arch::vm) type VmcsFields = Map<u32, usize>;
+
+pub(in crate::arch::vm) ghost enum VmcsEvent {
+    Read(u32, Result<usize>),
+    Write(u32, usize, Result<()>),
 }
 
+impl VmcsEvent {
+    pub(in crate::arch::vm) open spec fn apply(self, fields: VmcsFields) -> VmcsFields {
+        match self {
+            Self::Write(field, value, Ok(())) => written(fields, field, value),
+            _ => fields,
+        }
+    }
+}
+
+/// Pair a fresh token with each exclusive activation. Discard it on VMCS switch,
+/// VMCLEAR or guest entry.
+pub(in crate::arch::vm) tracked struct VmcsAccess {
+    tracked session: Empty<()>,
+    ghost known: VmcsFields,
+    ghost events: Seq<VmcsEvent>,
+}
+
+impl VmcsAccess {
+    proof fn fresh() -> (tracked access: Self)
+        ensures
+            access.fields() == Map::<u32, usize>::empty(),
+            access@ == Seq::<VmcsEvent>::empty(),
+    {
+        Self { session: Empty::new(), known: Map::empty(), events: Seq::empty() }
+    }
+
+    pub(in crate::arch::vm) closed spec fn session(self) -> Loc {
+        self.session.id()
+    }
+
+    pub(in crate::arch::vm) closed spec fn fields(self) -> VmcsFields {
+        self.known
+    }
+
+    pub(in crate::arch::vm) closed spec fn view(self) -> Seq<VmcsEvent> {
+        self.events
+    }
+
+    pub(in crate::arch::vm) open spec fn agrees(self, field: u32, result: Result<usize>) -> bool {
+        match result {
+            Ok(value) => self.fields().contains_key(field) ==> value == self.fields()[field],
+            Err(e) => e == Error::InvalidArgs,
+        }
+    }
+
+    pub(in crate::arch::vm) open spec fn read(
+        self,
+        field: u32,
+        result: Result<usize>,
+        after: Self,
+    ) -> bool {
+        &&& after.session() == self.session()
+        &&& after.fields() == self.fields()
+        &&& after@ == self@.push(VmcsEvent::Read(field, result))
+        &&& self.agrees(field, result)
+    }
+
+    pub(in crate::arch::vm) open spec fn wrote(
+        self,
+        field: u32,
+        value: usize,
+        result: Result<()>,
+        after: Self,
+    ) -> bool {
+        &&& after.session() == self.session()
+        &&& after@ == self@.push(VmcsEvent::Write(field, value, result))
+        &&& match result {
+            Ok(()) => after.fields() == written(self.fields(), field, value),
+            Err(e) => e == Error::InvalidArgs && after.fields() == self.fields(),
+        }
+    }
+}
+
+impl<'a> CurrentVmcs<'a> {
+    #[verifier::type_invariant]
+    closed spec fn validated_controls(&self) -> bool {
+        self.capabilities@.validated()
+    }
+
+    pub(in crate::arch::vm) closed spec fn capabilities(&self) -> VmxCapabilities {
+        *self.capabilities@
+    }
+
+    pub(in crate::arch::vm) proof fn borrow_capabilities(tracked &self) -> (tracked caps:
+        &'a VmxCapabilities)
+        ensures
+            *caps == self.capabilities(),
+            caps.validated(),
+    {
+        use_type_invariant(self);
+        self.capabilities.get()
+    }
+
+    pub(in crate::arch::vm) proof fn begin_trace(&self, tracked access: &mut VmcsAccess)
+        requires
+            self.owns(*old(access)),
+        ensures
+            self.owns(*final(access)),
+            final(access).fields() == old(access).fields(),
+            final(access)@ == Seq::<VmcsEvent>::empty(),
+    {
+        access.events = Seq::empty();
+    }
+
+    pub(in crate::arch::vm) closed spec fn owns(&self, access: VmcsAccess) -> bool {
+        self.session@ == access.session()
+    }
+}
+
+pub(in crate::arch::vm) open spec fn modeled_field(field: u32) -> bool {
+    field == x86::EPTP_FULL || field == x86::RIP || field == x86::PINBASED_EXEC_CONTROLS || field
+        == x86::PRIMARY_PROCBASED_EXEC_CONTROLS || field == x86::SECONDARY_PROCBASED_EXEC_CONTROLS
+        || field == x86::VMEXIT_CONTROLS || field == x86::VMENTRY_CONTROLS || field
+        == x86::EXCEPTION_BITMAP || field == x86::PAGE_FAULT_ERR_CODE_MASK || field
+        == x86::PAGE_FAULT_ERR_CODE_MATCH || field == x86::CR3_TARGET_COUNT || field
+        == x86::VMEXIT_MSR_STORE_COUNT || field == x86::VMEXIT_MSR_LOAD_COUNT || field
+        == x86::VMENTRY_MSR_LOAD_COUNT || field == x86::VMX_PREEMPTION_TIMER_VALUE || field
+        == x86::VMENTRY_INTERRUPTION_INFO_FIELD
+}
+
+pub(in crate::arch::vm) open spec fn written(
+    before: VmcsFields,
+    field: u32,
+    value: usize,
+) -> VmcsFields
+    recommends
+        modeled_field(field),
+{
+    if field == x86::EPTP_FULL || field == x86::RIP {
+        before.insert(field, value)
+    } else {
+        before.insert(field, value as u32 as usize)
+    }
+}
+
+pub(in crate::arch::vm) open spec fn committed(
+    before: VmcsFields,
+    events: Seq<VmcsEvent>,
+) -> VmcsFields {
+    events.fold_left(before, |fields: VmcsFields, event: VmcsEvent| event.apply(fields))
+}
+
+pub(in crate::arch::vm) broadcast proof fn lemma_commit_event(
+    before: VmcsFields,
+    events: Seq<VmcsEvent>,
+    event: VmcsEvent,
+)
+    ensures
+        #[trigger] committed(before, events.push(event)) == event.apply(committed(before, events)),
+{
+    assert(events.push(event).drop_last() =~= events);
+}
+
+} // verus!
 /// Exclusive access to the current CPU's VMCS with local IRQs disabled.
+#[verus_verify]
 pub(in crate::arch::vm) struct CurrentVmcs<'a> {
     vmcs: &'a Vmcs,
     irq_guard: &'a DisabledLocalIrqGuard,
     _local_guard: RefMut<'a, LocalVmcsState>,
     _vmx_guard: &'a VmxGuard,
+    #[cfg(verus_keep_ghost_body)]
+    session: Ghost<Loc>,
+    #[cfg(verus_keep_ghost_body)]
+    capabilities: Tracked<&'a VmxCapabilities>,
 }
 
 impl CurrentVmcs<'_> {
-    /// Returns the guard keeping local IRQs disabled.
+    /*/// Returns the guard keeping local IRQs disabled.
     pub(in crate::arch::vm) fn irq_guard(&self) -> &DisabledLocalIrqGuard {
         self.irq_guard
-    }
+    }*/
 
     /// Reads a field from this VMCS.
+    #[verus_spec(result =>
+        with Tracked(access): Tracked<&mut VmcsAccess>,
+        requires self.owns(*old(access)),
+        ensures
+            self.owns(*final(access)),
+            old(access).read(field, result, *final(access)),
+    )]
     pub(in crate::arch::vm) fn read(&self, field: u32) -> Result<usize> {
         // SAFETY: The guards keep VMX enabled and this VMCS current on this CPU.
-        unsafe { instructions::vmread(field, self.irq_guard) }
+        unsafe {
+            #[verus_spec(with Tracked(self), Tracked(access))]
+            instructions::vmread(field, self.irq_guard)
+        }
     }
 
     /// Writes a field in this VMCS.
@@ -127,14 +317,26 @@ impl CurrentVmcs<'_> {
     /// # Safety
     ///
     /// The `field` and `value` must not violate the host kernel's state.
+    #[verus_spec(result =>
+        with Tracked(writes): Tracked<&mut VmcsAccess>,
+        requires
+            self.owns(*old(writes)),
+            modeled_field(field),
+        ensures
+            self.owns(*final(writes)),
+            old(writes).wrote(field, value, result, *final(writes)),
+    )]
     pub(in crate::arch::vm) unsafe fn write(&self, field: u32, value: usize) -> Result<()> {
         // SAFETY:
         // 1. The guards keep VMX enabled and this VMCS current on this CPU.
         // 2. The caller ensures the `field` and `value` preserve the host kernel's state.
-        unsafe { instructions::vmwrite(field, value, self.irq_guard) }
+        unsafe {
+            #[verus_spec(with Tracked(self), Tracked(writes))]
+            instructions::vmwrite(field, value, self.irq_guard)
+        }
     }
 
-    /// Enters the guest using this VMCS's hardware launch state.
+    /*/// Enters the guest using this VMCS's hardware launch state.
     ///
     /// # Safety
     ///
@@ -159,15 +361,16 @@ impl CurrentVmcs<'_> {
             self.vmcs.meta().is_launched.store(true, Ordering::Relaxed);
         }
         Ok(())
-    }
+    }*/
 }
 
+#[verus_verify(external_body)]
 pub(super) struct LocalVmcsState {
     current: Option<Paddr>,
     active: BTreeMap<Paddr, Vmcs>,
 }
 
-cpu_local! {
+/*cpu_local! {
     static LOCAL_VMCS_STATE: RefCell<LocalVmcsState> =
         RefCell::new(LocalVmcsState::new());
     /// The VMCS regions queued for clearing on this CPU.
@@ -425,4 +628,4 @@ mod test {
         drop(second);
         drop(preempt_guard);
     }
-}
+}*/

@@ -66,6 +66,11 @@ use vstd::prelude::*;
 
 verus! {
 
+#[verifier::reject_recursive_types(T)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExRefMut<'b, T: ?Sized + 'b>(core::cell::RefMut<'b, T>);
+
 pub assume_specification[ core::hint::spin_loop ]()
     opens_invariants none
     no_unwind
