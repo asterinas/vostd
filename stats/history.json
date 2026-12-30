@@ -2320,6 +2320,20 @@
       "proof": 20311,
       "verified_apis": 504,
       "verified_mainline_apis": 454
+    },
+    {
+      "date": "2026-12-30T11:45:41+08:00",
+      "sha": "bb1281256be16a7741b812c5c73551c967e80c1b",
+      "total": 25294,
+      "verified_exec": 9545,
+      "trusted": 724,
+      "unverified": 12065,
+      "unplanned": 2960,
+      "rust_mode": 25812,
+      "spec": 22073,
+      "proof": 20311,
+      "verified_apis": 504,
+      "verified_mainline_apis": 454
     }
   ]
 }
