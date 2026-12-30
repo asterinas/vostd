@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use vstd::prelude::*;
 
-use super::vmcs::VmcsAccess;
+use super::vmcs::{CurrentVmcs, VmcsAccess, modeled_field};
 use crate::{Error, irq::DisabledLocalIrqGuard, prelude::*};
 
 /*/// Enters VMX operation using the supplied VMXON region.
@@ -143,7 +143,11 @@ pub(super) unsafe fn vmptrld(vmcs_region: Paddr, _irq_guard: &DisabledLocalIrqGu
 /// The tracked access must belong to this uninterrupted activation.
 #[verus_verify(external_body)]
 #[verus_spec(result =>
-    with Tracked(access): Tracked<&mut VmcsAccess>,
+    with
+        Tracked(vmcs): Tracked<&CurrentVmcs<'_>>,
+        Tracked(access): Tracked<&mut VmcsAccess>,
+    requires
+        vmcs.owns(*old(access)),
     ensures
         old(access).read(field, result, *final(access)),
 )]
@@ -177,7 +181,12 @@ pub(super) unsafe fn vmread(field: u32, _irq_guard: &DisabledLocalIrqGuard) -> R
 /// 3. The tracked access must belong to this uninterrupted activation.
 #[verus_verify(external_body)]
 #[verus_spec(result =>
-    with Tracked(writes): Tracked<&mut VmcsAccess>,
+    with
+        Tracked(vmcs): Tracked<&CurrentVmcs<'_>>,
+        Tracked(writes): Tracked<&mut VmcsAccess>,
+    requires
+        vmcs.owns(*old(writes)),
+        modeled_field(field),
     ensures
         old(writes).wrote(field, value, result, *final(writes)),
 )]

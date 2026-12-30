@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Intel VMX platform lifecycle management.
-use vstd::prelude::*;
+use vstd::{
+    prelude::*,
+    resource::{Loc, frac_opt::Empty},
+};
 use vstd_extra::external::x86::{IA32_VMX_PROCBASED_CTLS2, vmx_primary};
+
+use crate::cpu::CpuId;
 
 use super::vmcs::{controls, lemma_fixed_control, lemma_secondary_msr, selected};
 
@@ -348,6 +353,62 @@ impl VmxCpuState {
 
 verus! {
 
+/// One CPU's read-only capability MSRs for one VMX enablement. Retire the
+/// token when disabling VMX or changing the CPU's capability configuration.
+pub(super) tracked struct VmxCapabilities {
+    tracked epoch: Empty<()>,
+    ghost cpu: CpuId,
+}
+
+uninterp spec fn capability_value(epoch: Loc, cpu: CpuId, msr: u32) -> u64;
+
+impl VmxCapabilities {
+    pub(super) closed spec fn value(self, msr: u32) -> u64 {
+        capability_value(self.epoch.id(), self.cpu, msr)
+    }
+
+    pub(super) open spec fn basic(self) -> u64 {
+        self.value(IA32_VMX_BASIC)
+    }
+
+    pub(super) open spec fn control(self, i: int) -> u64 {
+        self.value(controls()[i].capability_msr(self.basic()))
+    }
+
+    pub(super) open spec fn validated(self) -> bool {
+        forall|i: int|
+            0 <= i < 5 ==> {
+                let cap = #[trigger] self.control(i);
+                controls()[i].supported_by(cap) && controls()[i].fixed_valid(cap)
+            }
+    }
+}
+
+} // verus!
+/// Reads a stable VMX capability for this CPU and enablement.
+///
+/// # Safety
+/// The caller must be pinned to the token's CPU for this read and ensure
+/// that the selected VMX capability MSR exists in this enablement.
+/* Generic rdmsr has no CPU or lifetime parameter for stable capability reads.
+ * Origin Rust: <none; new executable code>
+ */
+#[inline(always)]
+#[verus_verify(external_body)]
+#[verus_spec(
+    with Tracked(caps): Tracked<&VmxCapabilities>,
+    requires
+        msr == IA32_VMX_BASIC || exists|i: int| 0 <= i < 5 &&
+            msr == #[trigger] controls()[i].capability_msr(caps.basic()),
+    returns caps.value(msr),
+)]
+pub(super) unsafe fn read_capability_msr(msr: u32) -> u64 {
+    // SAFETY: The caller guarantees support for this MSR on the pinned CPU.
+    unsafe { rdmsr(msr) }
+}
+
+verus! {
+
 ghost struct CapabilityReads {
     feature_control: u64,
     basic: u64,
@@ -403,8 +464,21 @@ impl CapabilityReads {
 
 } // verus!
 #[verus_spec(result =>
-    with Tracked(reads): Tracked<&mut Ghost<Option<CapabilityReads>>>,
+    with
+        Ghost(cpu): Ghost<CpuId>,
+        Tracked(reads): Tracked<&mut Ghost<Option<CapabilityReads>>>,
+        -> validated: Tracked<Option<VmxCapabilities>>,
     ensures
+        validated@ is Some <==> result is Ok,
+        validated@ matches Some(caps) ==> {
+            &&& caps.cpu == cpu
+            &&& caps.validated()
+            &&& final(reads)@ matches Some(r) && {
+                &&& r.basic == caps.basic()
+                &&& r.capabilities.len() == 5
+                &&& forall|i: int| 0 <= i < 5 ==> (#[trigger] r.capabilities[i]).1 == caps.control(i)
+            }
+        },
         match final(reads)@ {
             None => result == Err(Error::NotEnoughResources),
             Some(r) => {
@@ -418,14 +492,20 @@ impl CapabilityReads {
 fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard) -> Result<u32> {
     if !has_extensions(IsaExtensions::VMX) {
         proof! { *reads = Ghost(None); }
-        return Err(Error::NotEnoughResources);
+        return #[verus_spec(with |= Tracked(None))]
+        Err(Error::NotEnoughResources);
     }
 
+    proof_decl! { let tracked caps = VmxCapabilities { epoch: Empty::new(), cpu }; }
     // SAFETY: A CPU that enumerates VMX provides the architectural VMX MSRs read below.
     let (feature_control, vmx_basic, cr0_fixed0, cr0_fixed1, cr4_fixed0, cr4_fixed1) = unsafe {
         (
             rdmsr(IA32_FEATURE_CONTROL),
-            rdmsr(IA32_VMX_BASIC),
+            /* Bind the read to this CPU's VMX capability token.
+             * Origin Rust: rdmsr(IA32_VMX_BASIC),
+             */
+            #[verus_spec(with Tracked(&caps))]
+            read_capability_msr(IA32_VMX_BASIC),
             rdmsr(IA32_VMX_CR0_FIXED0),
             rdmsr(IA32_VMX_CR0_FIXED1),
             rdmsr(IA32_VMX_CR4_FIXED0),
@@ -447,7 +527,8 @@ fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard
     }
     if feature_control & FEATURE_CONTROL_VMX_OUTSIDE_SMX == 0 {
         proof! { *reads = Ghost(Some(observed)); }
-        return Err(Error::AccessDenied);
+        return #[verus_spec(with |= Tracked(None))]
+        Err(Error::AccessDenied);
     }
 
     proof_decl! { let ghost mut cr0: u64; }
@@ -460,7 +541,8 @@ fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard
             observed.cr0 = Some(cr0);
             *reads = Ghost(Some(observed));
         }
-        return Err(Error::NotEnoughResources);
+        return #[verus_spec(with |= Tracked(None))]
+        Err(Error::NotEnoughResources);
     }
     proof! {
         observed.cr0 = Some(cr0);
@@ -471,7 +553,8 @@ fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard
     // Vol. 3D, Appendix A.1, for the VMCS memory-type requirement.
     const VMCS_MEMORY_TYPE_WB: u64 = 6;
     if (vmx_basic >> 50) & 0xf != VMCS_MEMORY_TYPE_WB {
-        return Err(Error::NotEnoughResources);
+        return #[verus_spec(with |= Tracked(None))]
+        Err(Error::NotEnoughResources);
     }
 
     #[verus_spec(rows =>
@@ -479,6 +562,8 @@ fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard
             rows.seq().unref() == controls()@,
             observed.host_valid(vmx_cr4),
             observed.basic == vmx_basic,
+            vmx_basic == caps.basic(),
+            forall|i: int| 0 <= i < observed.capabilities.len() ==> (#[trigger] observed.capabilities[i]).1 == caps.control(i),
             observed.capabilities.len() == rows.index(),
             observed.checked(rows.index()),
             observed.ordered(),
@@ -489,7 +574,13 @@ fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard
         // SAFETY: VMX is supported, and `vmx_basic` selects supported true-control MSRs.
         // Primary controls precede secondary controls in `VMCS_CONTROLS`, so secondary-control
         // support is checked before reading its MSR.
-        let capability = unsafe { rdmsr(control.capability_msr(vmx_basic)) };
+        /* Bind the selected control MSR to the same capability token.
+         * Origin Rust: let capability = unsafe { rdmsr(control.capability_msr(vmx_basic)) };
+         */
+        let capability = unsafe {
+            #[verus_spec(with Tracked(&caps))]
+            read_capability_msr(control.capability_msr(vmx_basic))
+        };
         proof! {
             observed.capabilities = observed.capabilities.push((control.capability_msr(vmx_basic), capability));
             *reads = Ghost(Some(observed));
@@ -501,16 +592,19 @@ fn read_and_validate_capability(vmx_cr4: u64, _irq_guard: &DisabledLocalIrqGuard
             proof! {
                 assert(!control.supported_by(capability));
             }
-            return Err(Error::NotEnoughResources);
+            return #[verus_spec(with |= Tracked(None))]
+            Err(Error::NotEnoughResources);
         }
     }
 
     proof! {
         assert forall|i: int| 0 <= i < 5 implies
-            controls()[i].fixed_valid((#[trigger] observed.capabilities[i]).1) by {
-            lemma_fixed_control(i, observed.capabilities[i].1);
+            controls()[i].supported_by(#[trigger] caps.control(i)) && controls()[i].fixed_valid(caps.control(i)) by {
+            assert(observed.capabilities[i].1 == caps.control(i));
+            lemma_fixed_control(i, caps.control(i));
         }
     }
+    proof_with!(|= Tracked(Some(caps)));
     Ok(vmx_basic as u32 & 0x7fff_ffff)
 }
 

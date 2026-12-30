@@ -16,6 +16,8 @@ use core::{
     vmx::vmcs::ro,
 };*/
 
+use super::VmxCapabilities;
+
 use super::{VmxGuard, /*context_switch,*/ instructions};
 use crate::{
     Error,
@@ -194,7 +196,26 @@ impl VmcsAccess {
     }
 }
 
-impl CurrentVmcs<'_> {
+impl<'a> CurrentVmcs<'a> {
+    #[verifier::type_invariant]
+    closed spec fn validated_controls(&self) -> bool {
+        self.capabilities@.validated()
+    }
+
+    pub(in crate::arch::vm) closed spec fn capabilities(&self) -> VmxCapabilities {
+        *self.capabilities@
+    }
+
+    pub(in crate::arch::vm) proof fn borrow_capabilities(tracked &self) -> (tracked caps:
+        &'a VmxCapabilities)
+        ensures
+            *caps == self.capabilities(),
+            caps.validated(),
+    {
+        use_type_invariant(self);
+        self.capabilities.get()
+    }
+
     pub(in crate::arch::vm) proof fn begin_trace(&self, tracked access: &mut VmcsAccess)
         requires
             self.owns(*old(access)),
@@ -211,24 +232,29 @@ impl CurrentVmcs<'_> {
     }
 }
 
+pub(in crate::arch::vm) open spec fn modeled_field(field: u32) -> bool {
+    field == x86::EPTP_FULL || field == x86::RIP || field == x86::PINBASED_EXEC_CONTROLS || field
+        == x86::PRIMARY_PROCBASED_EXEC_CONTROLS || field == x86::SECONDARY_PROCBASED_EXEC_CONTROLS
+        || field == x86::VMEXIT_CONTROLS || field == x86::VMENTRY_CONTROLS || field
+        == x86::EXCEPTION_BITMAP || field == x86::PAGE_FAULT_ERR_CODE_MASK || field
+        == x86::PAGE_FAULT_ERR_CODE_MATCH || field == x86::CR3_TARGET_COUNT || field
+        == x86::VMEXIT_MSR_STORE_COUNT || field == x86::VMEXIT_MSR_LOAD_COUNT || field
+        == x86::VMENTRY_MSR_LOAD_COUNT || field == x86::VMX_PREEMPTION_TIMER_VALUE || field
+        == x86::VMENTRY_INTERRUPTION_INFO_FIELD
+}
+
 pub(in crate::arch::vm) open spec fn written(
     before: VmcsFields,
     field: u32,
     value: usize,
-) -> VmcsFields {
+) -> VmcsFields
+    recommends
+        modeled_field(field),
+{
     if field == x86::EPTP_FULL || field == x86::RIP {
         before.insert(field, value)
-    } else if field == x86::PINBASED_EXEC_CONTROLS || field == x86::PRIMARY_PROCBASED_EXEC_CONTROLS
-        || field == x86::SECONDARY_PROCBASED_EXEC_CONTROLS || field == x86::VMEXIT_CONTROLS || field
-        == x86::VMENTRY_CONTROLS || field == x86::EXCEPTION_BITMAP || field
-        == x86::PAGE_FAULT_ERR_CODE_MASK || field == x86::PAGE_FAULT_ERR_CODE_MATCH || field
-        == x86::CR3_TARGET_COUNT || field == x86::VMEXIT_MSR_STORE_COUNT || field
-        == x86::VMEXIT_MSR_LOAD_COUNT || field == x86::VMENTRY_MSR_LOAD_COUNT || field
-        == x86::VMX_PREEMPTION_TIMER_VALUE || field == x86::VMENTRY_INTERRUPTION_INFO_FIELD {
-        before.insert(field, value as u32 as usize)
     } else {
-        // Unmodeled writes may alias known fields, e.g. EPTP_HIGH changes EPTP_FULL.
-        Map::empty()
+        before.insert(field, value as u32 as usize)
     }
 }
 
@@ -260,6 +286,8 @@ pub(in crate::arch::vm) struct CurrentVmcs<'a> {
     _vmx_guard: &'a VmxGuard,
     #[cfg(verus_keep_ghost_body)]
     session: Ghost<Loc>,
+    #[cfg(verus_keep_ghost_body)]
+    capabilities: Tracked<&'a VmxCapabilities>,
 }
 
 impl CurrentVmcs<'_> {
@@ -279,7 +307,7 @@ impl CurrentVmcs<'_> {
     pub(in crate::arch::vm) fn read(&self, field: u32) -> Result<usize> {
         // SAFETY: The guards keep VMX enabled and this VMCS current on this CPU.
         unsafe {
-            #[verus_spec(with Tracked(access))]
+            #[verus_spec(with Tracked(self), Tracked(access))]
             instructions::vmread(field, self.irq_guard)
         }
     }
@@ -293,6 +321,7 @@ impl CurrentVmcs<'_> {
         with Tracked(writes): Tracked<&mut VmcsAccess>,
         requires
             self.owns(*old(writes)),
+            modeled_field(field),
         ensures
             self.owns(*final(writes)),
             old(writes).wrote(field, value, result, *final(writes)),
@@ -302,7 +331,7 @@ impl CurrentVmcs<'_> {
         // 1. The guards keep VMX enabled and this VMCS current on this CPU.
         // 2. The caller ensures the `field` and `value` preserve the host kernel's state.
         unsafe {
-            #[verus_spec(with Tracked(writes))]
+            #[verus_spec(with Tracked(self), Tracked(writes))]
             instructions::vmwrite(field, value, self.irq_guard)
         }
     }

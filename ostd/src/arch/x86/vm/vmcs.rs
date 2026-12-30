@@ -12,7 +12,7 @@ use vstd_extra::{
 };
 
 use super::vmx::{
-    control_register_is_valid_spec,
+    VmxCapabilities, control_register_is_valid_spec,
     vmcs::{VmcsAccess, VmcsEvent, committed, lemma_commit_event},
 };
 
@@ -296,6 +296,7 @@ verus! {
 broadcast use lemma_commit_event;
 
 pub(super) open spec fn configured(
+    source: VmxCapabilities,
     caps: Seq<(u32, u64)>,
     writes: Seq<VmcsEvent>,
     result: Result<()>,
@@ -316,11 +317,13 @@ pub(super) open spec fn configured(
                     Ok(())
                 },
             )
-            &&& c.supported_by(cap) ==> c.fixed_valid(cap)
+            &&& cap == source.control(i)
+            &&& c.fixed_valid(cap)
         }
 }
 
 pub(super) open spec fn fixed_writes(
+    source: VmxCapabilities,
     caps: Seq<(u32, u64)>,
     writes: Seq<VmcsEvent>,
     result: Result<()>,
@@ -340,7 +343,7 @@ pub(super) open spec fn fixed_writes(
     } else {
         5
     }
-    &&& configured(caps, writes, result)
+    &&& configured(source, caps, writes, result)
     &&& forall|i: int|
         5 <= i < writes.len() ==> #[trigger] writes[i] == VmcsEvent::Write(
             fields[i - 5],
@@ -390,15 +393,28 @@ impl CurrentVmcs<'_> {
         ensures
             self.owns(*final(writes)),
             final(writes).fields() == committed(old(writes).fields(), final(writes)@),
+            final(reads)@.0 == self.capabilities().basic(),
             selected(final(reads)@.0, final(reads)@.1),
-            fixed_writes(final(reads)@.1, final(writes)@, result),
-            result is Ok ==> final(writes).fields().contains_pair(
-                control::VMENTRY_CONTROLS, controls()[4].fixed(final(reads)@.1[4].1) as usize),
+            fixed_writes(self.capabilities(), final(reads)@.1, final(writes)@, result),
+            result is Ok ==> forall|i: int| 0 <= i < 5 ==> {
+                let c = controls()[i];
+                let cap = #[trigger] self.capabilities().control(i);
+                let value = c.fixed(cap);
+                &&& final(writes).fields().contains_pair(c.field_spec(), value as usize)
+                &&& c.valid(cap, value)
+            },
             final(writes)@.all(|w: VmcsEvent| w matches VmcsEvent::Write(f, v, Ok(())) ==> final(writes).fields().contains_pair(f, v)),
     )]
     pub(super) fn setup_fixed_controls(&self, _vmx_guard: &VmxGuard) -> Result<()> {
+        proof_decl! { let tracked caps = self.borrow_capabilities(); }
         // SAFETY: `_vmx_guard` guarantees VMX support on every CPU.
-        let vmx_basic = unsafe { msr::rdmsr(msr::IA32_VMX_BASIC) };
+        /* Reuse the CPU-local capability source checked at VMX enablement.
+         * Origin Rust: let vmx_basic = unsafe { msr::rdmsr(msr::IA32_VMX_BASIC) };
+         */
+        let vmx_basic = unsafe {
+            #[verus_spec(with Tracked(caps))]
+            super::vmx::read_capability_msr(msr::IA32_VMX_BASIC)
+        };
 
         proof! {
             *reads = Ghost((vmx_basic, Seq::empty()));
@@ -407,11 +423,14 @@ impl CurrentVmcs<'_> {
         #[verus_spec(rows =>
             invariant
                 rows.seq().unref() == controls()@,
+                *caps == self.capabilities(),
+                caps.validated(),
+                vmx_basic == caps.basic(),
                 reads@.0 == vmx_basic,
                 selected(vmx_basic, reads@.1),
                 reads@.1.len() == rows.index(),
                 writes@.len() == rows.index(),
-                configured(reads@.1, writes@, Ok(())),
+                configured(*caps, reads@.1, writes@, Ok(())),
                 forall|i: int| 0 <= i < rows.index() ==> (#[trigger] writes@[i])->Write_0 == controls()[i].field,
                 writes@.all(|w: VmcsEvent| w matches VmcsEvent::Write(f, v, Ok(())) && writes.fields().contains_pair(f, v)),
                 self.owns(*writes),
@@ -420,11 +439,17 @@ impl CurrentVmcs<'_> {
         for control in &VMCS_CONTROLS {
             // SAFETY: `_vmx_guard` guarantees support for these capability MSRs,
             // and `vmx_basic` determines whether to select true-control MSRs.
-            let capability = unsafe { msr::rdmsr(control.capability_msr(vmx_basic)) };
+            /* Use the validated source for the selected control MSR.
+             * Origin Rust: let capability = unsafe { msr::rdmsr(control.capability_msr(vmx_basic)) };
+             */
+            let capability = unsafe {
+                #[verus_spec(with Tracked(caps))]
+                super::vmx::read_capability_msr(control.capability_msr(vmx_basic))
+            };
             let value = (control.required_bits | capability as u32) & (capability >> 32) as u32;
 
             proof! {
-                lemma_fixed_control(rows.index(), capability);
+                assert(capability == caps.control(rows.index()));
                 *reads = Ghost((vmx_basic, reads@.1.push((control.capability_msr(vmx_basic), capability))));
             }
             // SAFETY: `_vmx_guard` validated the controls in `VMCS_CONTROLS`.
@@ -434,6 +459,18 @@ impl CurrentVmcs<'_> {
             }?;
         }
 
+        proof! {
+            assert forall|i: int| 0 <= i < 5 implies {
+                let c = controls()[i];
+                let cap = #[trigger] caps.control(i);
+                writes.fields().contains_pair(c.field_spec(), c.fixed(cap) as usize)
+            } by {
+                assert(reads@.1[i].1 == caps.control(i));
+                assert(writes@[i] == VmcsEvent::Write(
+                    controls()[i].field_spec(), controls()[i].fixed(caps.control(i)) as usize, Ok(()),
+                ));
+            }
+        }
         // SAFETY: Exceptions remain in the guest and MSR lists are disabled.
         unsafe {
             write_vmcs_fields!(self, writes;
