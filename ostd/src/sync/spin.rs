@@ -16,7 +16,7 @@ use core::{
     //    sync::atomic::{AtomicBool, Ordering},
 };
 
-use super::{LocalIrqDisabled /*, PreemptDisabled*/, guard::SpinGuardian};
+use super::{LocalIrqDisabled, PreemptDisabled, guard::SpinGuardian};
 //use crate::task::atomic_mode::AsAtomicModeGuard;
 
 verus! {
@@ -114,7 +114,7 @@ proof fn tracked_borrow_mut<R>(tracked resource: &mut R) -> (tracked result: &mu
 #[repr(transparent)]
 #[verus_verify]
 //pub struct SpinLock<T: ?Sized, G = PreemptDisabled> {
-pub struct SpinLock<T, G, I: ResourceInvariant<T> = TrivialResourceInvariant> {
+pub struct SpinLock<T, G = PreemptDisabled, I: ResourceInvariant<T> = TrivialResourceInvariant> {
     phantom: PhantomData<G>,
     /// Only the last field of a struct may have a dynamically sized type.
     /// That's why `SpinLockInner` is put in the last field.
