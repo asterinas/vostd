@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-use alloc::{boxed::Box, vec::Vec};
+use vstd::prelude::*;
+use vstd_extra::{layout::lemma_primitive_layout, ownership::Inv};
+
+/*use alloc::{boxed::Box, vec::Vec};
 use core::{
     arch::asm,
     ops::Range,
@@ -11,16 +14,16 @@ use fdt::{
     node::{FdtNode, NodeProperty},
 };
 
-use super::{InterruptSourceInFdt, InterruptSourceOnChip};
+use super::{InterruptSourceInFdt, InterruptSourceOnChip};*/
 use crate::{
-    Error, Result,
-    arch::irq::{HwIrqLine, IRQ_NUM_INVALID},
-    io::{IoMem, IoMemAllocatorBuilder, Sensitive},
-    irq::IrqLine,
-    sync::{LocalIrqDisabled, SpinLock},
+    /*Error, Result,
+    arch::irq::{HwIrqLine, IRQ_NUM_INVALID},*/
+    io::{IoMem, /*IoMemAllocatorBuilder,*/ Sensitive},
+    /*irq::IrqLine,
+    sync::{LocalIrqDisabled, SpinLock},*/
 };
 
-/// The Generic Interrupt Controller (GIC) for ARM.
+/*/// The Generic Interrupt Controller (GIC) for ARM.
 pub(super) struct Gic {
     phandle: u32,
     inner: SpinLock<Inner, LocalIrqDisabled>,
@@ -357,17 +360,38 @@ impl Gic {
         // SAFETY: It is safe to write to the Interrupt Controller End Of Interrupt Register.
         unsafe { asm!("msr icc_eoir1_el1, {}", in(reg) interrupt_source.interrupt as u64) }
     }
-}
+}*/
 
 /// A common part shared by the distributor and the redistributors.
 ///
 /// This contains registers defined for both the distributor and the redistributors. Note that these
 /// start at different offsets from the beginning of the MMIO region: [`Distributor::BASE_OFFSET`]
 /// and [`Redistributor::BASE_OFFSET`].
+#[verus_verify]
 struct DistributorBase {
     io_mem: IoMem<Sensitive>,
 }
 
+verus! {
+
+impl View for DistributorBase {
+    type V = IoMem<Sensitive>;
+
+    closed spec fn view(&self) -> IoMem<Sensitive> {
+        self.io_mem
+    }
+}
+
+impl DistributorBase {
+    #[verifier::type_invariant]
+    closed spec fn type_inv(self) -> bool {
+        &&& self.io_mem.mapped_start_spec() % 4 == 0
+        &&& self.io_mem.mapped_start_spec() + self.io_mem.length() <= usize::MAX
+    }
+}
+
+} // verus!
+#[verus_verify]
 impl DistributorBase {
     const GICD_IGROUPR: usize = 0x0080;
     const GICD_ISENABLER: usize = 0x0100;
@@ -375,7 +399,20 @@ impl DistributorBase {
     const GICD_IPRIORITYR: usize = 0x0400;
     const GICD_ICFGR: usize = 0x0c00;
 
+    #[verus_spec(
+        requires
+            base_offset % 4 == 0,
+            base_offset + Self::GICD_IPRIORITYR + (intid / 4) * 4 + 4 <= old(self)@.length(),
+        ensures
+            final(self)@ == old(self)@,
+    )]
     unsafe fn set_priority(&mut self, base_offset: usize, intid: u32, prio: u8) {
+        proof! {
+            use_type_invariant(&*self);
+            lemma_primitive_layout();
+            assert((intid as usize & !3usize) == (intid as usize / 4) * 4) by (bit_vector);
+            assert((intid & 3u32) <= 3u32) by (bit_vector);
+        }
         let offset = base_offset + Self::GICD_IPRIORITYR + (intid as usize & !3);
         let shift = (intid & 3) * 8;
         // SAFETY: The safety is upheld by the caller.
@@ -387,7 +424,18 @@ impl DistributorBase {
         }
     }
 
+    #[verus_spec(
+        requires
+            base_offset % 4 == 0,
+            base_offset + Self::GICD_IGROUPR + (intid / 32) * 4 + 4 <= old(self)@.length(),
+        ensures
+            final(self)@ == old(self)@,
+    )]
     unsafe fn set_group1(&mut self, base_offset: usize, intid: u32) {
+        proof! {
+            use_type_invariant(&*self);
+            lemma_primitive_layout();
+        }
         let offset = base_offset + Self::GICD_IGROUPR + (intid as usize / 32) * 4;
         let bit = 1u32 << (intid % 32);
         // SAFETY: The safety is upheld by the caller.
@@ -398,7 +446,18 @@ impl DistributorBase {
         }
     }
 
+    #[verus_spec(
+        requires
+            base_offset % 4 == 0,
+            base_offset + Self::GICD_ICFGR + (intid / 16) * 4 + 4 <= old(self)@.length(),
+        ensures
+            final(self)@ == old(self)@,
+    )]
     unsafe fn set_edge_or_level(&mut self, base_offset: usize, intid: u32, is_edge: bool) {
+        proof! {
+            use_type_invariant(&*self);
+            lemma_primitive_layout();
+        }
         let offset = base_offset + Self::GICD_ICFGR + (intid as usize / 16) * 4;
         let bit = 1u32 << ((intid % 16) * 2 + 1);
         // SAFETY: The safety is upheld by the caller.
@@ -413,7 +472,22 @@ impl DistributorBase {
         }
     }
 
+    #[verus_spec(
+        requires
+            base_offset % 4 == 0,
+            base_offset + (if is_enabled {
+                Self::GICD_ISENABLER
+            } else {
+                Self::GICD_ICENABLER
+            }) + (intid / 32) * 4 + 4 <= old(self)@.length(),
+        ensures
+            final(self)@ == old(self)@,
+    )]
     unsafe fn set_enabled(&mut self, base_offset: usize, intid: u32, is_enabled: bool) {
+        proof! {
+            use_type_invariant(&*self);
+            lemma_primitive_layout();
+        }
         let offset = if is_enabled {
             base_offset + Self::GICD_ISENABLER + (intid as usize / 32) * 4
         } else {
@@ -425,8 +499,35 @@ impl DistributorBase {
     }
 }
 
+#[verus_verify]
 struct Distributor(DistributorBase);
 
+macro_rules! impl_distributor_view {
+    ($ty:ident) => {
+        verus! {
+            impl View for $ty {
+                type V = IoMem<Sensitive>;
+
+                closed spec fn view(&self) -> IoMem<Sensitive> {
+                    self.0@
+                }
+            }
+        }
+    };
+}
+
+impl_distributor_view!(Distributor);
+
+verus! {
+
+impl Inv for Distributor {
+    closed spec fn inv(self) -> bool {
+        Self::GICD_IROUTER + (Self::MAX_SPI + 1) * 8 <= self@.length()
+    }
+}
+
+} // verus!
+#[verus_verify]
 impl Distributor {
     const BASE_OFFSET: usize = 0;
 
@@ -437,13 +538,26 @@ impl Distributor {
     const BASE_SPI: u32 = 32;
     const MAX_SPI: u32 = 1019;
 
+    #[verifier::exec_allows_no_decreases_clause]
+    #[verus_spec(
+        requires
+            old(self).inv(),
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn init(&mut self) {
+        proof! {
+            use_type_invariant(&self.0);
+            lemma_primitive_layout();
+        }
         const ARE: u32 = 1 << 4; // Affinity Routing Enable.
         const RWP: u32 = 1 << 31; // Register Write Pending.
         const ENABLE_GRP1: u32 = 1 << 1;
         const ENABLE_GRP0: u32 = 1 << 0;
 
-        let read_cltr_until_pending_cleared = || loop {
+        let read_cltr_until_pending_cleared = || #[verifier::loop_isolation(false)]
+        loop {
             // SAFETY: It is safe to read the Distributor Control Register.
             let ctrl = unsafe { self.0.io_mem.read_once::<u32>(Self::GICD_CTLR) };
             if ctrl & RWP == 0 {
@@ -470,15 +584,40 @@ impl Distributor {
         }
     }
 
+    #[verus_spec(ret =>
+        requires
+            self.inv(),
+        ensures
+            32 <= ret <= Self::MAX_SPI + 1,
+    )]
     fn read_interrupt_count(&self) -> usize {
+        proof! {
+            use_type_invariant(&self.0);
+            lemma_primitive_layout();
+        }
         // SAFETY: It is safe to read from the Interrupt Controller Type Register.
         let typ = unsafe { self.0.io_mem.read_once::<u32>(Self::GICD_TYPER) };
+        proof! {
+            assert((typ & 31u32) <= 31u32) by (bit_vector);
+        }
         // `cnt` is the decoded value of `ITLinesNumber`, which is the maximum SPI supported.
         let cnt = ((typ & 31) + 1) * 32;
         cnt.min(Self::MAX_SPI + 1) as usize
     }
 
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            intid <= Self::MAX_SPI,
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn set_affinity(&mut self, intid: u32, affinity: u64) {
+        proof! {
+            use_type_invariant(&self.0);
+            lemma_primitive_layout();
+        }
         // Bits [23:0]: Aff2, Aff1, Aff0.
         // Bits [39:32]: Aff3.
         let affinity = affinity & 0xff00ffffff;
@@ -495,6 +634,14 @@ impl Distributor {
         }
     }
 
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            intid <= Self::MAX_SPI,
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn set_priority(&mut self, intid: u32, prio: u8) {
         assert!(intid <= Self::MAX_SPI);
         // SAFETY: We've checked that the interrupt ID is valid. It is safe to set this property of
@@ -502,6 +649,14 @@ impl Distributor {
         unsafe { self.0.set_priority(Self::BASE_OFFSET, intid, prio) };
     }
 
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            intid <= Self::MAX_SPI,
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn set_group1(&mut self, intid: u32) {
         assert!(intid <= Self::MAX_SPI);
         // SAFETY: We've checked that the interrupt ID is valid. It is safe to set this property of
@@ -509,6 +664,14 @@ impl Distributor {
         unsafe { self.0.set_group1(Self::BASE_OFFSET, intid) };
     }
 
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            intid <= Self::MAX_SPI,
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn set_edge_or_level(&mut self, intid: u32, is_edge: bool) {
         assert!(intid <= Self::MAX_SPI);
         // SAFETY: We've checked that the interrupt ID is valid. It is safe to set this property of
@@ -516,6 +679,14 @@ impl Distributor {
         unsafe { self.0.set_edge_or_level(Self::BASE_OFFSET, intid, is_edge) };
     }
 
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            intid <= Self::MAX_SPI,
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn set_enabled(&mut self, intid: u32, is_enabled: bool) {
         assert!(intid <= Self::MAX_SPI);
         // SAFETY: We've checked that the interrupt ID is valid. It is safe to set this property of
@@ -524,8 +695,22 @@ impl Distributor {
     }
 }
 
+#[verus_verify]
 struct Redistributor(DistributorBase);
 
+impl_distributor_view!(Redistributor);
+
+verus! {
+
+impl Inv for Redistributor {
+    closed spec fn inv(self) -> bool {
+        Self::BASE_OFFSET + DistributorBase::GICD_ICFGR + (Self::MAX_PPI / 16 + 1) * 4
+            <= self@.length()
+    }
+}
+
+} // verus!
+#[verus_verify]
 impl Redistributor {
     const BASE_OFFSET: usize = 0x10000;
 
@@ -535,7 +720,19 @@ impl Redistributor {
     const BASE_PPI: u32 = 16;
     const MAX_PPI: u32 = 31;
 
+    #[verifier::exec_allows_no_decreases_clause]
+    #[verus_spec(
+        requires
+            old(self).inv(),
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn init(&mut self) {
+        proof! {
+            use_type_invariant(&self.0);
+            lemma_primitive_layout();
+        }
         const PROCESSOR_SLEEP: u32 = 1 << 1;
         const CHILDREN_ASLEEP: u32 = 1 << 2;
 
@@ -557,7 +754,12 @@ impl Redistributor {
         }
     }
 
+    #[verus_spec(requires self.inv())]
     fn read_is_last(&self) -> bool {
+        proof! {
+            use_type_invariant(&self.0);
+            lemma_primitive_layout();
+        }
         // SAFETY: It is safe to read from the Redistributor Type Register.
         let typ = unsafe { self.0.io_mem.read_once::<u32>(Self::GICR_TYPER) };
         // Bit [4]: Last. Indicates whether this redistributor is the highest-numbered redistributor
@@ -565,7 +767,12 @@ impl Redistributor {
         typ & (1 << 4) != 0
     }
 
+    #[verus_spec(requires self.inv())]
     fn read_affinity(&self) -> u32 {
+        proof! {
+            use_type_invariant(&self.0);
+            lemma_primitive_layout();
+        }
         // SAFETY: It is safe to read from the Redistributor Type Register.
         unsafe {
             // Bits [63:32]: Affinity_Value.
@@ -573,6 +780,14 @@ impl Redistributor {
         }
     }
 
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            intid <= Self::MAX_PPI,
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn set_priority(&mut self, intid: u32, prio: u8) {
         assert!(intid <= Self::MAX_PPI);
         // SAFETY: We've checked that the interrupt ID is valid. It is safe to set this property of
@@ -580,6 +795,14 @@ impl Redistributor {
         unsafe { self.0.set_priority(Self::BASE_OFFSET, intid, prio) };
     }
 
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            intid <= Self::MAX_PPI,
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn set_group1(&mut self, intid: u32) {
         assert!(intid <= Self::MAX_PPI);
         // SAFETY: We've checked that the interrupt ID is valid. It is safe to set this property of
@@ -587,6 +810,14 @@ impl Redistributor {
         unsafe { self.0.set_group1(Self::BASE_OFFSET, intid) };
     }
 
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            intid <= Self::MAX_PPI,
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn set_edge_or_level(&mut self, intid: u32, is_edge: bool) {
         assert!(intid <= Self::MAX_PPI);
         // SAFETY: We've checked that the interrupt ID is valid. It is safe to set this property of
@@ -594,6 +825,14 @@ impl Redistributor {
         unsafe { self.0.set_edge_or_level(Self::BASE_OFFSET, intid, is_edge) };
     }
 
+    #[verus_spec(
+        requires
+            old(self).inv(),
+            intid <= Self::MAX_PPI,
+        ensures
+            final(self)@ == old(self)@,
+            final(self).inv(),
+    )]
     fn set_enabled(&mut self, intid: u32, is_enabled: bool) {
         assert!(intid <= Self::MAX_PPI);
         // SAFETY: We've checked that the interrupt ID is valid. It is safe to set this property of
